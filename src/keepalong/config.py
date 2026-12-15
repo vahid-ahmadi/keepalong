@@ -35,7 +35,8 @@ class Config:
     whisper_server: str = _which("whisper-server", "/opt/homebrew/bin", "/usr/local/bin")
     capture_bin: str = str(SUPPORT / "bin/capture")
     claude_bin: str = _which("claude", str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
-    summary_model: str = "sonnet"
+    # Who writes notes, digests and talk boundaries: see providers.py.
+    summary: dict = field(default_factory=lambda: {"provider": "auto", "model": None, "base_url": None})
     auto_summarize: bool = True
     # Sources: "mic" (default input), "system" (all Mac output via Core Audio tap),
     # or "device:<input name>", e.g. "device:BlackHole 2ch" for the BlackHole fallback.
@@ -48,6 +49,9 @@ class Config:
     vad_ratio: float = 2.0  # speech = louder than noise floor x this
     vad_min_level: float = 60.0  # ... and louder than this RMS (16-bit)
     keep_audio: bool = False  # also save audio.wav per meeting
+    # Optional HTTP MCP endpoint (keepalong-mcp --http), off unless enabled.
+    http_port: int = 8792
+    http_allow_control: bool = False  # allow start/stop over HTTP
     calendar: dict = field(default_factory=lambda: {"enabled": False, "auto_record": False, "calendars": ["primary"]})
 
     @property
@@ -67,6 +71,8 @@ def load() -> Config:
     cfg = Config()
     if CONFIG_FILE.exists():
         data = json.loads(CONFIG_FILE.read_text())
+        if "summary_model" in data and "summary" not in data:  # v0.1 config
+            cfg.summary["model"] = data.pop("summary_model")
         for k, v in data.items():
             if hasattr(cfg, k):
                 setattr(cfg, k, v)

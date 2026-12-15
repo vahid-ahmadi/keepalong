@@ -15,9 +15,13 @@ import traceback
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import storage, summarize
+import time
+from datetime import timedelta
+from pathlib import Path
+
+from . import conference, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
-from .recorder import Recording
+from .recorder import ConferenceRouter, MeetingRouter, Recording
 from .transcribe import Whisper
 
 TOKEN_FILE = SUPPORT / "token"
@@ -44,39 +48,49 @@ class Daemon:
                                cfg.language, log=self.whisper_log)
         self.rec: Recording | None = None
         self.lock = threading.RLock()
-        self.jobs: dict[str, str] = {}  # background jobs: meeting -> state
+        self.jobs: dict[str, str] = {}  # background jobs: target -> state
+        self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
+        threading.Thread(target=self._scheduler, daemon=True).start()
 
-    # ------------------------------------------------------------ commands
+    # ------------------------------------------------------------ recording
 
-    def start(self, title=None, sources=None, event=None) -> dict:
+    def start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None) -> dict:
         with self.lock:
             if self.rec:
                 return {"ok": False, "error": "Already recording.", **self.rec.status()}
-            if any(v == "finishing transcription" for v in self.jobs.values()):
-                pass  # fine: the old recording keeps using the same whisper-server
             sources = sources or self.cfg.default_sources
-            meta = {"sources": sources}
-            if event:
-                meta["calendar_event"] = event
-            folder = storage.new_meeting(self.cfg.meetings, title, **meta)
-            rec = Recording(self.cfg, self.whisper, folder, sources, log=log)
+            if context == "conference" or conf_ref:
+                c = conference.find(self.cfg, conf_ref)
+                if not c:
+                    return {"ok": False, "error": f"No conference matches {conf_ref!r}; create one first."}
+                if not c.talks():
+                    log(f"warning: {c.name} has no schedule yet; everything goes to '{conference.BREAKS}'")
+                router = ConferenceRouter(c)
+                self.watch.add(c.root)
+            else:
+                meta = {"sources": sources}
+                if event:
+                    meta["calendar_event"] = event
+                router = MeetingRouter(storage.new_meeting(self.cfg.meetings, title, **meta))
+            rec = Recording(self.cfg, self.whisper, router, sources, log=log)
             try:
                 rec.start()
             except Exception as e:
                 log(f"start failed: {e}")
-                return {"ok": False, "error": str(e), "meeting": folder.name}
+                return {"ok": False, "error": str(e), "path": str(router.folder)}
             self.rec = rec
-            log(f"recording -> {folder}")
+            log(f"recording ({router.context}) -> {router.folder}")
             return {"ok": True, **rec.status()}
 
     def stop(self, do_summary=None, wait=False) -> dict:
-        """Stop capture now; finishing queued audio and the summary run in the background."""
+        """Stop capture now; finishing queued audio and notes run in the background."""
         with self.lock:
             rec, self.rec = self.rec, None
         if not rec:
             return {"ok": False, "error": "Not recording."}
-        want_summary = do_summary if do_summary is not None else self.cfg.auto_summarize
-        name = rec.folder.name
+        want = do_summary if do_summary is not None else self.cfg.auto_summarize
+        info = rec.router.info(self.cfg.meetings)
+        name = info["meeting"]
 
         def finish():
             self.jobs[name] = "finishing transcription"
@@ -86,36 +100,155 @@ class Daemon:
                     self.whisper.stop()
             log(f"stopped {name}")
             self.jobs[name] = "transcribed"
-            if want_summary:
-                self.summarize_bg(rec.folder)
+            if isinstance(rec.router, ConferenceRouter):
+                self.conference_work(rec.router.conf, force=True, notes_on=want)
+            elif want:
+                self._meeting_notes(rec.router.folder)
 
         self.jobs[name] = "finishing transcription"
         t = threading.Thread(target=finish, daemon=True)
         t.start()
         if wait:
             t.join()
-        return {"ok": True, **storage.summary_info(rec.folder),
-                "summary": "will be written to summary.md" if want_summary else "off",
+        return {"ok": True, **info, "notes": "will be written" if want and providers.available(self.cfg) else
+                "off (no provider; ask your AI to write them with save_notes)" if want else "off",
                 "note": "Remaining audio is still being transcribed; see status.jobs."}
 
-    def summarize_bg(self, folder):
+    # ------------------------------------------------------------ notes
+
+    def _meeting_notes(self, folder: Path):
+        key = storage.ident(self.cfg.meetings, folder)
+        if not providers.available(self.cfg):
+            self.jobs[key] = "transcribed (no notes provider)"
+            return
+        self.jobs[key] = "writing notes"
+        try:
+            notes.generate_meeting(self.cfg, folder, storage.read_meta(folder), "\n".join(storage.lines(folder)))
+            self.jobs[key] = "notes done"
+        except Exception as e:
+            self.jobs[key] = f"notes failed: {e}"
+            log(f"notes failed for {key}: {e}")
+
+    def generate_notes(self, ref) -> dict:
+        folder = storage.find(self.cfg.meetings, ref)
+        if not folder:
+            return {"ok": False, "error": f"No meeting or talk matches {ref!r}."}
+        conf_root = next((p for p in [folder, *folder.parents] if (p / "conference.json").exists()), None)
+
         def run():
-            self.jobs[folder.name] = "summarizing"
-            try:
-                summarize.summarize(self.cfg, folder)
-                self.jobs[folder.name] = "summary done"
-            except Exception as e:
-                self.jobs[folder.name] = f"summary failed: {e}"
-                log(f"summary failed for {folder.name}: {e}")
-        self.jobs[folder.name] = "summarizing"
+            if conf_root:
+                c = conference.Conference(conf_root)
+                e = next((x for x in c.talks() if (c.root / x["folder"]) == folder), None)
+                key = storage.ident(self.cfg.meetings, folder)
+                if not e:
+                    self.jobs[key] = "notes failed: not a scheduled talk"
+                    return
+                self.jobs[key] = "writing notes"
+                try:
+                    c.generate_talk_notes(self.cfg, e)
+                    self.jobs[key] = "notes done"
+                except Exception as err:
+                    self.jobs[key] = f"notes failed: {err}"
+            else:
+                self._meeting_notes(folder)
         threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "target": storage.ident(self.cfg.meetings, folder), "notes": "being written"}
 
-    def transcribe_file(self, path: str, title=None, do_summary=True) -> dict:
-        folder = storage.new_meeting(self.cfg.meetings, title or path.rsplit("/", 1)[-1], source_file=path)
+    def digest(self, conf_ref, day) -> dict:
+        c = conference.find(self.cfg, conf_ref)
+        if not c:
+            return {"ok": False, "error": f"No conference matches {conf_ref!r}."}
+        day = day or datetime.now().date().isoformat()
+        key = f"digest {c.name} {day}"
 
         def run():
-            self.jobs[folder.name] = "transcribing"
-            rec = Recording(self.cfg, self.whisper, folder, [f"file:{path}"], log=log)
+            self.jobs[key] = "writing digest"
+            try:
+                p = c.digest(self.cfg, day)
+                self.jobs[key] = f"done: {p}"
+            except Exception as e:
+                self.jobs[key] = f"failed: {e}"
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "conference": c.name, "day": day, "digest": "being written"}
+
+    # ------------------------------------------------------------ conference upkeep
+
+    def conference_work(self, c, force=False, notes_on=None):
+        """Settle due talk boundaries, write talk notes, write day digests."""
+        notes_on = self.cfg.auto_summarize if notes_on is None else notes_on
+        now = datetime.now()
+        for kind, e, nxt in c.pending_settlements(now, force=force):
+            try:
+                r = c.settle(self.cfg, kind, e, nxt)
+                log(f"settled {kind} {e['folder']}: {r['method']} n={r['last_line_of_prev']} m={r['first_line_of_next']}")
+            except Exception as err:
+                log(f"settle failed for {e['folder']}: {err}")
+                continue
+            if notes_on and providers.available(self.cfg) and kind in ("pair", "end"):
+                key = storage.ident(self.cfg.meetings, c.root / e["folder"])
+                self.jobs[key] = "writing notes"
+                try:
+                    c.generate_talk_notes(self.cfg, e)
+                    self.jobs[key] = "notes done"
+                except Exception as err:
+                    self.jobs[key] = f"notes failed: {err}"
+        if notes_on and providers.available(self.cfg):
+            for day in c.digest_due(now):
+                try:
+                    c.digest(self.cfg, day)
+                    log(f"digest written for {c.name} {day}")
+                except Exception as err:
+                    log(f"digest failed for {day}: {err}")
+                    c.update(lambda m: m["jobs"].__setitem__(f"digest:{day}", f"failed: {err}"))
+
+    def _scheduler(self):
+        while True:
+            time.sleep(30)
+            for root in list(self.watch):
+                try:
+                    c = conference.Conference(root)
+                    self.conference_work(c)
+                    if not (self.rec and isinstance(self.rec.router, ConferenceRouter) and self.rec.router.conf.root == root) \
+                            and not c.pending_settlements(datetime.now() + timedelta(days=1)) and not c.digest_due(datetime.now() + timedelta(days=1)):
+                        self.watch.discard(root)
+                except Exception as e:
+                    log(f"scheduler error: {e}")
+
+    def refile(self, conf_ref, day) -> dict:
+        c = conference.find(self.cfg, conf_ref)
+        if not c:
+            return {"ok": False, "error": f"No conference matches {conf_ref!r}."}
+        return {"ok": True, **c.refile(day or datetime.now().date().isoformat())}
+
+    def boundary(self, conf_ref, talk, start=None, end=None) -> dict:
+        c = conference.find(self.cfg, conf_ref)
+        if not c:
+            return {"ok": False, "error": f"No conference matches {conf_ref!r}."}
+        return {"ok": True, **c.set_boundary(talk, start, end)}
+
+    # ------------------------------------------------------------ misc
+
+    def transcribe_file(self, path: str, title=None, do_summary=True, conf_ref=None, start=None) -> dict:
+        """A recorded file into a new meeting folder, or into a conference at its start time
+        (lines are then filed by the programme like a live recording)."""
+        if conf_ref is not None:
+            c = conference.find(self.cfg, conf_ref)
+            if not c:
+                return {"ok": False, "error": f"No conference matches {conf_ref!r}."}
+            if not start:
+                return {"ok": False, "error": "Give the recording's start time (YYYY-MM-DDTHH:MM[:SS])."}
+            router = ConferenceRouter(c)
+            folder = c.root
+        else:
+            folder = storage.new_meeting(self.cfg.meetings, title or path.rsplit("/", 1)[-1], source_file=path)
+            router = MeetingRouter(folder)
+
+        def run():
+            key = storage.ident(self.cfg.meetings, folder)
+            self.jobs[key] = "transcribing"
+            rec = Recording(self.cfg, self.whisper, router, [f"file:{path}"], log=log)
+            if start:
+                rec.file_start = datetime.fromisoformat(start)
             try:
                 rec.start()
                 rec.threads[0].join()
@@ -125,34 +258,34 @@ class Daemon:
                         self.whisper.stop()
                 if rec.errors:
                     raise RuntimeError("; ".join(rec.errors.values()))
-                self.jobs[folder.name] = "transcribed"
-                if do_summary:
-                    self.summarize_bg(folder)
+                self.jobs[key] = "transcribed"
+                if isinstance(router, ConferenceRouter):
+                    self.conference_work(router.conf, force=True, notes_on=do_summary)
+                elif do_summary:
+                    self._meeting_notes(folder)
             except Exception as e:
-                self.jobs[folder.name] = f"failed: {e}"
+                self.jobs[key] = f"failed: {e}"
                 log(traceback.format_exc())
         threading.Thread(target=run, daemon=True).start()
-        return {"ok": True, "meeting": folder.name, "path": str(folder)}
-
-    def summarize_meeting(self, ref) -> dict:
-        folder = storage.find(self.cfg.meetings, ref)
-        if not folder:
-            return {"ok": False, "error": f"No meeting matches {ref!r}."}
-        self.summarize_bg(folder)
-        return {"ok": True, "meeting": folder.name, "summary": "being written"}
+        return {"ok": True, "meeting": storage.ident(self.cfg.meetings, folder), "path": str(folder)}
 
     def note(self, text: str) -> dict:
         with self.lock:
             if not self.rec:
                 return {"ok": False, "error": "Not recording."}
-            with self.rec.write_lock, (self.rec.folder / "transcript.txt").open("a") as f:
-                f.write(f"[{datetime.now():%H:%M:%S}] Note: {text}\n")
-            return {"ok": True}
+            r = self.rec.router
+            if isinstance(r, ConferenceRouter):
+                p = r.conf.add_question(text)
+                if p:
+                    return {"ok": True, "added_to": str(p), "section": "My questions"}
+            now = datetime.now()
+            r.write(now, f"[{now:%H:%M:%S}] Note: {text}\n")
+            return {"ok": True, "added_to": "transcript"}
 
     def status(self) -> dict:
         with self.lock:
             s = {"recording": bool(self.rec), "meetings_dir": str(self.cfg.meetings),
-                 "jobs": dict(self.jobs)}
+                 "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs)}
             if self.rec:
                 s.update(self.rec.status())
             return s
@@ -164,11 +297,16 @@ def serve(cfg: Config | None = None):
     secret = token()
     routes = {
         ("GET", "/status"): lambda b: d.status(),
-        ("POST", "/start"): lambda b: d.start(b.get("title"), b.get("sources"), b.get("event")),
+        ("POST", "/start"): lambda b: d.start(b.get("title"), b.get("sources"), b.get("event"),
+                                              b.get("context", "meeting"), b.get("conference")),
         ("POST", "/stop"): lambda b: d.stop(b.get("summarize"), b.get("wait", False)),
         ("POST", "/note"): lambda b: d.note(b.get("text", "")),
-        ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize", True)),
-        ("POST", "/summarize"): lambda b: d.summarize_meeting(b.get("meeting")),
+        ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize", True),
+                                                             b.get("conference"), b.get("start")),
+        ("POST", "/notes"): lambda b: d.generate_notes(b.get("target")),
+        ("POST", "/digest"): lambda b: d.digest(b.get("conference"), b.get("day")),
+        ("POST", "/refile"): lambda b: d.refile(b.get("conference"), b.get("day")),
+        ("POST", "/boundary"): lambda b: d.boundary(b.get("conference"), b["talk"], b.get("start"), b.get("end")),
     }
 
     class Handler(BaseHTTPRequestHandler):

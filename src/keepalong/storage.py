@@ -3,7 +3,8 @@
     ~/Meetings/2026-12-15 1430 Weekly sync/
         transcript.txt   [14:30:05] Mic: sentence...
         meta.json        title, start, end, sources, calendar event
-        summary.md       written when the meeting stops (or by Claude via MCP)
+        notes.md         Summary, Key points, Action items, Open questions (generated on stop
+                         by the configured provider, or written by your AI via MCP)
         audio.wav        only if keep_audio is on
 """
 from __future__ import annotations
@@ -30,7 +31,8 @@ def new_meeting(root: Path, title: str | None, when: datetime | None = None, **m
         folder = root / f"{base} ({n})"
         n += 1
     folder.mkdir(parents=True)
-    write_meta(folder, {"title": title or "Meeting", "start": when.isoformat(timespec="seconds"), **meta})
+    write_meta(folder, {"context": "meeting", "title": title or "Meeting",
+                        "start": when.isoformat(timespec="seconds"), **meta})
     (folder / "transcript.txt").touch()
     return folder
 
@@ -51,24 +53,59 @@ def update_meta(folder: Path, **changes) -> dict:
     return meta
 
 
+def _bases(root: Path) -> list[Path]:
+    """Where meeting ids are relative to: the meetings folder, plus the parent of
+    every registered conference that lives elsewhere."""
+    from .conference import registry
+    bases = [root]
+    for p in registry().values():
+        p = Path(p)
+        if p.exists() and root not in p.parents:
+            bases.append(p.parent)
+    return bases
+
+
+def _walk(base: Path, roots: list[Path]) -> list[Path]:
+    out = []
+    for r in roots:
+        if not r.exists():
+            continue
+        for t in [r / "transcript.txt", *r.glob("*/transcript.txt"), *r.glob("*/*/transcript.txt"),
+                  *r.glob("*/*/*/transcript.txt")]:
+            if t.is_file():
+                out.append(t.parent)
+    return out
+
+
 def meetings(root: Path) -> list[Path]:
-    """Newest first."""
-    if not root.exists():
-        return []
-    return sorted((p for p in root.iterdir() if (p / "transcript.txt").exists()), key=lambda p: p.name, reverse=True)
+    """Every folder with a transcript (meetings, talks, Breaks), most recently written first."""
+    from .conference import registry
+    found = set(_walk(root, [root]))
+    for p in registry().values():
+        found |= set(_walk(Path(p).parent, [Path(p)]))
+    return sorted(found, key=lambda p: (p / "transcript.txt").stat().st_mtime, reverse=True)
+
+
+def ident(root: Path, folder: Path) -> str:
+    for b in _bases(root):
+        try:
+            return str(folder.relative_to(b))
+        except ValueError:
+            continue
+    return str(folder)
 
 
 def find(root: Path, ref: str | None) -> Path | None:
-    """A meeting by folder name, unique substring, or None for the latest."""
+    """A meeting/talk by id (path relative to the meetings folder), unique substring, or None for the latest."""
     items = meetings(root)
     if not items:
         return None
     if not ref:
         return items[0]
     for p in items:
-        if p.name == ref:
+        if ident(root, p) == ref or p.name == ref:
             return p
-    hits = [p for p in items if ref.lower() in p.name.lower()]
+    hits = [p for p in items if ref.lower() in ident(root, p).lower()]
     return hits[0] if hits else None
 
 
@@ -77,22 +114,32 @@ def lines(folder: Path) -> list[str]:
     return p.read_text().splitlines() if p.exists() else []
 
 
-def summary_info(folder: Path) -> dict:
-    meta = read_meta(folder)
+def notes_path(folder: Path) -> Path:
+    p = folder / "notes.md"
+    legacy = folder / "summary.md"
+    return legacy if legacy.exists() and not p.exists() else p
+
+
+def summary_info(folder: Path, root: Path | None = None) -> dict:
+    meta = read_meta(folder) if (folder / "meta.json").exists() else {}
     text = lines(folder)
     spoken = [l for l in text if LINE.match(l)]
+    conf = next((p for p in [folder, *folder.parents] if (p / "conference.json").exists()), None)
     return {
-        "id": folder.name,
-        "title": meta.get("title"),
+        "id": ident(root, folder) if root else folder.name,
+        "context": "conference" if conf else meta.get("context", "meeting"),
+        "conference": json.loads((conf / "conference.json").read_text()).get("name") if conf else None,
+        "title": meta.get("title") or folder.name,
         "start": meta.get("start"),
         "end": meta.get("end"),
         "lines": len(spoken),
-        "has_summary": (folder / "summary.md").exists(),
+        "has_notes": notes_path(folder).exists() and "## Summary" in notes_path(folder).read_text(),
         "path": str(folder),
     }
 
 
 def search(root: Path, query: str, limit: int = 30, context: int = 1) -> list[dict]:
+    """Lines containing every word of query (raw day logs are skipped: talks hold the same lines)."""
     words = [w.lower() for w in query.split() if w]
     out = []
     for folder in meetings(root):
@@ -101,7 +148,7 @@ def search(root: Path, query: str, limit: int = 30, context: int = 1) -> list[di
             low = l.lower()
             if all(w in low for w in words):
                 out.append({
-                    "meeting": folder.name,
+                    "meeting": ident(root, folder),
                     "line": i + 1,
                     "text": "\n".join(text[max(0, i - context): i + context + 1]),
                 })

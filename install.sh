@@ -5,10 +5,12 @@
 #                    large-v3-turbo (multilingual; set language "auto" in config)
 #   --no-service     don't install the launchd background agent
 #   --no-claude      don't register the MCP server with Claude Code
+#   --dev            install the CLI in editable mode (code runs from this folder)
 #
-# Installs: whisper.cpp (Homebrew), uv, the keepalong CLI (~/.local/bin),
-# the Swift audio helper, a Whisper model, a launchd agent, and the MCP server
-# for Claude Code. Nothing is recorded until you (or Claude) start a recording.
+# Installs: whisper.cpp (Homebrew), uv, the keepalong CLI (~/.local/bin, a copy, so
+# the background agent never runs code from ~/Documents), the Swift audio helper,
+# a Whisper model, a launchd agent, and the MCP server for Claude Code.
+# Nothing is recorded until you (or your AI) start a recording.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
@@ -16,12 +18,14 @@ HOME_DIR="${KEEPALONG_HOME:-$HOME/Library/Application Support/keepalong}"
 MODEL_NAME="base.en"
 SERVICE=1
 CLAUDE=1
+EDITABLE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) MODEL_NAME="$2"; shift ;;
     --no-service) SERVICE=0 ;;
     --no-claude) CLAUDE=0 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --dev) EDITABLE="--editable" ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "Unknown option $1"; exit 64 ;;
   esac
   shift
@@ -63,7 +67,7 @@ if [ ! -f "$MODEL" ]; then
 fi
 
 say "Installing the keepalong CLI"
-uv tool install --force --quiet --editable "$REPO"
+uv tool install --force --quiet $EDITABLE "$REPO"
 BIN="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
 "$BIN/keepalong" init --model "$MODEL" --capture-bin "$HOME_DIR/bin/capture"
 
@@ -91,6 +95,11 @@ On the first recording macOS asks for permission for "capture":
   - System Audio Recording (Privacy & Security > Screen & System Audio Recording)
 Rebuilding the helper (rerunning this script) can make macOS ask again.
 
-Claude Desktop: add this to Settings > Developer > Edit Config:
+Notes: by default headless Claude Code writes them (if installed). To use the
+Anthropic or OpenAI API or a local Ollama model, set "summary" in the config;
+store keys with: keepalong key set anthropic|openai
+
+Other MCP clients (Claude Desktop, Cursor, Gemini CLI...): use this stdio server:
 $("$BIN/keepalong" desktop-config)
+URL-only clients: keepalong http enable   (see README for ChatGPT)
 EOF
