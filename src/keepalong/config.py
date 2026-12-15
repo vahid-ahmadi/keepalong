@@ -45,8 +45,8 @@ class Config:
     silence_ms: int = 800
     max_utterance_s: float = 20.0
     min_speech_ms: int = 400
-    vad_ratio: float = 3.0  # speech = louder than noise floor x this
-    vad_min_level: float = 120.0  # ... and louder than this RMS (16-bit)
+    vad_ratio: float = 2.0  # speech = louder than noise floor x this
+    vad_min_level: float = 60.0  # ... and louder than this RMS (16-bit)
     keep_audio: bool = False  # also save audio.wav per meeting
     calendar: dict = field(default_factory=lambda: {"enabled": False, "auto_record": False, "calendars": ["primary"]})
 

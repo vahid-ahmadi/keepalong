@@ -51,6 +51,7 @@ def service(action: str):
             "RunAtLoad": True,
             "KeepAlive": True,
             "ProcessType": "Interactive",
+            "ExitTimeOut": 120,  # time to flush queued audio on stop/logout
             "EnvironmentVariables": {"PATH": path, "PYTHONUNBUFFERED": "1"},
             "StandardOutPath": str(LOG_DIR / "daemon.log"),
             "StandardErrorPath": str(LOG_DIR / "daemon.log"),

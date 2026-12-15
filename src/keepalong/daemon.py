@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import signal
 import sys
 import threading
 import traceback
@@ -210,6 +211,11 @@ def serve(cfg: Config | None = None):
             log(f"calendar disabled: {e}")
 
     srv = ThreadingHTTPServer(("127.0.0.1", cfg.daemon_port), Handler)
+
+    # launchd stops us with SIGTERM: finish the recording cleanly.
+    def on_term(*_):
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+    signal.signal(signal.SIGTERM, on_term)
     log(f"daemon listening on 127.0.0.1:{cfg.daemon_port}; meetings in {cfg.meetings}")
     try:
         srv.serve_forever()
