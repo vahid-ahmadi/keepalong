@@ -1,0 +1,124 @@
+"""notes.md for meetings and talks.
+
+The generator owns only some sections (replaced by heading); everything else
+in notes.md (the header written from the schedule, "## My questions", your
+own sections) is never touched.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import providers
+from .config import Config
+
+MEETING_SECTIONS = ["Summary", "Key points", "Action items", "Open questions"]
+TALK_SECTIONS = ["Summary", "Key points"]
+
+MEETING_PROMPT = """Below is the transcript of a recorded meeting or call ("{title}", {when}).
+Lines look like "[HH:MM:SS] Source: text"; "Mic" is the room microphone or the user,
+"Call" is remote participants. Speech recognition mishears words, so fix obvious
+errors from context and do not invent names or facts.
+
+Write Markdown with exactly these level-2 sections and nothing else:
+## Summary
+3-6 sentences: what it was about and what came out of it.
+## Key points
+Bullets with concrete claims, numbers, decisions; add the [HH:MM] time to each.
+## Action items
+Bullets: who does what (by when). "None stated." if none.
+## Open questions
+Questions raised and whether they were answered.
+
+{data}"""
+
+TALK_PROMPT = """Below is the transcript of one conference talk: "{title}" by {speaker}, {when}.
+It comes from a room microphone through speech recognition, so expect misheard
+jargon and names; fix obvious ones from context and the title, and flag guesses.
+Lines look like "[HH:MM:SS] Mic: text". The end may include audience Q&A.
+
+Write Markdown with exactly these level-2 sections and nothing else:
+## Summary
+**Goal:** one or two sentences. **Method:** two to four sentences. **Main results:** bullets.
+**Bottom line:** one sentence. Plain language a smart non-specialist can follow.
+## Key points
+Bullets: key mechanisms, caveats, and what came up in Q&A (with [HH:MM] times).
+
+{data}"""
+
+DIGEST_PROMPT = """Below are the notes of every talk on {day} of the conference "{name}".
+Write a Markdown digest for the day with exactly these level-2 sections:
+## Themes
+3-6 bullets: what connected the talks, where they disagreed.
+## Talk by talk
+One bullet per talk: **Speaker - short title**: the single most important result.
+## Worth following up
+Bullets: papers, data, methods or people worth a follow-up, with the talk they came from.
+
+{data}"""
+
+
+def sections(md: str) -> dict[str, str]:
+    """{heading: body} for each '## heading' block."""
+    out = {}
+    for m in re.finditer(r"^## (.+?)\n(.*?)(?=^## |\Z)", md, re.S | re.M):
+        out[m.group(1).strip()] = m.group(2).strip()
+    return out
+
+
+def replace_sections(md: str, new: dict[str, str], order: list[str]) -> str:
+    """Replace (or append) the given ## sections, keeping everything else."""
+    for head in order:
+        if head not in new:
+            continue
+        block = f"## {head}\n{new[head].strip()}\n\n"
+        pat = re.compile(rf"^## {re.escape(head)}\n.*?(?=^## |\Z)", re.S | re.M)
+        if pat.search(md):
+            md = pat.sub(lambda _: block, md, count=1)
+        else:
+            # Insert before "## My questions" so personal notes stay last.
+            mq = re.search(r"^## My questions", md, re.M)
+            md = md[: mq.start()] + block + md[mq.start():] if mq else md.rstrip() + "\n\n" + block
+    return md.rstrip() + "\n"
+
+
+def save(folder: Path, markdown: str, owned: list[str]) -> Path:
+    """Save generated Markdown: if it has ## sections, merge those; else replace the file."""
+    p = folder / "notes.md"
+    current = p.read_text() if p.exists() else ""
+    new = sections(markdown)
+    if new and current:
+        p.write_text(replace_sections(current, new, list(new)))
+    else:
+        p.write_text(markdown.strip() + "\n")
+    return p
+
+
+def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> Path:
+    when = (meta.get("start") or "")[:16].replace("T", " ")
+    prompt = MEETING_PROMPT.format(title=meta.get("title", folder.name), when=when,
+                                   data=providers.data_block(transcript))
+    return _write(folder, providers.complete(cfg, prompt), MEETING_SECTIONS,
+                  header=f"# {meta.get('title', folder.name)}\n*{when}*\n")
+
+
+def generate_talk(cfg: Config, folder: Path, entry: dict, transcript: str) -> Path:
+    when = f"{entry['date']} {entry['start']}-{entry['end']}"
+    prompt = TALK_PROMPT.format(title=entry.get("title", ""), speaker=entry.get("speaker", "the speaker"),
+                                when=when, data=providers.data_block(transcript))
+    return _write(folder, providers.complete(cfg, prompt), TALK_SECTIONS)
+
+
+def generate_digest(cfg: Config, name: str, day: str, talk_notes: str) -> str:
+    return providers.complete(cfg, DIGEST_PROMPT.format(name=name, day=day,
+                                                         data=providers.data_block(talk_notes)))
+
+
+def _write(folder: Path, reply: str, owned: list[str], header: str = "") -> Path:
+    got = {k: v for k, v in sections(reply).items() if k in owned}
+    if not got:
+        raise ValueError("Model reply had none of the expected sections.")
+    p = folder / "notes.md"
+    current = p.read_text() if p.exists() else header
+    p.write_text(replace_sections(current, got, owned))
+    return p

@@ -1,5 +1,6 @@
 """A recording: one capture process per source, cut into utterances, transcribed
-in time order by one shared whisper-server, written to the meeting folder."""
+in time order by one shared whisper-server, and handed to a Router that files
+each line: MeetingRouter (one folder) or ConferenceRouter (by programme)."""
 from __future__ import annotations
 
 import queue
@@ -11,15 +12,56 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import storage
-from .config import Config
+from .config import SUPPORT, Config
 from .transcribe import RATE, Cleaner, Segmenter, Whisper
 
 
+class MeetingRouter:
+    context = "meeting"
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.lock = threading.Lock()
+
+    def write(self, when: datetime, line: str):
+        with self.lock, (self.folder / "transcript.txt").open("a") as f:
+            f.write(line)
+
+    def finish(self):
+        storage.update_meta(self.folder, end=datetime.now().isoformat(timespec="seconds"))
+
+    def info(self, root: Path) -> dict:
+        return {"context": "meeting", "meeting": storage.ident(root, self.folder), "path": str(self.folder),
+                "title": storage.read_meta(self.folder).get("title")}
+
+
+class ConferenceRouter:
+    context = "conference"
+
+    def __init__(self, conf):
+        self.conf = conf
+        self.folder = conf.root  # audio files, temp files
+
+    def write(self, when: datetime, line: str):
+        self.conf.append(when, line)
+
+    def finish(self):
+        pass
+
+    def info(self, root: Path) -> dict:
+        talk = self.conf.current_talk()
+        cur = self.conf.route(datetime.now())
+        return {"context": "conference", "conference": self.conf.name, "path": str(self.conf.root),
+                "meeting": storage.ident(root, cur), "title": talk.get("title") if talk else cur.name,
+                "current_talk": talk}
+
+
 class Recording:
-    def __init__(self, cfg: Config, whisper: Whisper, folder: Path, sources: list[str], log=print):
+    def __init__(self, cfg: Config, whisper: Whisper, router, sources: list[str], log=print):
         self.cfg = cfg
         self.whisper = whisper
-        self.folder = folder
+        self.router = router
+        self.folder = router.folder
         self.sources = sources
         self.log = log
         self.started = datetime.now()
@@ -58,7 +100,7 @@ class Recording:
         for w in self.wavs.values():
             w.close()
         self.marker("Stopped")
-        storage.update_meta(self.folder, end=datetime.now().isoformat(timespec="seconds"))
+        self.router.finish()
 
     def label(self, src: str) -> str:
         kind = src.split(":")[0]
@@ -67,8 +109,10 @@ class Recording:
         return self.cfg.labels.get(kind, kind.capitalize())
 
     def marker(self, text: str):
-        with self.write_lock, (self.folder / "transcript.txt").open("a") as f:
-            f.write(f"=== {text} {datetime.now():%Y-%m-%d %H:%M:%S} ===\n")
+        if getattr(self, "file_start", None) and isinstance(self.router, ConferenceRouter):
+            return  # an imported file: the programme times, not "now", matter
+        now = datetime.now()
+        self.router.write(now, f"=== {text} {now:%Y-%m-%d %H:%M:%S} ===\n")
 
     # ------------------------------------------------------------ capture
 
@@ -115,14 +159,15 @@ class Recording:
             time.sleep(min(2 ** info["restarts"], 30))
 
     def _capture_file(self, path: str):
-        tmp = self.folder / ".input.wav"
+        tmp = SUPPORT / f".input-{id(self)}.wav"
+        SUPPORT.mkdir(parents=True, exist_ok=True)
         r = subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", path, str(tmp)],
                            capture_output=True, text=True)
         if r.returncode != 0:
             self.errors["file"] = f"afconvert failed: {r.stderr.strip()}"
             self.log(self.errors["file"])
             return
-        start = datetime.fromisoformat(storage.read_meta(self.folder)["start"])
+        start = getattr(self, "file_start", None) or datetime.fromisoformat(storage.read_meta(self.folder)["start"])
         with wave.open(str(tmp), "rb") as w:
             class Frames:
                 def read(self, n):
@@ -174,8 +219,7 @@ class Recording:
             kept = self.cleaner.sentences(text)
             if kept:
                 line = f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n"
-                with self.write_lock, (self.folder / "transcript.txt").open("a") as f:
-                    f.write(line)
+                self.router.write(when, line)
 
     def _source_state(self, src: str) -> str:
         if src in self.errors:
@@ -193,9 +237,7 @@ class Recording:
 
     def status(self) -> dict:
         return {
-            "meeting": self.folder.name,
-            "path": str(self.folder),
-            "title": storage.read_meta(self.folder).get("title"),
+            **self.router.info(self.cfg.meetings),
             "started": self.started.isoformat(timespec="seconds"),
             "sources": {s: self._source_state(s) for s in self.sources},
             "queued_utterances": self.jobs.qsize(),

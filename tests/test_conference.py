@@ -1,0 +1,140 @@
+"""Conference filing: windows, overrun settle (cue fallback), refile, schedule rules, notes merge.
+
+Boundary times come from a real workshop day (PSE, 15 Dec 2026): Bilal's slot ended 10:15
+but he finished at 10:19:53 and Dyrda began at 10:21:33; Birinci ended 12:18:37 and
+Mercan began 12:19:15 (a 38 s handover). Lines here are synthetic.
+"""
+import json
+from datetime import datetime
+
+import pytest
+
+from keepalong import conference, notes
+from keepalong.config import Config
+
+DAY = "2026-12-15"
+PROGRAMME = [
+    {"date": DAY, "start": "09:30", "end": "10:15", "speaker": "Adrien Bilal (Stanford)", "title": "Climate Risk"},
+    {"date": DAY, "start": "10:15", "end": "11:00", "speaker": "Sebastian Dyrda (Toronto)", "title": "Optimal Climate Policy"},
+    {"date": DAY, "start": "11:00", "end": "11:30", "kind": "break", "title": "Coffee"},
+    {"date": DAY, "start": "11:30", "end": "12:15", "speaker": "Serdar Birinci (St. Louis Fed)", "title": "Labor Market Heterogeneity"},
+    {"date": DAY, "start": "12:15", "end": "13:00", "speaker": "Yusuf Mercan (KC Fed)", "title": "Cautious Careers"},
+]
+
+
+@pytest.fixture
+def conf(tmp_path, monkeypatch):
+    monkeypatch.setattr(conference, "REGISTRY", tmp_path / "conferences.json")
+    cfg = Config()
+    cfg.meetings_dir = str(tmp_path / "Meetings")
+    cfg.summary = {"provider": "none"}
+    c = conference.create(cfg, "Test Workshop", DAY)
+    c.set_schedule(PROGRAMME)
+    return cfg, c
+
+
+def at(t):
+    return datetime.fromisoformat(f"{DAY}T{t}")
+
+
+def write(c, rows):
+    for t, text in rows:
+        c.append(at(t), f"[{t}] Mic: {text}\n")
+
+
+def folder_of(c, speaker_part):
+    return next(e["folder"] for e in c.talks() if speaker_part in e["speaker"])
+
+
+def test_folders_and_headers(conf):
+    _, c = conf
+    names = [e["folder"] for e in c.talks()]
+    assert names[0] == "Day 1 - Tue 15 Dec/01 09.30 Bilal - Climate Risk"
+    assert names[2].startswith("Day 1 - Tue 15 Dec/03 11.30 Birinci")
+    notes_md = (c.root / names[0] / "notes.md").read_text()
+    assert "**Speaker:** Adrien Bilal (Stanford)" in notes_md and "## My questions" in notes_md
+
+
+def test_provisional_windows_back_to_back_and_before_break(conf):
+    _, c = conf
+    w = {e["speaker"].split()[0]: (s.time().isoformat(), en.time().isoformat()) for e, s, en in c.windows(DAY)}
+    assert w["Adrien"] == ("09:30:00", "10:20:00")      # +5 min, next talk back-to-back
+    assert w["Sebastian"] == ("10:20:00", "11:10:00")   # pushed start; +10 min before a break
+    assert w["Serdar"] == ("11:30:00", "12:20:00")
+
+
+def test_live_routing_overrun_goes_to_previous_talk(conf):
+    _, c = conf
+    assert c.route(at("10:19:53")).name.startswith("01 09.30 Bilal")
+    assert c.route(at("10:21:33")).name.startswith("02 10.15 Dyrda")
+    assert c.route(at("11:15:00")).name == conference.BREAKS
+
+
+def test_settle_cue_fallback_and_refile(conf):
+    cfg, c = conf
+    write(c, [("10:14:00", "So the risk premium nearly vanishes."),
+              ("10:17:10", "Question: what about tornadoes?"),
+              ("10:19:53", "Thank you, let's thank the speaker."),
+              ("10:20:40", "Our next speaker is Sebastian Dyrda."),
+              ("10:21:33", "Thanks. Optimal climate policy with incomplete markets."),
+              ("10:30:00", "The carbon tax should be higher.")])
+    r = c.settle(cfg, "pair", c.talks()[0], c.talks()[1])
+    assert r["method"] == "cue"  # provider is 'none'
+    bilal = (c.root / folder_of(c, "Bilal") / "transcript.txt").read_text()
+    dyrda = (c.root / folder_of(c, "Dyrda") / "transcript.txt").read_text()
+    assert "tornadoes" in bilal and "thank the speaker" in bilal
+    assert "Our next speaker" in dyrda and "carbon tax" in dyrda
+    before = {e["folder"]: (c.root / e["folder"] / "transcript.txt").read_text() for e in c.talks()}
+    c.refile(DAY)  # idempotent
+    assert before == {e["folder"]: (c.root / e["folder"] / "transcript.txt").read_text() for e in c.talks()}
+
+
+def test_manual_boundary_splits_handover_into_breaks(conf):
+    _, c = conf
+    write(c, [("12:18:37", "That's all, thank you."), ("12:18:50", "Applause and set-up."),
+              ("12:19:15", "I'm Yusuf, this is joint work.")])
+    c.set_boundary("Birinci", ends_at="12:18:38")
+    c.set_boundary("Mercan", starts_at="12:19:15")
+    assert "Applause" in (c.root / conference.BREAKS / "transcript.txt").read_text()
+    assert "joint work" in (c.root / folder_of(c, "Mercan") / "transcript.txt").read_text()
+    assert "That's all" in (c.root / folder_of(c, "Birinci") / "transcript.txt").read_text()
+
+
+def test_breaks_keep_other_days(conf):
+    _, c = conf
+    p = c.root / conference.BREAKS / "transcript.txt"
+    p.write_text("=== 2026-12-14 ===\n[11:10:00] Mic: yesterday's coffee\n")
+    write(c, [("11:15:00", "today's coffee")])
+    c.refile(DAY)
+    text = p.read_text()
+    assert "yesterday's coffee" in text and "today's coffee" in text
+
+
+def test_schedule_validation(conf):
+    _, c = conf
+    with pytest.raises(ValueError, match="overlaps"):
+        c.set_schedule([{"date": DAY, "start": "09:40", "end": "09:50", "speaker": "X", "title": "Y"}])
+    with pytest.raises(ValueError, match="folder"):
+        c.set_schedule([{"date": DAY, "start": "14:00", "end": "14:30", "folder": "../../etc"}])
+
+
+def test_replace_never_drops_folder_with_lines(conf):
+    _, c = conf
+    write(c, [("09:40:00", "Climate risk is small.")])
+    c.set_schedule([{"date": DAY, "start": "14:00", "end": "14:45", "speaker": "New Speaker", "title": "New"}],
+                   replace=True)
+    assert any("Bilal" in e["folder"] for e in c.talks())
+
+
+def test_untouched_days_are_not_auto_settled(conf):
+    _, c = conf
+    assert c.pending_settlements(at("23:00:00")) == []  # nothing recorded yet
+    write(c, [("09:40:00", "x")])
+    assert c.pending_settlements(at("23:00:00"))
+
+
+def test_notes_merge_keeps_my_questions():
+    md = "# T\n\n## Summary\nold\n\n## My questions\n- 09:45: mine\n"
+    out = notes.replace_sections(md, {"Summary": "new", "Key points": "- k"}, ["Summary", "Key points"])
+    assert "new" in out and "old" not in out and "- 09:45: mine" in out
+    assert out.index("## Key points") < out.index("## My questions")

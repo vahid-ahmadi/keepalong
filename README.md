@@ -1,25 +1,31 @@
-# keepalong
+# Keepalong
 
-A meeting recorder that comes along to every talk and call and keeps Claude in the loop.
+A recorder that comes along to your meetings, calls and conferences, and keeps your AI in the loop.
 
 - **Hears the room and the call at once.** It records the microphone (in-room talks, your side) and
   call audio (Zoom, Meet, Teams, anything the Mac plays) through a Core Audio process tap,
   so no BlackHole or virtual audio device is needed (macOS 14.4+).
-- **Transcribes locally.** whisper.cpp runs on your Mac and no audio leaves it.
-- **One folder per meeting**, with timestamped lines and a summary (key points, action items,
-  open questions).
-- **Runs in the background.** A launchd agent records whether or not a chat is open.
-- **Talks to Claude.** An MCP server lets Claude start and stop recordings, follow a talk
-  live, answer questions about it, and search and summarize past meetings.
+- **Transcribes locally** with whisper.cpp. Audio never leaves your Mac.
+- **Two contexts.**
+  - *Meeting*: one folder per meeting or call.
+  - *Conference*: load the programme, and every line is filed under the talk on now. A folder
+    per talk, a folder per day, speaker overruns fixed automatically, notes per talk, a day
+    digest and a follow-ups list.
+- **Plain files.** Transcripts and notes are text and Markdown in `~/Meetings`, so any tool
+  can read them.
+- **Works with any AI.** An MCP server serves Claude Code, Claude Desktop, Cursor, Gemini CLI
+  and other MCP clients, with an optional HTTP endpoint for URL-based clients. Notes come
+  from your choice of headless Claude Code, the Anthropic API, the OpenAI API (or any
+  OpenAI-compatible server), a local Ollama model, or the AI you chat with.
+- **Runs in the background** as a launchd agent, whether or not a chat is open.
 
-> Status: MVP (v0.1). Mic, file transcription, summaries, the CLI and the MCP server are tested.
-> Call capture through the Core Audio tap is built but not yet verified end to end
-> (see [Status](#status)). Google Calendar is next.
+> Status: v0.2. See [Status](#status) for what is tested. Not yet verified: call capture
+> through the Core Audio tap, and the macOS permission prompts under launchd. Google Calendar
+> is next.
 
 ## Install
 
-Requires macOS (Apple silicon or Intel), the Xcode command line tools (`xcode-select --install`)
-and [Homebrew](https://brew.sh).
+Requires macOS, the Xcode command line tools (`xcode-select --install`) and [Homebrew](https://brew.sh).
 
 ```bash
 git clone git@github.com:vahid-ahmadi/keepalong.git
@@ -27,167 +33,241 @@ cd keepalong
 ./install.sh
 ```
 
-The script installs whisper.cpp and uv when they are missing. It then builds the audio helper,
-downloads the Whisper model (`base.en`, 140 MB), installs the `keepalong` command, starts the
-background agent and registers the MCP server with Claude Code. Options:
+The script installs whisper.cpp and uv when they are missing. It builds the audio helper,
+downloads the Whisper model (`base.en`, 140 MB), and installs the `keepalong` command (a copy,
+so the background agent never runs code from your Documents folder). It then starts the
+background agent and registers the MCP server with Claude Code if Claude Code is installed.
 
 | Option | Effect |
 |---|---|
-| `--model small.en` | More accurate, slower. Also `medium.en`, or `large-v3-turbo` (multilingual, set `"language": "auto"`) |
-| `--no-service` | Don't install the launchd agent. Run `keepalong daemon` yourself instead |
+| `--model small.en` | More accurate (recommended for talks in a room). Also `medium.en`, or `large-v3-turbo` (multilingual; set `"language": "auto"`) |
+| `--no-service` | No launchd agent: run `keepalong daemon` yourself |
 | `--no-claude` | Don't register with Claude Code |
+| `--dev` | Editable install that runs from the repo |
 
 **Permissions.** The first recording makes macOS ask whether **capture** may use the
-**Microphone** and **System Audio Recording**. If you miss the prompt, turn them on in
-System Settings → Privacy & Security (Microphone, and Screen & System Audio Recording).
-If permission is missing, a source records silence, and `keepalong status` shows
-`no signal for N s`.
+**Microphone** and **System Audio Recording**. If you miss the prompt, enable both in
+System Settings → Privacy & Security. Without permission a source records silence, and
+`keepalong status` shows `no signal for N s`. Rebuilding the helper can make macOS ask again.
 
-### Claude Code
+## Connect your AI
 
-`install.sh` runs this for you:
+All clients see the same tools (see [MCP tools](#mcp-tools)).
 
-```bash
-claude mcp add -s user keepalong -- ~/.local/bin/keepalong-mcp
-```
+| Client | How |
+|---|---|
+| Claude Code | `./install.sh` registers it, or `claude mcp add -s user keepalong -- ~/.local/bin/keepalong-mcp`. The plugin also adds a skill: `/plugin marketplace add vahid-ahmadi/keepalong`, then `/plugin install keepalong@keepalong` (use the plugin *or* the `mcp add`, not both) |
+| Claude Desktop, Cursor, Windsurf, Gemini CLI, other stdio MCP clients | Add a stdio server whose command is `~/.local/bin/keepalong-mcp`. `keepalong desktop-config` prints the JSON |
+| Clients that need a URL | `keepalong http enable` starts `http://127.0.0.1:8792/mcp`; `keepalong http url` shows the bearer token |
+| ChatGPT | See [ChatGPT and other cloud clients](#chatgpt-and-other-cloud-clients) |
+| No MCP | Read `~/Meetings` directly: everything is plain text and Markdown |
 
-Or install it as a plugin, which adds the MCP server plus a skill that tells Claude how to use it:
+### ChatGPT and other cloud clients
 
-```
-/plugin marketplace add vahid-ahmadi/keepalong
-/plugin install keepalong@keepalong
-```
+ChatGPT runs in OpenAI's cloud, so it cannot reach `127.0.0.1` on your Mac. To use it,
+expose the HTTP endpoint through an HTTPS tunnel you control, such as Cloudflare Tunnel,
+ngrok or Tailscale Funnel. Then add the tunnel URL as a custom connector (developer mode).
+Keep in mind:
 
-(The plugin still needs `./install.sh` once, for the background recorder and audio helper.
-Use either the plugin or the `claude mcp add` registration, not both: `./install.sh --no-claude`
-skips the latter.)
-
-### Claude Desktop
-
-Run `keepalong desktop-config` and paste the output into Settings → Developer → Edit Config.
+- Transcript text then passes through the tunnel provider and OpenAI, and anyone with the URL
+  and token can read your meetings. Audio still stays local.
+- The HTTP endpoint is **off by default** and **read-only by default**. It offers listing,
+  reading, searching, notes, schedule and follow-ups, but not start/stop or file
+  transcription. Set `"http_allow_control": true` to allow recording control.
+- Check OpenAI's current connector documentation for the authentication methods it
+  supports. Keepalong uses a static bearer token and has not been tested with ChatGPT.
 
 ## Use
 
-From Claude: *"Record this meeting as 'Budget sync'"*, *"What did the speaker say about
-the multiplier?"*, *"Stop and give me the action items"*, *"Find where we discussed hiring"*.
+### Meetings and calls
 
-From the terminal:
+Ask your AI: *"Record this call as 'Budget sync'"*, *"Stop and give me the action items"*,
+*"Find where we discussed hiring"*. Or use the terminal:
 
 ```bash
 keepalong start "Weekly sync"          # mic + call audio
-keepalong start "PSE seminar" --mic-only
+keepalong start "Interview" --mic-only
 keepalong status                       # health of each source, background jobs
 keepalong tail                         # follow the live transcript
-keepalong note "Slide 12: robustness"  # add a marker line
-keepalong stop                         # finishes transcription, then writes summary.md
-keepalong list | show [meeting] | search <words> | summarize [meeting]
+keepalong note "Decision: ship Friday"
+keepalong stop                         # finishes transcription, then writes notes.md
+keepalong list | show [id] | search <words> | notes [id]
 keepalong transcribe recording.m4a --title "Interview"   # any file macOS can read
-keepalong doctor                       # check the installation
 ```
-
-Meetings are saved like this:
 
 ```
 ~/Meetings/2026-12-15 1430 Weekly sync/
-    transcript.txt     [14:30:05] Mic: ...   /   [14:30:09] Call: ...
-    meta.json          title, start, end, sources
-    summary.md         Summary · Key points · Action items · Open questions
+    transcript.txt   [14:30:05] Mic: ...   /   [14:30:09] Call: ...
+    meta.json        context, title, start, end, sources
+    notes.md         Summary · Key points · Action items · Open questions
 ```
 
-### MCP tools
+### Conferences and workshops
+
+1. **Create it**: *"Create a conference 'PSE Macro Workshop' starting 15 Dec"*, or
+   `keepalong conference new "PSE Macro Workshop" --date 2026-12-15`.
+2. **Load the programme**: paste it, or give your AI the PDF or web page and ask it to load
+   the programme. The AI parses it and calls `set_schedule`. From the terminal:
+   `keepalong schedule import programme.pdf | https://… | -` (this needs a notes provider;
+   PDFs need `brew install poppler`). Check it with `keepalong schedule show`.
+3. **Record**: *"Record the conference"* or `keepalong start --conference --mic-only`. Start
+   and stop as often as you like, for example during breaks.
+4. **During a talk**: *"What is this speaker's main point? Explain the method simply."* The AI
+   uses `current_talk` and `follow_live`. `keepalong note "Why not use panel data?"` adds the
+   question to the talk's *My questions*. `keepalong followup "Read Coppola & Schaab 2026"`
+   adds an item to `Follow-ups.md`.
+
+```
+~/Meetings/2026-12 PSE Macro Workshop/
+    conference.json, schedule.json, Follow-ups.md
+    Day 1 - Tue 15 Dec/
+        full-transcript.txt            the whole day, as recorded (source of truth)
+        README.md                      day digest: themes, talk by talk, worth following up
+        01 09.30 Bilal - Climate Risk in Dynamic Spatial Equilibrium/
+            transcript.txt             this talk's lines
+            notes.md                   header from the programme, Summary, Key points, My questions
+    Breaks and other/transcript.txt    lines outside any talk, under date markers
+```
+
+**Overruns.** Speakers run over, and pauses don't reliably mark the end of a talk. At one
+workshop, speakers ran 1–7 min over with 80–120 s pauses inside the overrun, while one real
+handover was a 38 s pause. So keepalong files lines in three stages:
+
+- *Live:* after a slot ends, lines keep going to that talk for 5 min (next talk back-to-back)
+  or 10 min (a break follows).
+- *Settle:* 12 min after the next talk starts, the notes provider reads the numbered lines
+  around the boundary and says where the talk really ended and the next began. Handover
+  chatter goes to Breaks. Without a provider, keepalong looks for "thank you…" / "our next
+  speaker is…" cues, and otherwise falls back to the slot end. On a real workshop day this
+  matched the true boundaries to within 15 s.
+- *Manual:* *"Bilal actually finished at 10:20"* (`set_boundary`, or
+  `keepalong boundary Bilal --end 10:20`) always wins.
+
+Talk transcripts are rebuilt from the day's `full-transcript.txt` each time a boundary
+changes (`keepalong refile [day]`), so nothing is lost.
+
+**Notes.** Each talk's Summary and Key points are written once its boundary settles. The
+day digest goes into the day's `README.md` 20 min after the last talk (or `keepalong digest`).
+The generator only replaces those sections. Your header, *My questions* and anything you add
+are never touched.
+
+**Existing folders.** `keepalong conference adopt <folder>` uses a hand-made workshop folder
+with a `schedule.json` (keys `date, start, end, folder, speaker, paper|title`). Days that
+keepalong didn't record are never re-filed automatically.
+
+## Notes providers
+
+Set `"summary"` in the config (`keepalong config`):
+
+| `provider` | What writes notes | Key |
+|---|---|---|
+| `auto` (default) | `claude-cli` if Claude Code is installed, else `none` | none |
+| `claude-cli` | headless Claude Code (`claude -p`, no tools, no MCP), your Claude login | none |
+| `anthropic` | Anthropic API | `ANTHROPIC_API_KEY` or `keepalong key set anthropic` |
+| `openai` | OpenAI API, or any OpenAI-compatible server via `base_url` | `OPENAI_API_KEY` or `keepalong key set openai` |
+| `ollama` | a local model at `http://localhost:11434/v1`; nothing leaves the Mac | none |
+| `none` | nothing automatic: the AI you chat with writes notes via `save_notes` | none |
+
+Example: `"summary": {"provider": "ollama", "model": "llama3.1"}`. Keys are read from the
+environment first, then the macOS Keychain. Keys are never stored in `config.json`. The
+background agent doesn't see your shell environment, so use `keepalong key set`. The same
+provider also settles talk boundaries and parses programmes on the command line.
+
+## MCP tools
 
 | Tool | What it does |
 |---|---|
-| `start_recording(title?, sources?)` | Start a new meeting. Sources: `mic`, `system`, `device:<input name>` |
-| `stop_recording(summarize=True)` | Stop; the rest of the audio and the summary finish in the background |
-| `recording_status()` | Current meeting, health of each source, background jobs |
-| `follow_live(next_line)` | New lines since the last call, for live Q&A during a talk |
-| `add_note(text)` | Add a timestamped note to the live transcript |
-| `list_meetings`, `get_transcript`, `search_transcripts` | Read the archive (works when the daemon is down) |
-| `get_summary`, `save_summary`, `regenerate_summary` | Read, save (from Claude) or regenerate summary.md |
-| `transcribe_file(path)` | Transcribe an existing recording into a new meeting folder |
+| `start_recording(title?, sources?, context?, conference?)` | Start a meeting, or record into a conference. Sources: `mic`, `system`, `device:<input>` |
+| `stop_recording(write_notes)` | Stop. The remaining audio, boundaries and notes finish in the background |
+| `recording_status` | Current meeting or talk, source health, notes provider, jobs |
+| `follow_live(next_line)` | New lines since the last call; during a conference, tagged with their talk |
+| `add_note(text)` | A note line (meeting) or a *My questions* item (talk) |
+| `list_meetings`, `get_transcript`, `search_transcripts` | Read the archive (works when the recorder is down) |
+| `get_notes`, `save_notes`, `generate_notes` | Read, save (written by your AI) or generate notes.md |
+| `create_conference`, `set_schedule`, `get_schedule`, `list_conferences` | Conferences and programmes |
+| `current_talk`, `set_boundary`, `day_digest`, `add_followup` | Live talk, overrun fixes, digest, follow-ups |
+| `transcribe_file(path)` | Transcribe a recording into a new meeting (stdio only) |
+
+Over HTTP, only the read tools plus `add_followup` are offered, unless `http_allow_control` is on.
 
 ## How it works
 
 ```
-capture mic ─┐  16 kHz PCM   ┌─ energy VAD ─┐   utterances    ┌──────────────────┐
-             ├──────────────►│ (per source) ├────────────────►│ whisper-server   │ model loaded once,
-capture system┘              └──────────────┘                 │ (unix socket)    │ private socket
-  (Core Audio tap)                                            └────────┬─────────┘
-                                                                       ▼
-          launchd agent: keepalong daemon ──► cleanup (dedup, hallucination filter) ──► transcript.txt
-                 ▲  127.0.0.1 + token                                         │ on stop
-   CLI / MCP server (Claude)                          claude -p (no tools) ──► summary.md
+capture mic ───┐ 16 kHz PCM ┌ energy VAD ┐ utterances ┌──────────────────┐
+               ├───────────►│per source  ├───────────►│ whisper-server   │ model loaded once,
+capture system ┘            └────────────┘            │ (unix socket)    │ private socket
+ (Core Audio tap)                                     └────────┬─────────┘
+                                                               ▼
+ launchd agent ── cleanup (dedup, hallucination filter) ── Router ─┬─ meeting folder
+   ▲ 127.0.0.1 + token                                             └─ conference: day log →
+ CLI / MCP (stdio, optional HTTP)                                     talk by programme, settle, refile
+                                       notes provider (Claude / OpenAI / Ollama / your AI) → notes.md
 ```
 
-- `capture/capture.swift` is a small helper that streams one source as 16 kHz mono PCM.
-  `system` creates a private aggregate device around a process tap of all output, so you
-  still hear the call. `mic --device "BlackHole 2ch"` reads any named input.
-- The daemon splits audio into utterances at pauses (forced cut at 20 s, at the quietest
-  point) and sends them in order to one `whisper-server`.
+- `capture/capture.swift` streams one source as 16 kHz mono PCM. `system` makes a private
+  aggregate device around a process tap of all output, so you still hear the call.
+  `mic --device "BlackHole 2ch"` reads any named input.
 - Cleanup comes from a listener that ran for a full day at a workshop. It drops noise tags,
-  drops words Whisper invents in silence ("you", "thanks for watching"), and drops sentences
-  more than 75 % similar to one of the last 12. That last check is shared across sources, so
-  call audio the mic picks up from your speakers is not written twice.
-- The control API listens only on 127.0.0.1. It requires a random token stored in
-  `~/Library/Application Support/keepalong/token`, so web pages can't start a recording.
+  drops words Whisper invents in silence, and drops sentences more than 75 % similar to one
+  of the last 12. That last check is shared across sources, so the mic picking up the call
+  from your speakers isn't written twice.
+- The control API listens only on 127.0.0.1 and needs a random token
+  (`~/Library/Application Support/keepalong/token`), so web pages cannot start a recording.
 
 ## Privacy
 
-Audio and transcription stay on your Mac, and audio is not saved unless you set
-`"keep_audio": true`. Summaries are written by Claude: on stop, `claude -p` gets the
-transcript text, with tools and MCP servers turned off. Claude also sees transcript text
-when you ask it about a meeting. Set `"auto_summarize": false` to keep transcripts off
-Claude unless you ask. Check local rules before recording people.
+- Audio and transcription stay on your Mac, and audio is not saved unless `"keep_audio": true`.
+- Notes, talk boundaries and programme parsing send transcript or programme text to the notes
+  provider you choose. Choose `ollama` to keep everything local, or `none` and
+  `"auto_summarize": false` to send nothing unless you ask your AI.
+- Text passed to a model is wrapped as data, no tools are enabled, and replies are
+  schema-checked before being written to fixed filenames.
+- Check local rules, and the event's, before recording people.
 
 ## Configuration
 
-`keepalong config` prints the file (`~/Library/Application Support/keepalong/config.json`). Main keys:
+`keepalong config` prints `~/Library/Application Support/keepalong/config.json`. Main keys:
 
 | Key | Default | |
 |---|---|---|
-| `meetings_dir` | `~/Meetings` | where meeting folders go |
+| `meetings_dir` | `~/Meetings` | where meetings and conferences go (keep it out of Documents/iCloud: launchd agents may be blocked there) |
 | `model`, `language`, `threads` | base.en, `en`, 4 | Whisper |
 | `default_sources` | `["mic", "system"]` | e.g. `["mic", "device:BlackHole 2ch"]` |
-| `labels` | Mic / Call | names used in transcript lines |
+| `summary`, `auto_summarize` | auto, true | notes provider (see above) |
 | `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 2.0, 60 | utterance cutting |
-| `auto_summarize`, `summary_model` | true, sonnet | summary on stop |
 | `keep_audio` | false | also save audio-*.wav |
-| `daemon_port` | 8791 | local control API |
+| `daemon_port`, `http_port`, `http_allow_control` | 8791, 8792, false | local ports, HTTP control |
 
-After changing it, restart the agent: `keepalong service stop && keepalong service start`.
+After changes, restart the agent: `keepalong service stop && keepalong service start`.
 
-### BlackHole fallback
-
-If the process tap is unavailable (macOS < 14.4, or it is blocked by device policy), install
-[BlackHole 2ch](https://existential.audio/blackhole/) and create a Multi-Output Device
-(speakers + BlackHole) in Audio MIDI Setup. Make it your output, then set `default_sources`
-to `["mic", "device:BlackHole 2ch"]`.
+**BlackHole fallback.** If the process tap is unavailable (macOS < 14.4 or device policy),
+install [BlackHole 2ch](https://existential.audio/blackhole/) and create a Multi-Output
+Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and set
+`default_sources` to `["mic", "device:BlackHole 2ch"]`.
 
 ## Status
 
 | Area | State |
 |---|---|
-| Mic capture → transcript | works on live room audio (25 s test from a shell); far-field accuracy with `base.en` is modest, so `--model small.en` is recommended for talks |
-| File transcription, summaries via `claude -p` | tested |
-| CLI and daemon | tested from a shell (start/stop/status/transcribe/list/show/search) |
-| MCP server | 12 tools listed over stdio; status, list, read, search, follow and summary tools exercised |
+| File transcription, meeting notes (claude-cli provider) | tested |
+| Conference: programme import, live filing, overrun settle, refile, talk notes, day digest, follow-ups | tested end to end on a synthetic two-talk recording; boundary settling checked on a real workshop day (3 of 4 boundaries exact, 1 within 15 s); 10 unit tests (`uv run pytest`) |
+| MCP stdio (22 tools) and HTTP (token, origin check, read-only set) | tested |
+| Mic capture | works on live room audio from a shell; far-field accuracy with `base.en` is modest, so use `small.en` for talks |
+| Anthropic, OpenAI and Ollama providers | implemented, not yet run against the live services |
+| Call audio via Core Audio tap; permission prompts under launchd | built, not yet verified |
 | Installer | tested in an isolated prefix |
-| Call audio via Core Audio tap | built; end-to-end test pending the System Audio Recording permission |
-| Permission prompts under launchd | expected to name "capture"; to be confirmed |
-| Energy VAD on long, noisy room audio | defaults lowered after an offline check on room audio (keeps ~85 % vs 45 %); still to tune on full talks |
 
 ## Roadmap
 
-- Google Calendar (optional OAuth): name and file recordings after the current event, and
-  start and stop automatically around events.
-- Claude Desktop extension (`.mcpb`) for one-click install.
-- Speaker labels (diarization), and a menu-bar indicator showing when it is recording.
+- Google Calendar (optional OAuth): name meetings after the current event, start and stop
+  around events, and import a conference programme from calendar events.
+- Claude Desktop extension (`.mcpb`), speaker labels, menu-bar indicator, parallel sessions
+  and multi-room conferences, recordings that cross midnight.
 
 ## Uninstall
 
 ```bash
-keepalong service uninstall
+keepalong http disable; keepalong service uninstall
 claude mcp remove -s user keepalong
 uv tool uninstall keepalong
 rm -rf ~/Library/Application\ Support/keepalong   # your ~/Meetings are kept

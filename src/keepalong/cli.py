@@ -11,11 +11,13 @@ import sys
 import time
 from pathlib import Path
 
-from . import storage
+from . import conference, providers, storage
 from .config import CONFIG_FILE, LOG_DIR, SUPPORT, load
 
 LABEL = "local.keepalong.daemon"
 PLIST = Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
+HTTP_LABEL = "local.keepalong.http"
+HTTP_PLIST = Path.home() / "Library/LaunchAgents" / f"{HTTP_LABEL}.plist"
 
 
 def out(obj):
@@ -35,12 +37,30 @@ def daemon_call(path, body=None):
 
 # ---------------------------------------------------------------- launchd
 
+def _agent(label: str, plist: Path, args: list[str], log_name: str):
+    uid = os.getuid()
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    path = ":".join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin",
+                     "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    plist.write_bytes(plistlib.dumps({
+        "Label": label, "ProgramArguments": args, "RunAtLoad": True, "KeepAlive": True,
+        "EnvironmentVariables": {"PATH": path, "PYTHONUNBUFFERED": "1"},
+        "StandardOutPath": str(LOG_DIR / log_name), "StandardErrorPath": str(LOG_DIR / log_name),
+    }))
+    subprocess.run(["launchctl", "bootout", f"gui/{uid}/{label}"], capture_output=True)
+    subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], check=True)
+
+
+def _exe(name: str) -> str:
+    exe = Path(sys.executable).parent / name
+    return str(exe if exe.exists() else Path(shutil.which(name) or name))
+
+
 def service(action: str):
     uid = os.getuid()
     if action == "install":
-        exe = Path(sys.executable).parent / "keepalong"
-        if not exe.exists():
-            exe = Path(shutil.which("keepalong") or sys.argv[0]).resolve()
+        exe = _exe("keepalong")
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         path = ":".join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin",
                          "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
@@ -82,7 +102,7 @@ def doctor():
         ("whisper-server", Path(cfg.whisper_server).exists(), cfg.whisper_server),
         ("model", Path(cfg.model).exists(), cfg.model),
         ("capture helper", Path(cfg.capture_bin).exists(), cfg.capture_bin),
-        ("claude CLI (summaries)", Path(cfg.claude_bin).exists(), cfg.claude_bin),
+        ("notes provider", providers.available(cfg), providers.resolve(cfg)[0]),
         ("launchd agent", PLIST.exists(), str(PLIST)),
         ("meetings folder", cfg.meetings.exists(), str(cfg.meetings)),
     ]
@@ -99,14 +119,15 @@ def doctor():
 # ---------------------------------------------------------------- main
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="keepalong", description="Local meeting recorder and transcriber for Claude.")
+    p = argparse.ArgumentParser(prog="keepalong", description="Local meeting and conference recorder: transcripts and notes for any AI.")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start", help="start recording")
     s.add_argument("title", nargs="?")
     s.add_argument("--sources", help="comma list: mic,system,device:<name>")
     s.add_argument("--mic-only", action="store_true")
     s.add_argument("--call-only", action="store_true")
-    s = sub.add_parser("stop", help="stop recording (and write summary.md)")
+    s.add_argument("--conference", nargs="?", const="", help="record into a conference (latest if no name)")
+    s = sub.add_parser("stop", help="stop recording (and write notes)")
     s.add_argument("--no-summary", action="store_true")
     s.add_argument("--wait", action="store_true", help="wait until transcription finishes")
     sub.add_parser("status")
@@ -115,6 +136,8 @@ def main(argv=None):
     s = sub.add_parser("transcribe", help="transcribe an audio file into a new meeting folder")
     s.add_argument("file")
     s.add_argument("--title")
+    s.add_argument("--conference", help="file into this conference by its programme")
+    s.add_argument("--start", help="when the recording started, YYYY-MM-DDTHH:MM[:SS] (with --conference)")
     s.add_argument("--no-summary", action="store_true")
     s = sub.add_parser("list", help="list meetings")
     s.add_argument("-n", type=int, default=20)
@@ -124,8 +147,39 @@ def main(argv=None):
     s.add_argument("meeting", nargs="?")
     s = sub.add_parser("search")
     s.add_argument("query", nargs="+")
-    s = sub.add_parser("summarize", help="(re)write summary.md for a meeting")
+    s = sub.add_parser("notes", aliases=["summarize"], help="(re)write notes.md for a meeting or talk")
     s.add_argument("meeting", nargs="?")
+    s = sub.add_parser("conference", help="new NAME [--date D] | list | adopt PATH [--name N]")
+    s.add_argument("action", choices=["new", "list", "adopt"])
+    s.add_argument("arg", nargs="?")
+    s.add_argument("--date")
+    s.add_argument("--name")
+    s = sub.add_parser("schedule", help="import FILE|URL|- | show | check  (programme of a conference)")
+    s.add_argument("action", choices=["import", "show", "check"])
+    s.add_argument("source", nargs="?")
+    s.add_argument("--conference")
+    s.add_argument("--replace", action="store_true")
+    s = sub.add_parser("now", help="the talk on now")
+    s.add_argument("--conference")
+    s = sub.add_parser("boundary", help="set when a talk really started/ended")
+    s.add_argument("talk")
+    s.add_argument("--start")
+    s.add_argument("--end")
+    s.add_argument("--conference")
+    s = sub.add_parser("refile", help="re-file a conference day from its raw log")
+    s.add_argument("day", nargs="?")
+    s.add_argument("--conference")
+    s = sub.add_parser("digest", help="write the day digest (day README.md)")
+    s.add_argument("day", nargs="?")
+    s.add_argument("--conference")
+    s = sub.add_parser("followup", help="add to the conference Follow-ups.md")
+    s.add_argument("text", nargs="+")
+    s.add_argument("--conference")
+    s = sub.add_parser("key", help="store or remove an API key in the macOS Keychain")
+    s.add_argument("action", choices=["set", "rm"])
+    s.add_argument("provider", choices=["anthropic", "openai"])
+    s = sub.add_parser("http", help="optional HTTP MCP endpoint: enable | disable | url")
+    s.add_argument("action", choices=["enable", "disable", "url"])
     sub.add_parser("daemon", help="run the recorder in the foreground (launchd runs this)")
     s = sub.add_parser("service", help="manage the launchd background agent")
     s.add_argument("action", choices=["install", "uninstall", "start", "stop", "status"])
@@ -147,7 +201,10 @@ def main(argv=None):
             sources = ["mic"]
         if a.call_only:
             sources = ["system"]
-        out(daemon_call("/start", {"title": a.title, "sources": sources}))
+        body = {"title": a.title, "sources": sources}
+        if a.conference is not None:
+            body.update(context="conference", conference=a.conference or a.title)
+        out(daemon_call("/start", body))
     elif a.cmd == "stop":
         out(daemon_call("/stop", {"summarize": not a.no_summary, "wait": a.wait}))
     elif a.cmd == "status":
@@ -156,11 +213,12 @@ def main(argv=None):
         out(daemon_call("/note", {"text": " ".join(a.text)}))
     elif a.cmd == "transcribe":
         out(daemon_call("/transcribe", {"path": str(Path(a.file).resolve()), "title": a.title,
-                                        "summarize": not a.no_summary}))
+                                        "summarize": not a.no_summary, "conference": a.conference,
+                                        "start": a.start}))
     elif a.cmd == "list":
         for m in storage.meetings(cfg.meetings)[: a.n]:
-            i = storage.summary_info(m)
-            print(f"{i['id']}  ({i['lines']} lines{', summary' if i['has_summary'] else ''})")
+            i = storage.summary_info(m, cfg.meetings)
+            print(f"{i['id']}  ({i['lines']} lines{', notes' if i['has_notes'] else ''})")
     elif a.cmd == "show":
         m = storage.find(cfg.meetings, a.meeting) or sys.exit("No meeting found.")
         print((m / "transcript.txt").read_text(), end="")
@@ -180,11 +238,77 @@ def main(argv=None):
     elif a.cmd == "search":
         for hit in storage.search(cfg.meetings, " ".join(a.query)):
             print(f"--- {hit['meeting']} (line {hit['line']})\n{hit['text']}")
-    elif a.cmd == "summarize":
-        from . import summarize
+    elif a.cmd in ("notes", "summarize"):
         m = storage.find(cfg.meetings, a.meeting) or sys.exit("No meeting found.")
-        print(f"Summarizing {m.name} with claude -p ...", flush=True)
-        print(summarize.summarize(cfg, m).read_text())
+        out(daemon_call("/notes", {"target": storage.ident(cfg.meetings, m)}))
+    elif a.cmd == "conference":
+        if a.action == "new":
+            c = conference.create(cfg, a.arg or sys.exit("Give a name."), a.date)
+            print(f"Created {c.root}\nNext: keepalong schedule import <programme.pdf|url|->  --conference '{c.name}'")
+        elif a.action == "adopt":
+            c = conference.adopt(cfg, a.arg or sys.exit("Give a folder."), a.name)
+            warn = conference.risky_location(c.root)
+            print(f"Adopted {c.root} as '{c.name}' ({len(c.talks())} talks)" + (f"\nNote: {warn}" if warn else ""))
+        else:
+            for c in conference.all_conferences(cfg):
+                print(f"{c.name}  ({len(c.talks())} talks, {', '.join(c.days()) or 'no schedule'})  {c.root}")
+    elif a.cmd == "schedule":
+        c = conference.find(cfg, a.conference) or sys.exit("No conference; run: keepalong conference new NAME")
+        if a.action == "import":
+            from .programme import import_programme
+            entries = import_programme(cfg, a.source or "-", c)
+            merged = c.set_schedule(entries, a.replace)
+            print(f"Loaded {len(entries)} entries into '{c.name}'. Check with: keepalong schedule show")
+        else:
+            for e in c.schedule():
+                print(f"{e['date']} {e['start']}-{e['end']}  {e['kind']:5} {e.get('speaker', '')[:40]:40} {e.get('title', '')[:60]}")
+            if a.action == "check":
+                c.set_schedule([], False)  # re-validates and creates missing folders
+                print("OK")
+    elif a.cmd == "now":
+        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        out(c.current_talk() or "Between talks (Breaks and other).")
+    elif a.cmd == "boundary":
+        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        from .client import DaemonDown, call
+        try:
+            out(call("/boundary", {"conference": c.name, "talk": a.talk, "start": a.start, "end": a.end}))
+        except DaemonDown:
+            out(c.set_boundary(a.talk, a.start, a.end))
+    elif a.cmd == "refile":
+        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        from .client import DaemonDown, call
+        try:
+            out(call("/refile", {"conference": c.name, "day": a.day}))
+        except DaemonDown:
+            from datetime import date
+            out(c.refile(a.day or date.today().isoformat()))
+    elif a.cmd == "digest":
+        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        out(daemon_call("/digest", {"conference": c.name, "day": a.day}))
+    elif a.cmd == "followup":
+        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        print(c.add_followup(" ".join(a.text)))
+    elif a.cmd == "key":
+        if a.action == "set":
+            print(f"Paste your {a.provider} API key (input hidden; stored in the macOS Keychain):")
+            subprocess.run(["security", "add-generic-password", "-U", "-s", "keepalong", "-a", a.provider, "-w"])
+        else:
+            subprocess.run(["security", "delete-generic-password", "-s", "keepalong", "-a", a.provider])
+    elif a.cmd == "http":
+        from .mcp_server import http_token
+        uid = os.getuid()
+        if a.action == "enable":
+            http_token()
+            _agent(HTTP_LABEL, HTTP_PLIST, [_exe("keepalong-mcp"), "--http"], "http.log")
+            print(f"HTTP MCP on http://127.0.0.1:{cfg.http_port}/mcp "
+                  f"({'read + control' if cfg.http_allow_control else 'read-only'}). Token: keepalong http url")
+        elif a.action == "disable":
+            subprocess.run(["launchctl", "bootout", f"gui/{uid}/{HTTP_LABEL}"], capture_output=True)
+            HTTP_PLIST.unlink(missing_ok=True)
+            print("HTTP MCP disabled.")
+        else:
+            print(f"URL:    http://127.0.0.1:{cfg.http_port}/mcp\nHeader: Authorization: Bearer {http_token()}")
     elif a.cmd == "daemon":
         from .daemon import serve
         serve(cfg)
