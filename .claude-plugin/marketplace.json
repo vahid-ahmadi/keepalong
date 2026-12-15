@@ -1,0 +1,11 @@
+{
+  "name": "keepalong",
+  "owner": { "name": "Vahid Ahmadi" },
+  "plugins": [
+    {
+      "name": "keepalong",
+      "source": "./",
+      "description": "Local meeting recorder for Claude: mic + call audio, Whisper transcripts, summaries."
+    }
+  ]
+}

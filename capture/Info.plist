@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>local.keepalong.capture</string>
+	<key>CFBundleName</key>
+	<string>keepalong capture</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Transcribes in-room talks and your side of calls, locally on this Mac.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Transcribes call audio (Zoom, Meet, Teams) locally on this Mac.</string>
+</dict>
+</plist>

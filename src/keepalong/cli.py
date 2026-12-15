@@ -1,0 +1,216 @@
+"""keepalong command line."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import storage
+from .config import CONFIG_FILE, LOG_DIR, SUPPORT, load
+
+LABEL = "local.keepalong.daemon"
+PLIST = Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
+
+
+def out(obj):
+    if isinstance(obj, (dict, list)):
+        print(json.dumps(obj, indent=2, ensure_ascii=False))
+    else:
+        print(obj)
+
+
+def daemon_call(path, body=None):
+    from .client import DaemonDown, call
+    try:
+        return call(path, body)
+    except DaemonDown as e:
+        sys.exit(str(e))
+
+
+# ---------------------------------------------------------------- launchd
+
+def service(action: str):
+    uid = os.getuid()
+    if action == "install":
+        exe = Path(sys.executable).parent / "keepalong"
+        if not exe.exists():
+            exe = Path(shutil.which("keepalong") or sys.argv[0]).resolve()
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        path = ":".join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin",
+                         "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+        PLIST.parent.mkdir(parents=True, exist_ok=True)
+        PLIST.write_bytes(plistlib.dumps({
+            "Label": LABEL,
+            "ProgramArguments": [str(exe), "daemon"],
+            "RunAtLoad": True,
+            "KeepAlive": True,
+            "ProcessType": "Interactive",
+            "EnvironmentVariables": {"PATH": path, "PYTHONUNBUFFERED": "1"},
+            "StandardOutPath": str(LOG_DIR / "daemon.log"),
+            "StandardErrorPath": str(LOG_DIR / "daemon.log"),
+        }))
+        subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"], capture_output=True)
+        subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(PLIST)], check=True)
+        print(f"Installed and started {LABEL} (logs: {LOG_DIR / 'daemon.log'})")
+    elif action == "uninstall":
+        subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"], capture_output=True)
+        PLIST.unlink(missing_ok=True)
+        print(f"Removed {LABEL}. Your meetings are untouched.")
+    elif action == "start":
+        if not PLIST.exists():
+            sys.exit("Not installed. Run: keepalong service install")
+        subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(PLIST)], capture_output=True)
+        subprocess.run(["launchctl", "kickstart", f"gui/{uid}/{LABEL}"])
+    elif action == "stop":
+        subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"])
+    elif action == "status":
+        r = subprocess.run(["launchctl", "print", f"gui/{uid}/{LABEL}"], capture_output=True, text=True)
+        state = next((l.strip() for l in r.stdout.splitlines() if l.strip().startswith("state =")), "not loaded")
+        print(f"{LABEL}: {state}")
+
+
+def doctor():
+    cfg = load()
+    checks = [
+        ("whisper-server", Path(cfg.whisper_server).exists(), cfg.whisper_server),
+        ("model", Path(cfg.model).exists(), cfg.model),
+        ("capture helper", Path(cfg.capture_bin).exists(), cfg.capture_bin),
+        ("claude CLI (summaries)", Path(cfg.claude_bin).exists(), cfg.claude_bin),
+        ("launchd agent", PLIST.exists(), str(PLIST)),
+        ("meetings folder", cfg.meetings.exists(), str(cfg.meetings)),
+    ]
+    for name, ok, detail in checks:
+        print(f"{'✓' if ok else '✗'} {name:24} {detail}")
+    try:
+        from .client import call
+        s = call("/status")
+        print(f"✓ daemon                   running on 127.0.0.1:{cfg.daemon_port} (recording: {s['recording']})")
+    except Exception as e:
+        print(f"✗ daemon                   {e}")
+
+
+# ---------------------------------------------------------------- main
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="keepalong", description="Local meeting recorder and transcriber for Claude.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("start", help="start recording")
+    s.add_argument("title", nargs="?")
+    s.add_argument("--sources", help="comma list: mic,system,device:<name>")
+    s.add_argument("--mic-only", action="store_true")
+    s.add_argument("--call-only", action="store_true")
+    s = sub.add_parser("stop", help="stop recording (and write summary.md)")
+    s.add_argument("--no-summary", action="store_true")
+    s.add_argument("--wait", action="store_true", help="wait until transcription finishes")
+    sub.add_parser("status")
+    s = sub.add_parser("note", help="add a note line to the live transcript")
+    s.add_argument("text", nargs="+")
+    s = sub.add_parser("transcribe", help="transcribe an audio file into a new meeting folder")
+    s.add_argument("file")
+    s.add_argument("--title")
+    s.add_argument("--no-summary", action="store_true")
+    s = sub.add_parser("list", help="list meetings")
+    s.add_argument("-n", type=int, default=20)
+    s = sub.add_parser("show", help="print a transcript (latest by default)")
+    s.add_argument("meeting", nargs="?")
+    s = sub.add_parser("tail", help="follow the live transcript")
+    s.add_argument("meeting", nargs="?")
+    s = sub.add_parser("search")
+    s.add_argument("query", nargs="+")
+    s = sub.add_parser("summarize", help="(re)write summary.md for a meeting")
+    s.add_argument("meeting", nargs="?")
+    sub.add_parser("daemon", help="run the recorder in the foreground (launchd runs this)")
+    s = sub.add_parser("service", help="manage the launchd background agent")
+    s.add_argument("action", choices=["install", "uninstall", "start", "stop", "status"])
+    s = sub.add_parser("calendar", help="Google Calendar: connect | disconnect | next")
+    s.add_argument("action", choices=["connect", "disconnect", "next"])
+    s = sub.add_parser("init", help="write config.json with detected paths (keeps existing values)")
+    s.add_argument("--model")
+    s.add_argument("--meetings-dir")
+    s.add_argument("--capture-bin")
+    sub.add_parser("doctor", help="check the installation")
+    sub.add_parser("desktop-config", help="print the Claude Desktop MCP config snippet")
+    sub.add_parser("config", help="print config path and values")
+    a = p.parse_args(argv)
+    cfg = load()
+
+    if a.cmd == "start":
+        sources = a.sources.split(",") if a.sources else None
+        if a.mic_only:
+            sources = ["mic"]
+        if a.call_only:
+            sources = ["system"]
+        out(daemon_call("/start", {"title": a.title, "sources": sources}))
+    elif a.cmd == "stop":
+        out(daemon_call("/stop", {"summarize": not a.no_summary, "wait": a.wait}))
+    elif a.cmd == "status":
+        out(daemon_call("/status"))
+    elif a.cmd == "note":
+        out(daemon_call("/note", {"text": " ".join(a.text)}))
+    elif a.cmd == "transcribe":
+        out(daemon_call("/transcribe", {"path": str(Path(a.file).resolve()), "title": a.title,
+                                        "summarize": not a.no_summary}))
+    elif a.cmd == "list":
+        for m in storage.meetings(cfg.meetings)[: a.n]:
+            i = storage.summary_info(m)
+            print(f"{i['id']}  ({i['lines']} lines{', summary' if i['has_summary'] else ''})")
+    elif a.cmd == "show":
+        m = storage.find(cfg.meetings, a.meeting) or sys.exit("No meeting found.")
+        print((m / "transcript.txt").read_text(), end="")
+    elif a.cmd == "tail":
+        m = storage.find(cfg.meetings, a.meeting) or sys.exit("No meeting found.")
+        print(f"# {m}", flush=True)
+        with (m / "transcript.txt").open() as f:
+            try:
+                while True:
+                    line = f.readline()
+                    if line:
+                        print(line, end="", flush=True)
+                    else:
+                        time.sleep(0.5)
+            except KeyboardInterrupt:
+                pass
+    elif a.cmd == "search":
+        for hit in storage.search(cfg.meetings, " ".join(a.query)):
+            print(f"--- {hit['meeting']} (line {hit['line']})\n{hit['text']}")
+    elif a.cmd == "summarize":
+        from . import summarize
+        m = storage.find(cfg.meetings, a.meeting) or sys.exit("No meeting found.")
+        print(f"Summarizing {m.name} with claude -p ...", flush=True)
+        print(summarize.summarize(cfg, m).read_text())
+    elif a.cmd == "daemon":
+        from .daemon import serve
+        serve(cfg)
+    elif a.cmd == "service":
+        service(a.action)
+    elif a.cmd == "calendar":
+        from . import calendar_sync
+        calendar_sync.cli(cfg, a.action)
+    elif a.cmd == "init":
+        if a.model:
+            cfg.model = a.model
+        if a.meetings_dir:
+            cfg.meetings_dir = a.meetings_dir
+        if a.capture_bin:
+            cfg.capture_bin = a.capture_bin
+        cfg.meetings.mkdir(parents=True, exist_ok=True)
+        cfg.save()
+        print(f"Wrote {CONFIG_FILE}")
+    elif a.cmd == "desktop-config":
+        exe = Path(sys.executable).parent / "keepalong-mcp"
+        out({"mcpServers": {"keepalong": {"command": str(exe)}}})
+    elif a.cmd == "doctor":
+        doctor()
+    elif a.cmd == "config":
+        print(CONFIG_FILE)
+        out(json.loads(CONFIG_FILE.read_text()) if CONFIG_FILE.exists() else "(defaults; file not written yet)")
+
+
+if __name__ == "__main__":
+    main()
