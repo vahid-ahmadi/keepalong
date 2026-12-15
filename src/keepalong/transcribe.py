@@ -38,7 +38,7 @@ GHOSTS = {"you", "thanks for watching", "thank you for watching", "bye", "thank 
 class Segmenter:
     """Energy-based utterance cutter. feed() PCM bytes; yields (offset_s, pcm) per utterance."""
 
-    def __init__(self, silence_ms=800, max_s=20.0, min_speech_ms=400, ratio=3.0, min_level=120.0):
+    def __init__(self, silence_ms=800, max_s=20.0, min_speech_ms=400, ratio=2.0, min_level=60.0):
         self.ratio, self.min_level = ratio, min_level
         self.silence_frames = silence_ms // 30
         self.max_frames = int(max_s * 1000 / 30)

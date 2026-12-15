@@ -98,6 +98,8 @@ class Recording:
                 self.log(f"[{src}] {self.errors[src]}")
                 return
             self.procs[src] = proc
+            if self.stopping:  # stop() ran while we were starting
+                proc.terminate()
             threading.Thread(target=self._stderr, args=(src, proc), daemon=True).start()
             self._pump(src, label, proc.stdout, realtime=True)
             if self.stopping:

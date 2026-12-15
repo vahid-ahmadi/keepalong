@@ -58,7 +58,9 @@ Or install it as a plugin, which adds the MCP server plus a skill that tells Cla
 /plugin install keepalong@keepalong
 ```
 
-(The plugin still needs `./install.sh` once, for the background recorder and audio helper.)
+(The plugin still needs `./install.sh` once, for the background recorder and audio helper.
+Use either the plugin or the `claude mcp add` registration, not both: `./install.sh --no-claude`
+skips the latter.)
 
 ### Claude Desktop
 
@@ -148,7 +150,7 @@ Claude unless you ask. Check local rules before recording people.
 | `model`, `language`, `threads` | base.en, `en`, 4 | Whisper |
 | `default_sources` | `["mic", "system"]` | e.g. `["mic", "device:BlackHole 2ch"]` |
 | `labels` | Mic / Call | names used in transcript lines |
-| `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 3.0, 120 | utterance cutting |
+| `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 2.0, 60 | utterance cutting |
 | `auto_summarize`, `summary_model` | true, sonnet | summary on stop |
 | `keep_audio` | false | also save audio-*.wav |
 | `daemon_port` | 8791 | local control API |
@@ -166,13 +168,14 @@ to `["mic", "device:BlackHole 2ch"]`.
 
 | Area | State |
 |---|---|
-| Mic capture → transcript | tested (live room audio) |
+| Mic capture → transcript | works on live room audio (25 s test from a shell); far-field accuracy with `base.en` is modest, so `--model small.en` is recommended for talks |
 | File transcription, summaries via `claude -p` | tested |
-| CLI, daemon, MCP server (12 tools) | tested over stdio |
+| CLI and daemon | tested from a shell (start/stop/status/transcribe/list/show/search) |
+| MCP server | 12 tools listed over stdio; status, list, read, search, follow and summary tools exercised |
 | Installer | tested in an isolated prefix |
 | Call audio via Core Audio tap | built; end-to-end test pending the System Audio Recording permission |
 | Permission prompts under launchd | expected to name "capture"; to be confirmed |
-| Energy VAD on long, noisy room audio | to be tuned against the workshop recordings |
+| Energy VAD on long, noisy room audio | defaults lowered after an offline check on room audio (keeps ~85 % vs 45 %); still to tune on full talks |
 
 ## Roadmap
 
