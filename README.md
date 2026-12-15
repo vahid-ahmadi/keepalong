@@ -66,7 +66,9 @@ All clients see the same tools (see [MCP tools](#mcp-tools)).
 
 ChatGPT runs in OpenAI's cloud, so it cannot reach `127.0.0.1` on your Mac. To use it,
 expose the HTTP endpoint through an HTTPS tunnel you control, such as Cloudflare Tunnel,
-ngrok or Tailscale Funnel. Then add the tunnel URL as a custom connector (developer mode).
+ngrok or Tailscale Funnel. Add the tunnel's host name to `"http_allowed_hosts"` in the
+config (requests for any other host are refused with 421, as protection against DNS
+rebinding). Then add the tunnel URL as a custom connector (developer mode).
 Keep in mind:
 
 - Transcript text then passes through the tunnel provider and OpenAI, and anyone with the URL
@@ -188,7 +190,7 @@ provider also settles talk boundaries and parses programmes on the command line.
 | `current_talk`, `set_boundary`, `day_digest`, `add_followup` | Live talk, overrun fixes, digest, follow-ups |
 | `transcribe_file(path)` | Transcribe a recording into a new meeting (stdio only) |
 
-Over HTTP, only the read tools plus `add_followup` are offered, unless `http_allow_control` is on.
+Over HTTP, only the read tools plus `add_followup` (append-only) are offered, unless `http_allow_control` is on.
 
 ## How it works
 
@@ -236,7 +238,7 @@ capture system ┘            └────────────┘        
 | `summary`, `auto_summarize` | auto, true | notes provider (see above) |
 | `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 2.0, 60 | utterance cutting |
 | `keep_audio` | false | also save audio-*.wav |
-| `daemon_port`, `http_port`, `http_allow_control` | 8791, 8792, false | local ports, HTTP control |
+| `daemon_port`, `http_port`, `http_allow_control`, `http_allowed_hosts` | 8791, 8792, false, [] | local ports, HTTP control, tunnel host names |
 
 After changes, restart the agent: `keepalong service stop && keepalong service start`.
 
@@ -250,8 +252,8 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | Area | State |
 |---|---|
 | File transcription, meeting notes (claude-cli provider) | tested |
-| Conference: programme import, live filing, overrun settle, refile, talk notes, day digest, follow-ups | tested end to end on a synthetic two-talk recording; boundary settling checked on a real workshop day (3 of 4 boundaries exact, 1 within 15 s); 10 unit tests (`uv run pytest`) |
-| MCP stdio (22 tools) and HTTP (token, origin check, read-only set) | tested |
+| Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). 12 unit tests (`uv run pytest`). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
+| MCP stdio (22 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
 | Mic capture | works on live room audio from a shell; far-field accuracy with `base.en` is modest, so use `small.en` for talks |
 | Anthropic, OpenAI and Ollama providers | implemented, not yet run against the live services |
 | Call audio via Core Audio tap; permission prompts under launchd | built, not yet verified |

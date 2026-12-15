@@ -10,6 +10,7 @@ folders, so it works even when the background recorder is not running.
 from __future__ import annotations
 
 import argparse
+from urllib.parse import urlparse
 import secrets
 import sys
 from datetime import datetime
@@ -174,7 +175,6 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
                 "hint": None if text and "## Summary" in text else
                 "No generated notes yet: write them and save_notes, or call generate_notes."}
 
-    @tool()
     def save_notes(markdown: str, meeting: str | None = None) -> dict:
         """Save notes you wrote. '## ' sections replace the same sections in notes.md (the header
         and '## My questions' are kept); without sections the file is replaced. Meetings: Summary,
@@ -186,10 +186,13 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         """Same as get_notes (v0.1 name)."""
         return get_notes(meeting)
 
-    @tool()
     def save_summary(markdown: str, meeting: str | None = None) -> dict:
         """Same as save_notes (v0.1 name)."""
         return save_notes(markdown, meeting)
+
+    if control:  # writing notes is not offered over read-only HTTP
+        tool()(save_notes)
+        tool()(save_summary)
 
     # ---------------------------------------------------------------- conferences
     @tool()
@@ -213,7 +216,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         p = c.root / t["folder"] / "notes.md"
         return {"conference": c.name, "current_talk": t, "notes": p.read_text() if p.exists() else None}
 
-    @tool()
+    @tool()  # appends only; offered over HTTP too
     def add_followup(text: str, conference: str | None = None, talk: str | None = None) -> dict:
         """Append an item to the conference's Follow-ups.md (tagged with the current or given talk)."""
         return {"saved": str(_conf(conference).add_followup(text, talk))}
@@ -282,14 +285,18 @@ def serve_http(port: int | None = None):
 
     cfg = _cfg()
     port = port or cfg.http_port
-    app = build(control=cfg.http_allow_control, http=True).streamable_http_app()
+    from mcp.server.transport_security import TransportSecuritySettings
+    hosts = [f"127.0.0.1:{port}", f"localhost:{port}", *cfg.http_allowed_hosts]
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=hosts,
+                                         allowed_origins=[f"http://{h}" for h in hosts[:2]])
+    app = build(control=cfg.http_allow_control, http=True).streamable_http_app(transport_security=security)
     token = http_token()
 
     async def guarded(scope, receive, send):
         if scope["type"] == "http":
             h = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
             origin = h.get("origin")
-            ok_origin = origin is None or origin.startswith(("http://127.0.0.1", "http://localhost"))
+            ok_origin = origin is None or urlparse(origin).hostname in ("127.0.0.1", "localhost", "::1")
             ok_token = secrets.compare_digest(h.get("authorization", ""), f"Bearer {token}")
             if not (ok_origin and ok_token):
                 await send({"type": "http.response.start", "status": 401,

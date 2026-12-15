@@ -329,8 +329,16 @@ class Conference:
         for e, s, en in self.windows(now.date().isoformat()):
             if s <= now < en:
                 slot_end = datetime.fromisoformat(f"{e['date']}T{_hm(e['end'])}")
-                return {**e, "minutes_left_in_slot": round((slot_end - now).total_seconds() / 60, 1),
-                        "overrunning": now >= slot_end}
+                out = {**e, "minutes_left_in_slot": round((slot_end - now).total_seconds() / 60, 1),
+                       "overrunning": now >= slot_end}
+                if now >= slot_end:  # the next talk may already have begun: name it too
+                    nxt = next((x for x in self.talks(e["date"]) if x["start"] >= e["end"]
+                                and datetime.fromisoformat(f"{x['date']}T{_hm(x['start'])}") <= now), None)
+                    if nxt:
+                        out["scheduled_now"] = {k: nxt[k] for k in ("speaker", "title", "start", "end", "folder")}
+                        out["note"] = (f"{e.get('speaker')} may still be overrunning, or {nxt.get('speaker')} "
+                                       "may have started; check the latest lines.")
+                return out
         return None
 
     def raw_log(self, day: str) -> Path:
@@ -438,7 +446,8 @@ class Conference:
         return {"talk": e["folder"], **self.refile(e["date"])}
 
     def pending_settlements(self, now: datetime, force: bool = False) -> list[tuple[str, dict, dict | None]]:
-        """Boundaries due for settling: ('pair'|'end'|'start', talk, next talk)."""
+        """Boundaries to settle: ('pair'|'end'|'start', talk, next talk). With force, also those
+        whose slot has ended but which are not yet due (see is_due)."""
         m = self.meta()
         done = m.get("jobs", {})
         bounds = m.get("boundaries", {})
@@ -468,7 +477,7 @@ class Conference:
                     out.append(("end", e, None))
         return out
 
-    def settle(self, cfg: Config, kind: str, e: dict, nxt: dict | None) -> dict:
+    def settle(self, cfg: Config, kind: str, e: dict, nxt: dict | None, final: bool = True) -> dict:
         """Decide where a talk really ended (and the next began) from the raw log."""
         day = e["date"]
         end = datetime.fromisoformat(f"{day}T{_hm(e['end'])}")
@@ -521,6 +530,8 @@ class Conference:
                     b.setdefault(e["folder"], {})["end"] = end.strftime("%H:%M:%S")
             if next_folder and not next_manual and m:
                 b.setdefault(next_folder, {})["start"] = win[m - 1][0].strftime("%H:%M:%S")
+            if not final:  # early (forced) settle: provisional, redone when due
+                return
             key = {"pair": f"settle:{e['folder']}|{nxt['folder'] if nxt else ''}",
                    "end": f"settle-end:{e['folder']}", "start": f"settle-start:{e['folder']}"}[kind]
             meta["jobs"][key] = datetime.now().isoformat(timespec="seconds")
@@ -530,6 +541,14 @@ class Conference:
         result.update(last_line_of_prev=n, first_line_of_next=m)
         result["refile"] = self.refile(day)
         return result
+
+    def is_due(self, kind: str, e: dict, nxt: dict | None, now: datetime) -> bool:
+        day = e["date"]
+        if kind == "pair":
+            return now >= datetime.fromisoformat(f"{day}T{_hm(nxt['start'])}") + SETTLE_AFTER
+        if kind == "start":
+            return now >= datetime.fromisoformat(f"{day}T{_hm(e['start'])}") + SETTLE_AFTER
+        return now >= datetime.fromisoformat(f"{day}T{_hm(e['end'])}") + SETTLE_AFTER
 
     def _ask_boundary(self, cfg, kind, e, nxt, win) -> tuple[int | None, int | None]:
         numbered = "\n".join(f"{i}. {l}" for i, (_, l) in enumerate(win, 1))
