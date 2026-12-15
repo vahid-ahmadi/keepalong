@@ -1,0 +1,200 @@
+"""A recording: one capture process per source, cut into utterances, transcribed
+in time order by one shared whisper-server, written to the meeting folder."""
+from __future__ import annotations
+
+import queue
+import subprocess
+import threading
+import time
+import wave
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from . import storage
+from .config import Config
+from .transcribe import RATE, Cleaner, Segmenter, Whisper
+
+
+class Recording:
+    def __init__(self, cfg: Config, whisper: Whisper, folder: Path, sources: list[str], log=print):
+        self.cfg = cfg
+        self.whisper = whisper
+        self.folder = folder
+        self.sources = sources
+        self.log = log
+        self.started = datetime.now()
+        self.jobs: queue.Queue = queue.Queue()
+        self.cleaner = Cleaner()
+        self.procs: dict[str, subprocess.Popen] = {}
+        self.errors: dict[str, str] = {}
+        self.threads: list[threading.Thread] = []
+        self.write_lock = threading.Lock()
+        self.stopping = False
+        self.wavs: dict[str, wave.Wave_write] = {}
+        self.signal: dict[str, dict] = {}
+
+    # ------------------------------------------------------------ lifecycle
+
+    def start(self):
+        self.whisper.ensure()
+        worker = threading.Thread(target=self._worker, daemon=True)
+        worker.start()
+        self.worker = worker
+        for src in self.sources:
+            t = threading.Thread(target=self._capture, args=(src,), daemon=True)
+            t.start()
+            self.threads.append(t)
+        self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})")
+
+    def stop(self):
+        self.stopping = True
+        for p in self.procs.values():
+            if p.poll() is None:
+                p.terminate()
+        for t in self.threads:
+            t.join(10)
+        self.jobs.put(None)
+        self.worker.join(600)  # let queued utterances finish
+        for w in self.wavs.values():
+            w.close()
+        self.marker("Stopped")
+        storage.update_meta(self.folder, end=datetime.now().isoformat(timespec="seconds"))
+
+    def label(self, src: str) -> str:
+        kind = src.split(":")[0]
+        if kind == "file":
+            return "Audio"
+        return self.cfg.labels.get(kind, kind.capitalize())
+
+    def marker(self, text: str):
+        with self.write_lock, (self.folder / "transcript.txt").open("a") as f:
+            f.write(f"=== {text} {datetime.now():%Y-%m-%d %H:%M:%S} ===\n")
+
+    # ------------------------------------------------------------ capture
+
+    def _cmd(self, src: str) -> list[str]:
+        if src.startswith("device:"):
+            return [self.cfg.capture_bin, "mic", "--device", src[7:]]
+        return [self.cfg.capture_bin, src]
+
+    def _segmenter(self) -> Segmenter:
+        c = self.cfg
+        return Segmenter(c.silence_ms, c.max_utterance_s, c.min_speech_ms, c.vad_ratio, c.vad_min_level)
+
+    def _capture(self, src: str):
+        if src.startswith("file:"):
+            return self._capture_file(src[5:])
+        label = self.label(src)
+        self.signal[src] = {"bytes": 0, "last_sound": None, "restarts": 0}
+        if self.cfg.keep_audio:
+            w = wave.open(str(self.folder / f"audio-{src.split(':')[0]}.wav"), "wb")
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(RATE)
+            self.wavs[src] = w
+        while not self.stopping:
+            try:
+                proc = subprocess.Popen(self._cmd(src), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            except OSError as e:
+                self.errors[src] = f"could not start capture: {e}"
+                self.log(f"[{src}] {self.errors[src]}")
+                return
+            self.procs[src] = proc
+            threading.Thread(target=self._stderr, args=(src, proc), daemon=True).start()
+            self._pump(src, label, proc.stdout, realtime=True)
+            if self.stopping:
+                return
+            # Capture died (device change, crash): restart a few times.
+            info = self.signal[src]
+            info["restarts"] += 1
+            if info["restarts"] > 5:
+                self.errors[src] = self.errors.get(src) or f"capture keeps exiting (code {proc.poll()})"
+                self.log(f"[{src}] giving up: {self.errors[src]}")
+                return
+            self.log(f"[{src}] capture exited ({proc.poll()}); restarting")
+            time.sleep(min(2 ** info["restarts"], 30))
+
+    def _capture_file(self, path: str):
+        tmp = self.folder / ".input.wav"
+        r = subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", path, str(tmp)],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            self.errors["file"] = f"afconvert failed: {r.stderr.strip()}"
+            self.log(self.errors["file"])
+            return
+        start = datetime.fromisoformat(storage.read_meta(self.folder)["start"])
+        with wave.open(str(tmp), "rb") as w:
+            class Frames:
+                def read(self, n):
+                    return w.readframes(n // 2)
+            self._pump("file", "Audio", Frames(), realtime=False, t0=start)
+        tmp.unlink(missing_ok=True)
+
+    def _pump(self, src, label, stream, realtime, t0=None):
+        """Read PCM, cut utterances, queue them with wall-clock start times."""
+        seg = self._segmenter()
+        t0 = t0 or datetime.now()
+        info = self.signal.get(src)
+        while True:
+            data = stream.read(3200)  # 100 ms
+            if not data:
+                break
+            if info is not None:
+                info["bytes"] += len(data)
+                if any(data):  # denied permission gives pure zeros
+                    info["last_sound"] = time.time()
+            if src in self.wavs:
+                self.wavs[src].writeframes(data)
+            for offset, pcm in seg.feed(data):
+                self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
+        for offset, pcm in seg.flush():
+            self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
+
+    def _stderr(self, src, proc):
+        for raw in proc.stderr:
+            line = raw.decode(errors="replace").strip()
+            if line:
+                self.log(f"[{src}] {line}")
+                if not line.startswith("capture:"):
+                    self.errors[src] = line
+
+    # ------------------------------------------------------------ transcription
+
+    def _worker(self):
+        while True:
+            job = self.jobs.get()
+            if job is None:
+                return
+            when, label, pcm = job
+            try:
+                text = self.whisper.transcribe(pcm)
+            except Exception as e:  # keep recording even if one chunk fails
+                self.log(f"transcribe error: {e}")
+                continue
+            kept = self.cleaner.sentences(text)
+            if kept:
+                line = f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n"
+                with self.write_lock, (self.folder / "transcript.txt").open("a") as f:
+                    f.write(line)
+
+    def _source_state(self, src: str) -> str:
+        if src in self.errors:
+            return "error: " + self.errors[src]
+        info = self.signal.get(src)
+        if not info:
+            return "ok"
+        if not info["bytes"]:
+            return "starting (no audio yet)"
+        quiet = time.time() - (info["last_sound"] or self.started.timestamp())
+        if quiet > 30:
+            hint = " (check System Audio Recording / Microphone permission)" if info["last_sound"] is None else ""
+            return f"no signal for {int(quiet)} s{hint}"
+        return "ok"
+
+    def status(self) -> dict:
+        return {
+            "meeting": self.folder.name,
+            "path": str(self.folder),
+            "title": storage.read_meta(self.folder).get("title"),
+            "started": self.started.isoformat(timespec="seconds"),
+            "sources": {s: self._source_state(s) for s in self.sources},
+            "queued_utterances": self.jobs.qsize(),
+        }

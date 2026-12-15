@@ -1,0 +1,12 @@
+{
+  "name": "keepalong",
+  "version": "0.1.0",
+  "description": "Local meeting recorder: mic + call audio, on-device Whisper transcripts, per-meeting summaries. Start/stop, follow live, search and summarize from Claude.",
+  "author": { "name": "Vahid Ahmadi" },
+  "mcpServers": {
+    "keepalong": {
+      "command": "uv",
+      "args": ["--directory", "${CLAUDE_PLUGIN_ROOT}", "run", "--quiet", "keepalong-mcp"]
+    }
+  }
+}
