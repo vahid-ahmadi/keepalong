@@ -50,6 +50,11 @@ class Daemon:
         self.lock = threading.RLock()
         self.jobs: dict[str, str] = {}  # background jobs: target -> state
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
+        self.work_lock = threading.Lock()  # one conference_work at a time (scheduler vs stop)
+        # After a restart/reboot, pick up conferences that still have work pending.
+        for c in conference.all_conferences(cfg):
+            if c.meta().get("recorded_days"):
+                self.watch.add(c.root)
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     # ------------------------------------------------------------ recording
@@ -174,17 +179,24 @@ class Daemon:
     # ------------------------------------------------------------ conference upkeep
 
     def conference_work(self, c, force=False, notes_on=None):
+        with self.work_lock:
+            self._conference_work(c, force, notes_on)
+
+    def _conference_work(self, c, force=False, notes_on=None):
         """Settle due talk boundaries, write talk notes, write day digests."""
         notes_on = self.cfg.auto_summarize if notes_on is None else notes_on
         now = datetime.now()
         for kind, e, nxt in c.pending_settlements(now, force=force):
+            due = c.is_due(kind, e, nxt, now)
             try:
-                r = c.settle(self.cfg, kind, e, nxt)
+                r = c.settle(self.cfg, kind, e, nxt, final=due)
                 log(f"settled {kind} {e['folder']}: {r['method']} n={r['last_line_of_prev']} m={r['first_line_of_next']}")
             except Exception as err:
                 log(f"settle failed for {e['folder']}: {err}")
                 continue
-            if notes_on and providers.available(self.cfg) and kind in ("pair", "end"):
+            # Final settle: (re)write notes. Early settle on stop: only if there are none yet.
+            if notes_on and providers.available(self.cfg) and kind in ("pair", "end") and \
+                    (due or f"notes:{e['folder']}" not in c.meta().get("jobs", {})):
                 key = storage.ident(self.cfg.meetings, c.root / e["folder"])
                 self.jobs[key] = "writing notes"
                 try:

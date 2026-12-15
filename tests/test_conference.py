@@ -138,3 +138,27 @@ def test_notes_merge_keeps_my_questions():
     out = notes.replace_sections(md, {"Summary": "new", "Key points": "- k"}, ["Summary", "Key points"])
     assert "new" in out and "old" not in out and "- 09:45: mine" in out
     assert out.index("## Key points") < out.index("## My questions")
+
+
+def test_settlement_timing(conf):
+    cfg, c = conf
+    write(c, [("09:40:00", "x")])
+    kinds = lambda now, force=False: [(k, e["speaker"].split()[0]) for k, e, _ in c.pending_settlements(at(now), force)]
+    assert kinds("10:26:00") == []                       # Bilal|Dyrda pair due at 10:15 + 12 min
+    assert ("pair", "Adrien") in kinds("10:27:00")
+    assert ("pair", "Adrien") in kinds("10:16:00", force=True)   # stop after the slot ended
+    assert kinds("10:10:00", force=True) == []           # stop mid-talk: nothing to settle
+    k, e, n = next(x for x in c.pending_settlements(at("10:16:00"), True) if x[0] == "pair")
+    assert not c.is_due(k, e, n, at("10:16:00"))
+    c.settle(cfg, k, e, n, final=False)                  # provisional: stays pending
+    assert ("pair", "Adrien") in kinds("10:27:00")
+    c.settle(cfg, k, e, n, final=True)
+    assert ("pair", "Adrien") not in kinds("10:27:00")
+    assert ("end", "Sebastian") in kinds("11:12:00")     # before a break: slot end + 12 min
+
+
+def test_current_talk_names_both_during_overrun(conf):
+    _, c = conf
+    t = c.current_talk(at("10:17:00"))
+    assert t["speaker"].startswith("Adrien") and t["overrunning"]
+    assert t["scheduled_now"]["speaker"].startswith("Sebastian")
