@@ -19,8 +19,9 @@ A recorder that comes along to your meetings, calls and conferences, and keeps y
   OpenAI-compatible server), a local Ollama model, or the AI you chat with.
 - **Runs in the background** as a launchd agent, whether or not a chat is open.
 
-> Status: v0.2. See [Status](#status) for what is tested. Not yet verified: call capture
-> through the Core Audio tap, and the macOS permission prompts under launchd. Google Calendar
+> Status: v0.2. See [Status](#status) for what is tested. A fresh install was tested end to
+> end on macOS: mic and system audio (Core Audio tap) recorded together under launchd, with
+> notes written on stop. Not yet tested with a live Zoom, Meet or Teams call. Google Calendar
 > is next.
 
 ## Install
@@ -256,8 +257,8 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | MCP stdio (22 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
 | Mic capture | works on live room audio from a shell; far-field accuracy with `base.en` is modest, so use `small.en` for talks |
 | Anthropic, OpenAI and Ollama providers | implemented, not yet run against the live services |
-| Call audio via Core Audio tap; permission prompts under launchd | built, not yet verified |
-| Installer | tested in an isolated prefix |
+| Call audio via Core Audio tap; permission prompts under launchd | works: a live recording under the launchd agent captured mic and system audio together (system audio played through the Mac's output). Not yet tested with a real Zoom, Meet or Teams call |
+| Installer | tested in an isolated prefix, and from a fresh clone on a clean machine: `./install.sh`, `keepalong doctor`, file transcription, a live recording, notes, and the Claude Code MCP connection |
 
 ## Roadmap
 
