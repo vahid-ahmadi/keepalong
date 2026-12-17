@@ -275,3 +275,7 @@ claude mcp remove -s user keepalong
 uv tool uninstall keepalong
 rm -rf ~/Library/Application\ Support/keepalong   # your ~/Meetings are kept
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

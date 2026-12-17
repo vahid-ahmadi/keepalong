@@ -3,6 +3,7 @@ name = "keepalong"
 version = "0.2.0"
 description = "Local meeting and conference recorder: mic + call audio, on-device Whisper transcripts, notes per meeting or talk, MCP server for any AI client."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = ["mcp>=2.3,<3"]
 
