@@ -29,7 +29,7 @@ A recorder that comes along to your meetings, calls and conferences, and keeps y
 Requires macOS, the Xcode command line tools (`xcode-select --install`) and [Homebrew](https://brew.sh).
 
 ```bash
-git clone git@github.com:vahid-ahmadi/keepalong.git
+git clone https://github.com/vahid-ahmadi/keepalong.git
 cd keepalong
 ./install.sh
 ```
@@ -258,7 +258,7 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | Mic capture | works on live room audio from a shell; far-field accuracy with `base.en` is modest, so use `small.en` for talks |
 | Anthropic, OpenAI and Ollama providers | implemented, not yet run against the live services |
 | Call audio via Core Audio tap; permission prompts under launchd | works: a live recording under the launchd agent captured mic and system audio together (system audio played through the Mac's output). Not yet tested with a real Zoom, Meet or Teams call |
-| Installer | tested in an isolated prefix, and from a fresh clone on a clean machine: `./install.sh`, `keepalong doctor`, file transcription, a live recording, notes, and the Claude Code MCP connection |
+| Installer | tested in an isolated prefix, and from a fresh clone on the author's Mac (not yet on a second machine): `./install.sh`, `keepalong doctor`, file transcription, a live recording, notes, and the Claude Code MCP connection |
 
 ## Roadmap
 
