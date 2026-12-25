@@ -225,6 +225,10 @@ def main(argv=None):
     s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("screen", help="screen notes: a picture and its text when your screen changes: on | off (default off)")
     s.add_argument("action", choices=["on", "off"])
+    s = sub.add_parser("folder", help="show or change where new recordings are saved")
+    s.add_argument("path", nargs="?")
+    s = sub.add_parser("video", help="also film the screen, from the next recording: on | off (default off)")
+    s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("agent", help="who answers your questions: claude | codex | auto")
     s.add_argument("action", choices=["claude", "codex", "auto"])
     s = sub.add_parser("ask", help="ask your AI about the live (or latest) recording")
@@ -232,6 +236,7 @@ def main(argv=None):
     s.add_argument("--agent", choices=["claude", "codex"])
     s = sub.add_parser("open", help="open a Claude or Codex session on the live (or latest) recording")
     s.add_argument("agent", choices=["claude", "codex"])
+    s.add_argument("--terminal", action="store_true", help="use the command-line version, not the app")
     s = sub.add_parser("panel", help="open the menu bar menu (--ask: start listening)")
     s.add_argument("--ask", action="store_true")
     s.add_argument("--corner", action="store_true", help="show or hide the small widget in the corner of the screen")
@@ -394,6 +399,10 @@ def main(argv=None):
             print(f"{languages.name(cfg.language)} ({cfg.language})")
     elif a.cmd == "audio":
         finish(daemon_call("/keep-audio", {"on": a.action == "on"}))
+    elif a.cmd == "folder":
+        finish(daemon_call("/folder", {"path": str(Path(a.path).expanduser().absolute())})) if a.path else print(cfg.meetings)
+    elif a.cmd == "video":
+        finish(daemon_call("/video", {"on": a.action == "on"}))
     elif a.cmd == "screen":
         finish(daemon_call("/screen", {"on": a.action == "on"}))
     elif a.cmd == "agent":
@@ -407,8 +416,13 @@ def main(argv=None):
         r = daemon_call("/ask", {"question": question, "agent": a.agent}, 200)
         print(r["answer"]) if r.get("ok") else sys.exit(r.get("error"))
     elif a.cmd == "open":
-        r = daemon_call("/session", {"agent": a.agent})
-        subprocess.run(["open", r["url"]], check=True) if r.get("ok") else sys.exit(r.get("error"))
+        r = daemon_call("/session", {"agent": a.agent, "terminal": a.terminal})
+        if r.get("ok") and not a.terminal and subprocess.run(["open", r["url"]], capture_output=True).returncode:
+            r = daemon_call("/session", {"agent": a.agent, "terminal": True})  # the app is not installed
+        if not r.get("ok"):
+            sys.exit(r.get("error"))
+        if "file" in r:
+            subprocess.run(["open", r["file"]], check=True)
     elif a.cmd == "panel":
         macapps.panel("ask" if a.ask else "corner" if a.corner else "show")
     elif a.cmd == "menubar":

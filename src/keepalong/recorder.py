@@ -96,6 +96,12 @@ class Recording:
         self.screen: subprocess.Popen | None = None
         self.screen_error: str | None = None
         self.screen_count = 0
+        self.film: subprocess.Popen | None = None
+        self.film_path: Path | None = None
+        self.film_start: float | None = None  # epoch seconds of its first picture
+        self.film_error: str | None = None
+        self.film_hides = False  # a paid streaming service is on screen
+        self.mic_start: float | None = None
 
     # ------------------------------------------------------------ lifecycle
 
@@ -111,11 +117,15 @@ class Recording:
             self.threads.append(t)
         if self.cfg.capture_screen and not any(s.startswith("file:") for s in self.sources):
             self.set_screen(True)
+        if self.filming:
+            self._start_film()
         self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})")
 
     def stop(self):
         self.stopping = True
         self.set_screen(False)
+        if self.film and self.film.poll() is None:
+            self.film.terminate()  # it closes its file by itself
         for p in self.procs.values():
             if p.poll() is None:
                 p.terminate()
@@ -125,12 +135,14 @@ class Recording:
         self.worker.join(600)  # let queued utterances finish
         for w in self.wavs.values():
             w.close()
+        self._finish_film()
+        self._shrink_audio()
         self.marker("Stopped")
         self.router.finish()
 
     def label(self, src: str) -> str:
         kind = src.split(":")[0]
-        if kind == "file":
+        if kind == "file" or self.sources == ["system"]:  # a video or podcast, not a call
             return "Audio"
         return self.cfg.labels.get(kind, kind.capitalize())
 
@@ -156,7 +168,7 @@ class Recording:
             return self._capture_file(src[5:])
         label = self.label(src)
         self.signal[src] = {"bytes": 0, "last_sound": None, "restarts": 0}
-        if self.cfg.keep_audio:
+        if self.cfg.keep_audio or (self.filming and src != "system"):  # the film needs the microphone too
             w = wave.open(str(self.folder / f"audio-{src.split(':')[0]}.wav"), "wb")
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(RATE)
             self.wavs[src] = w
@@ -211,6 +223,8 @@ class Recording:
             data = stream.read(3200)  # 100 ms
             if not data:
                 break
+            if realtime and src != "system" and self.mic_start is None:
+                self.mic_start = time.time() - 0.1
             if info is not None:
                 info["bytes"] += len(data)
                 if any(data):  # denied permission gives pure zeros
@@ -281,6 +295,79 @@ class Recording:
         with (folder / "screen.txt").open("a") as f:
             f.write(" ".join(line.split()) + "\n")
         self.screen_count += 1
+
+    # ------------------------------------------------------------ video
+
+    @property
+    def filming(self) -> bool:
+        return self.cfg.record_video and not any(s.startswith("file:") for s in self.sources)
+
+    def _start_film(self):
+        """Film the main display into video.mov. If that fails, the recording goes on without a picture."""
+        name = "video.mov"
+        if isinstance(self.router, ConferenceRouter):
+            name = f"video-{self.started:%Y-%m-%d-%H%M%S}.mov"
+        self.film_path = self.folder / name
+        cmd = [self.cfg.screen_bin, "video", "--out", str(self.film_path)]
+        if "system" in self.sources:
+            cmd.append("--audio")
+        for app in self.cfg.screen_exclude:
+            cmd += ["--exclude", app]
+        try:
+            self.film = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError as e:
+            self.film_error = f"could not start: {e}"
+            return
+        threading.Thread(target=self._film_output, args=(self.film,), daemon=True).start()
+
+    def _film_output(self, proc):
+        for line in proc.stdout:
+            if line.startswith("started "):
+                self.film_start = float(line.split()[1])
+            elif line.startswith("protected "):
+                self.film_hides = line.split()[1] == "on"
+                self.log(f"[video] {line.strip()}")
+        if error := proc.stderr.read().strip():
+            self.film_error = error.splitlines()[-1]
+            self.log(f"[video] {self.film_error}")
+
+    def _finish_film(self):
+        """Wait for the film, add the microphone to it, and drop the microphone file unless audio is saved."""
+        if not self.film:
+            return
+        try:
+            self.film.wait(60)
+        except subprocess.TimeoutExpired:
+            self.film.kill()
+            self.film_error = "the video did not close properly"
+        mic = next((s for s in self.wavs if s != "system"), None)
+        if mic and self.film_start and self.mic_start and self.film_path.exists():
+            sound = self.folder / f"audio-{mic.split(':')[0]}.wav"
+            joined = self.film_path.with_name(f".{self.film_path.name}")
+            r = subprocess.run([self.cfg.screen_bin, "join", "--video", str(self.film_path), "--mic", str(sound),
+                                "--offset", f"{self.mic_start - self.film_start:.3f}", "--out", str(joined)],
+                               capture_output=True, text=True)
+            if r.returncode:  # keep both files, so nothing is lost
+                self.log(f"[video] {r.stderr.strip()}")
+                return
+            joined.replace(self.film_path)
+        if mic and not self.cfg.keep_audio:
+            (self.folder / f"audio-{mic.split(':')[0]}.wav").unlink(missing_ok=True)
+
+    def _shrink_audio(self):
+        """Saved audio is written as WAV, which survives a crash, then kept as M4A: about an eighth of the size."""
+        for src in self.wavs:
+            wav = self.folder / f"audio-{src.split(':')[0]}.wav"
+            if not wav.exists():
+                continue
+            small = wav.with_suffix(".m4a")
+            r = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "32000", str(wav), str(small)],
+                               capture_output=True, text=True)
+            if r.returncode == 0 and small.exists() and small.stat().st_size:
+                wav.unlink()
+            else:
+                small.unlink(missing_ok=True)
+                self.log(f"[audio] kept {wav.name}: {r.stderr.strip()}")
 
     # ------------------------------------------------------------ transcription
 
@@ -353,6 +440,8 @@ class Recording:
             "sources": {s: self._source_state(s) for s in self.sources},
             "screen": {"on": bool(self.screen and self.screen.poll() is None), "count": self.screen_count,
                        "error": self.screen_error},
+            "video": {"on": bool(self.film and self.film.poll() is None), "error": self.film_error,
+                      "protected": self.film_hides},
             "language": self.language,
             "detected_language": self.tracker.current,
             "queued_utterances": self.jobs.qsize(),

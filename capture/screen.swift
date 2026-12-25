@@ -1,6 +1,8 @@
 // screen: notes what is on the main display while a recording runs.
 //
 //   screen watch --dir DIR [--every 4] [--exclude BUNDLE_ID]...
+//   screen video --out FILE [--audio] [--exclude BUNDLE_ID]...   film the main display until SIGTERM
+//   screen join --video FILE --mic WAV --offset SECONDS --out FILE   mix the microphone into a film
 //   screen permission        ask for Screen Recording permission; exit 0 if granted
 //   screen read IMAGE        print the text in an image (used by the tests)
 //
@@ -8,6 +10,7 @@
 // Apple's Vision framework, and prints one JSON line. Windows of excluded apps are never captured.
 // A separate program from `capture`, so changing it never resets the audio permissions.
 import AppKit
+import AVFoundation
 import ScreenCaptureKit
 import Vision
 
@@ -86,6 +89,183 @@ func watch(dir: URL, every: Double, exclude: Set<String>) async {
     }
 }
 
+/// Paid streaming services, which don't allow copies. Their windows are hidden from the film, and its sound
+/// is left out while one is on screen. This catches the well-known ones; what may be recorded is up to the user.
+let protectedApps: Set<String> = ["com.apple.TV", "com.apple.Music", "com.spotify.client", "com.amazon.aiv.AIVApp",
+                                  "com.netflix.Netflix", "com.apple.iBooksX", "com.audible.iphone", "com.tidal.desktop"]
+let protectedSites: Set<String> = ["netflix", "prime video", "amazon prime video", "disney+", "hbo max", "hulu", "apple tv", "apple tv+",
+                                   "paramount+", "peacock tv", "bbc iplayer", "itvx", "now tv", "crunchyroll", "mubi",
+                                   "spotify", "apple music", "tidal", "audible"]
+
+func isProtected(app: String, title: String) -> Bool {
+    if protectedApps.contains(app) { return true }
+    guard browsers.contains(where: { app.lowercased().hasPrefix($0) }) else { return false }
+    var parts = [title.lowercased()]
+    for mark in [" - ", " | ", " – ", " — ", ": ", " • "] { parts = parts.flatMap { $0.components(separatedBy: mark) } }
+    return parts.contains { protectedSites.contains($0.trimmingCharacters(in: .whitespaces)) }
+}
+let browsers = ["com.apple.safari", "com.google.chrome", "org.mozilla.", "com.microsoft.edgemac", "com.brave.", "company.thebrowser.",
+                "com.operasoftware.", "com.vivaldi.", "org.chromium."]
+
+/// Films the main display, with the sound the Mac plays if asked. Written in pieces, so a crash loses seconds.
+final class Film: NSObject, SCStreamOutput, SCStreamDelegate {
+    let writer: AVAssetWriter, video: AVAssetWriterInput, sound: AVAssetWriterInput?, exclude: Set<String>
+    let queue = DispatchQueue(label: "film")
+    var stream: SCStream?, begun = false, last = CMTime.zero, ending = false, hidden: Set<CGWindowID> = [], silent = false
+
+    init(out: URL, audio: Bool, exclude: Set<String>, size: CGSize) throws {
+        self.exclude = exclude
+        writer = try AVAssetWriter(outputURL: out, fileType: .mov)
+        writer.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
+        video = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 2_000_000]])
+        video.expectsMediaDataInRealTime = true
+        writer.add(video)
+        sound = audio ? AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 96_000]) : nil
+        super.init()
+        if let sound { sound.expectsMediaDataInRealTime = true; writer.add(sound) }
+    }
+
+    /// Everything on the display except the windows that must not be filmed.
+    func filter() async throws -> (SCContentFilter, Set<CGWindowID>, Bool) {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first
+        else { throw NSError(domain: "screen", code: 1) }
+        let paid = content.windows.filter {
+            isProtected(app: $0.owningApplication?.bundleIdentifier ?? "", title: $0.title ?? "")
+        }
+        let secret = content.windows.filter { exclude.contains($0.owningApplication?.bundleIdentifier ?? "") }
+        return (SCContentFilter(display: display, excludingWindows: paid + secret),
+                Set((paid + secret).map(\.windowID)), paid.contains { $0.isOnScreen })
+    }
+
+    func start(_ config: SCStreamConfiguration) async throws {
+        let (first, windows, paid) = try await filter()
+        hidden = windows
+        note(paid)
+        let s = SCStream(filter: first, configuration: config, delegate: self)
+        try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        if sound != nil { try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue) }
+        guard writer.startWriting() else { throw writer.error ?? NSError(domain: "screen", code: 2) }
+        stream = s
+        try await s.startCapture()
+        while !ending {  // a window to hide may be opened later
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let (new, windows, paid) = try? await filter() else { continue }
+            note(paid)
+            if windows != hidden {
+                hidden = windows
+                try? await s.updateContentFilter(new)
+            }
+        }
+    }
+
+    func note(_ paid: Bool) {
+        queue.async { [self] in
+            if paid != silent { print(paid ? "protected on" : "protected off") }
+            silent = paid
+        }
+    }
+
+    func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard b.isValid, !ending else { return }
+        let time = b.presentationTimeStamp
+        if type == .screen {
+            let info = CMSampleBufferGetSampleAttachmentsArray(b, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]]
+            guard info?.first?[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
+            if !begun {
+                begun = true
+                writer.startSession(atSourceTime: time)
+                let ago = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), time).seconds
+                print("started \(Date().timeIntervalSince1970 - ago)")
+            }
+            if video.isReadyForMoreMediaData { video.append(b) }
+        } else if begun, !silent, let sound, sound.isReadyForMoreMediaData {
+            sound.append(b)
+        }
+    }
+
+    func stream(_ s: SCStream, didStopWithError error: Error) {
+        FileHandle.standardError.write(Data("Filming stopped: \(error.localizedDescription)\n".utf8))
+        finish(3)
+    }
+
+    func finish(_ code: Int32) {
+        queue.async { [self] in
+            guard !ending else { return }
+            ending = true
+            guard begun else { exit(code) }
+            writer.endSession(atSourceTime: CMClockGetTime(CMClockGetHostTimeClock()))
+            video.markAsFinished()
+            sound?.markAsFinished()
+            writer.finishWriting { [self] in exit(writer.status == .completed ? code : 4) }
+        }
+    }
+}
+
+func film(out: URL, audio: Bool, exclude: Set<String>) async -> Never {
+    do {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first
+        else { throw NSError(domain: "screen", code: 1) }
+        let scale = min(1, 1920 / Double(d.width)) * 1.0
+        let config = SCStreamConfiguration()
+        config.width = Int(Double(d.width) * scale) & ~1
+        config.height = Int(Double(d.height) * scale) & ~1
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 24)
+        config.queueDepth = 6
+        config.capturesAudio = audio
+        config.sampleRate = 48_000
+        config.channelCount = 2
+        config.excludesCurrentProcessAudio = true
+        let f = try Film(out: out, audio: audio, exclude: exclude, size: CGSize(width: config.width, height: config.height))
+        let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        term.setEventHandler { f.finish(0) }
+        term.resume()
+        try await f.start(config)
+        while true { try? await Task.sleep(for: .seconds(60)) }  // finish() ends the program
+    } catch {
+        fail(CGPreflightScreenCaptureAccess() ? "Filming failed: \(error.localizedDescription)"
+            : "No permission: allow it in Privacy & Security > Screen & System Audio Recording", 2)
+    }
+}
+
+/// Mixes the microphone into the film's sound. The picture is copied, not encoded again.
+func join(video: URL, mic: URL, offset: Double, out: URL) async throws {
+    func add(_ c: AVMutableComposition, _ url: URL, _ type: AVMediaType, at: Double) async throws -> Bool {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: type).first else { return false }
+        let range = try await track.load(.timeRange)
+        let skip = CMTime(seconds: max(0, -at), preferredTimescale: 48_000)
+        guard range.duration > skip else { return false }
+        try c.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid)?.insertTimeRange(
+            CMTimeRange(start: range.start + skip, duration: range.duration - skip), of: track,
+            at: CMTime(seconds: max(0, at), preferredTimescale: 48_000))
+        return true
+    }
+    func export(_ c: AVMutableComposition, _ preset: String, _ url: URL, _ type: AVFileType, _ length: CMTime) async throws {
+        guard let e = AVAssetExportSession(asset: c, presetName: preset) else { throw NSError(domain: "screen", code: 5) }
+        e.outputURL = url
+        e.outputFileType = type
+        e.timeRange = CMTimeRange(start: .zero, duration: length)
+        await e.export()
+        if e.status != .completed { throw e.error ?? NSError(domain: "screen", code: 6) }
+    }
+    let length = try await AVURLAsset(url: video).load(.duration)
+    let voices = AVMutableComposition(), film = AVMutableComposition()
+    let mixed = out.deletingPathExtension().appendingPathExtension("m4a")
+    defer { try? FileManager.default.removeItem(at: mixed) }
+    _ = try await add(voices, video, .audio, at: 0)
+    guard try await add(voices, mic, .audio, at: offset) else { throw NSError(domain: "screen", code: 7) }
+    try await export(voices, AVAssetExportPresetAppleM4A, mixed, .m4a, min(length, voices.duration))
+    _ = try await add(film, video, .video, at: 0)
+    _ = try await add(film, mixed, .audio, at: 0)
+    try await export(film, AVAssetExportPresetPassthrough, out, .mov, length)
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 func values(_ flag: String) -> [String] {
     args.indices.filter { args[$0] == flag && $0 + 1 < args.count }.map { args[$0 + 1] }
@@ -97,6 +277,33 @@ case "read":
     guard args.count > 1, let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { fail("Cannot read the image.", 64) }
     print(readText(image))
+case "video":
+    guard let out = values("--out").first else { fail("--out is missing", 64) }
+    signal(SIGTERM, SIG_IGN)  // handled by a dispatch source, which closes the file first
+    Task { await film(out: URL(fileURLWithPath: out), audio: args.contains("--audio"), exclude: Set(values("--exclude"))) }
+    RunLoop.main.run()
+case "join":
+    guard let v = values("--video").first, let m = values("--mic").first, let o = values("--out").first,
+          let offset = Double(values("--offset").first ?? "0") else { fail("--video, --mic and --out are needed", 64) }
+    Task {
+        do {
+            try await join(video: URL(fileURLWithPath: v), mic: URL(fileURLWithPath: m), offset: offset, out: URL(fileURLWithPath: o))
+            exit(0)
+        } catch { fail("Could not add the microphone: \(error.localizedDescription)", 5) }
+    }
+    RunLoop.main.run()
+case "protected" where args.count == 1:  // is a paid streaming service on screen now? Prints which one.
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]]
+    for w in windows ?? [] where w[kCGWindowLayer] as? Int == 0 {
+        guard let pid = w[kCGWindowOwnerPID] as? pid_t, let app = NSRunningApplication(processIdentifier: pid) else { continue }
+        if isProtected(app: app.bundleIdentifier ?? "", title: w[kCGWindowName] as? String ?? "") {
+            print(app.localizedName ?? "A streaming app")
+            exit(0)
+        }
+    }
+    exit(1)
+case "protected":  // is this window left out of films? (used by the tests)
+    exit(args.count > 2 && isProtected(app: args[1], title: args[2]) ? 0 : 1)
 case "watch":
     guard let dir = values("--dir").first else { fail("--dir is missing", 64) }
     signal(SIGTERM) { _ in exit(0) }
@@ -104,5 +311,5 @@ case "watch":
     Task { await watch(dir: URL(fileURLWithPath: dir), every: every, exclude: Set(values("--exclude"))) }
     RunLoop.main.run()
 default:
-    fail("usage: screen watch --dir DIR [--every S] [--exclude ID]... | permission | read IMAGE", 64)
+    fail("usage: screen watch --dir DIR [--every S] [--exclude ID]... | video --out FILE | join | permission | read IMAGE", 64)
 }

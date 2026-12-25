@@ -82,7 +82,7 @@ enum Brand {
     func show() {
         guard let button = item.button else { return }
         recorder.visible = true
-        Task { await recorder.refresh() }
+        Task { await recorder.refresh(); await recorder.loadRecent() }
         NSApp.activate(ignoringOtherApps: true)
         if let icon = button.window {
             box.drop(from: icon.frame, on: icon.screen)
@@ -129,6 +129,8 @@ enum Brand {
     func shot(_ name: String, dark: Bool = false, corner: Bool = false, _ setup: (Recorder) -> Void) {
         let r = Recorder()
         r.running = true
+        r.current = "/"
+        r.recent = [Past(id: "1", title: "Seminar: rents", start: Recorder.stamp.string(from: .now).prefix(10) + "T10:11")]
         r.languages = ["en": "English", "fr": "French", "de": "German"]
         setup(r)
         let view = NSHostingView(rootView: corner ? AnyView(Corner(r: r)) : AnyView(Panel(r: r).environment(\.controlActiveState, .key)))

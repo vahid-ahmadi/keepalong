@@ -118,6 +118,36 @@ class Daemon:
                 self.rec.set_screen(bool(on))
         return {"ok": True, "capture_screen": saved.capture_screen}
 
+    def set_folder(self, path: str) -> dict:
+        """Where new recordings are saved. Earlier ones are not moved."""
+        folder = Path(path).expanduser()
+        if not folder.is_absolute():
+            return {"ok": False, "error": "Give the full path of a folder."}
+        with self.lock:
+            if self.rec:
+                return {"ok": False, "error": "Stop the recording first."}
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                probe = folder / f".keepalong-{secrets.token_hex(4)}"
+                probe.write_text("")
+                probe.unlink()
+            except OSError as e:
+                return {"ok": False, "error": f"Keepalong can't save in {folder}: {e.strerror}. Choose another folder."}
+            saved = load()
+            saved.meetings_dir = self.cfg.meetings_dir = str(folder)
+            saved.save()
+        return {"ok": True, "meetings_dir": str(folder)}
+
+    def set_video(self, on: bool) -> dict:
+        """Film the screen too, from the next recording on."""
+        saved = load()
+        saved.record_video = self.cfg.record_video = bool(on)
+        saved.save()
+        if on and subprocess.run([self.cfg.screen_bin, "permission"], capture_output=True).returncode != 0:
+            return {"ok": True, "record_video": True, "warning": "To film the screen, allow \"screen\" in System Settings > "
+                    "Privacy & Security > Screen & System Audio Recording. Until then only the voice is recorded."}
+        return {"ok": True, "record_video": saved.record_video}
+
     # ------------------------------------------------------------ your AI
 
     def set_agent(self, value: str) -> dict:
@@ -152,18 +182,37 @@ class Daemon:
         return {"ok": True, "answer": answer, "about": storage.ident(self.cfg.meetings, folder),
                 "by": agents.NAMES.get(by, by), "title": storage.read_meta(folder).get("title") or folder.name}
 
-    def session(self, agent=None) -> dict:
+    def session(self, agent=None, ref=None, terminal=False, text=False) -> dict:
         """The link that opens a new agent session on this recording, and its prompt for pasting anywhere."""
-        folder, live = self._current()
+        folder, live = self._current(ref)
         if not folder:
             return {"ok": False, "error": "Nothing recorded yet. Start a recording first."}
-        return {"ok": True, "prompt": agents.session_prompt(folder, live),
+        if terminal:
+            try:
+                return {"ok": True, "file": str(agents.terminal(self.cfg, agent, folder, live))}
+            except (ValueError, OSError) as e:
+                return {"ok": False, "error": str(e)}
+        return {"ok": True, "prompt": (agents.chat_prompt if text else agents.session_prompt)(folder, live),
                 **({"url": agents.link(agent, folder, live, self.cfg.meetings)} if agent else {})}
 
-    def live(self, count=6) -> dict:
-        folder, live = self._current()
+    def recent(self, count=12) -> dict:
+        """The latest recordings with something in them, to choose what a question is about."""
+        out = []
+        for p in storage.meetings(self.cfg.meetings):
+            first = next((m for l in storage.lines(p) if (m := storage.LINE.match(l))), None)
+            if first:
+                start = storage.read_meta(p).get("start") or datetime.fromtimestamp((p / "transcript.txt").stat().st_mtime).isoformat()
+                out.append({"id": storage.ident(self.cfg.meetings, p), "title": storage.read_meta(p).get("title") or p.name,
+                            "start": start[:16]})
+            if len(out) == count:
+                break
+        return {"ok": True, "recordings": out}
+
+    def live(self, count=6, ref=None) -> dict:
+        folder, live = self._current(ref)
         said = [m.groups() for l in (storage.lines(folder) if folder else []) if (m := storage.LINE.match(l))]
         return {"ok": True, "recording": live, "title": storage.read_meta(folder).get("title") if folder else None,
+                "path": str(folder) if folder else None,
                 "lines": [{"time": t, "who": w, "text": x} for t, w, x in said[-count:]]}
 
     def listen(self, wait=8.0) -> dict:
@@ -196,6 +245,14 @@ class Daemon:
 
     # ------------------------------------------------------------ recording
 
+    def _streaming(self) -> str | None:
+        """The app showing a paid streaming service, if one is on screen."""
+        try:
+            r = subprocess.run([self.cfg.screen_bin, "protected"], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
+
     def start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
         language, error = self._language(language)
         if error:
@@ -204,6 +261,9 @@ class Daemon:
             if self.rec:
                 return {"ok": False, "error": "Already recording.", **self.rec.status()}
             sources = sources or self.cfg.default_sources
+            if sources == ["system"] and (app := self._streaming()):
+                return {"ok": False, "error": f"A paid streaming service is open in {app}, and those can't be recorded. "
+                                              "Close it, then try again."}
             if context == "conference" or conf_ref:
                 c = conference.find(self.cfg, conf_ref)
                 if not c:
@@ -447,7 +507,7 @@ class Daemon:
             s = {"recording": bool(self.rec), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
-                 "capture_screen": self.cfg.capture_screen, "agent": self.cfg.agent,
+                 "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
                  "agents": agents.installed(self.cfg)}
             if self.rec:
                 s.update(self.rec.status())
@@ -469,11 +529,15 @@ def serve(cfg: Config | None = None):
         ("POST", "/among"): lambda b: d.set_among(b["languages"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
         ("POST", "/screen"): lambda b: d.set_screen(b["on"]),
+        ("POST", "/folder"): lambda b: d.set_folder(b["path"]),
+        ("POST", "/video"): lambda b: d.set_video(b["on"]),
         ("POST", "/agent"): lambda b: d.set_agent(b["agent"]),
         ("POST", "/ask"): lambda b: d.ask(b.get("question", ""), b.get("agent"), b.get("history"), b.get("meeting")),
-        ("POST", "/session"): lambda b: d.session(b.get("agent")),
+        ("POST", "/session"): lambda b: d.session(b.get("agent"), b.get("meeting"), b.get("terminal", False), b.get("text", False)),
         ("POST", "/listen"): lambda b: d.listen(),
         ("GET", "/live"): lambda b: d.live(),
+        ("POST", "/live"): lambda b: d.live(ref=b.get("meeting")),
+        ("GET", "/recent"): lambda b: d.recent(),
         ("POST", "/stop"): lambda b: d.stop(b.get("summarize"), b.get("wait", False)),
         ("POST", "/note"): lambda b: d.note(b.get("text", "")),
         ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize"),

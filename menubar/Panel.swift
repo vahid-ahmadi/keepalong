@@ -70,9 +70,15 @@ struct Panel: View {
                 if !r.lines.isEmpty { line; transcript }
                 notices
                 line
+                if !r.recording, !r.recent.isEmpty { choosing }
                 asking
                 line
                 handoff
+            }
+            if r.running, r.current != nil {
+                line
+                Button("Open Transcript") { r.openTranscript(); close() }.buttonStyle(Row())
+                Button("Show in Finder") { r.showInFinder(); close() }.buttonStyle(Row())
             }
             line
             more
@@ -95,10 +101,10 @@ struct Panel: View {
                 Text(r.recording ? r.title : "Keepalong").fontWeight(.semibold).lineLimit(1)
                 Group {
                     if r.copied {
-                        Text("Prompt copied")
+                        Text("Copied. Paste it into your AI.")
                     } else if r.recording {
                         TimelineView(.periodic(from: .now, by: 1)) { t in
-                            Text("Recording \(clock(r.started, t.date))\(r.screenOn ? ", with screen notes" : "")").monospacedDigit()
+                            Text("Recording \(clock(r.started, t.date))\(r.video ? ", with video" : r.screenOn ? ", with screen notes" : "")").monospacedDigit()
                         }
                     } else {
                         Text(r.busy ?? (r.running ? "Ready" : "The recorder is off"))
@@ -113,8 +119,13 @@ struct Panel: View {
             if r.recording {
                 Button("Stop Recording") { Task { await r.stop() } }.buttonStyle(Row(tint: .red))
             } else {
+                Picker("Record", selection: Binding(get: { r.video }, set: { on in Task { await r.setVideo(on) } })) {
+                    Text("Voice").tag(false)
+                    Text("Voice + Video").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 6).padding(.top, 3).padding(.bottom, 6)
                 Button("Record a Call") { Task { await r.startCall() } }.buttonStyle(Row())
                 Button("Record the Room") { Task { await r.startRoom() } }.buttonStyle(Row())
+                Button("Record What's Playing") { Task { await r.startPlaying() } }.buttonStyle(Row())
             }
         }.disabled(r.busy != nil)
     }
@@ -180,8 +191,29 @@ struct Panel: View {
                 }
             }
         }
-        .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).padding(.vertical, 3)
+        .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .padding(.leading, 9).padding(.trailing, 26).padding(.vertical, 3)
+        .overlay(alignment: .topTrailing) { cross("Clear these lines. The transcript is kept.") { r.clearLines() } }
+    }
+
+    func cross(_ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.tertiary)
+                .frame(width: 24, height: 24).contentShape(.rect)
+        }.buttonStyle(.plain).padding(.trailing, 4).help(help).accessibilityLabel("Clear").accessibilityHint(help)
+    }
+
+    /// Which recording the question, the transcript and the agents are about.
+    var choosing: some View {
+        Menu {
+            ForEach(r.recent) { p in
+                Button { r.choose(p == r.recent.first ? nil : p) } label: {
+                    if p.id == (r.about ?? r.recent.first)?.id { Label(p.label, systemImage: "checkmark") } else { Text(p.label) }
+                }
+            }
+        } label: { submenu((r.about ?? r.recent.first)?.label ?? "") }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).help("Choose which recording to ask about or open")
     }
 
     var asking: some View {
@@ -200,16 +232,19 @@ struct Panel: View {
                                     } else {
                                         Text("Reading the transcript…").foregroundStyle(.secondary)
                                     }
-                                }.id(t.id).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                                }.id(t.id).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4).padding(.trailing, 22)
                             }
                         }
                     }
                     .frame(maxHeight: 210).fixedSize(horizontal: false, vertical: true)
+                    .overlay(alignment: .topTrailing) {
+                        cross("Clear the answers") { r.turns = [] }.offset(x: 5, y: -4)
+                    }
                     .onChange(of: r.turns) { if let id = r.turns.last?.id { proxy.scrollTo(id, anchor: .top) } }
                 }
             }
             HStack(spacing: 2) {
-                TextField(r.listening ? "Listening…" : r.recording ? "Ask about what they're saying" : "Ask AI about your last recording",
+                TextField(r.listening ? "Listening…" : r.recording ? "Ask about what they're saying" : r.recent.isEmpty ? "Ask AI about your last recording" : "Ask AI about this recording",
                           text: $question)
                     .textFieldStyle(.plain).focused($typing).onSubmit(submit)
                 Button { Task { await r.converse() } } label: {
@@ -233,11 +268,36 @@ struct Panel: View {
         Task { await r.ask(q) }
     }
 
+    /// Only the agents this Mac has. Anything else gets the prompt to paste.
     var handoff: some View {
-        VStack(spacing: 0) {
-            Button(r.recording ? "Follow in Claude" : "Open in Claude") { Task { await r.openSession("claude"); close() } }
-            Button(r.recording ? "Follow in Codex" : "Open in Codex") { Task { await r.openSession("codex"); close() } }
+        let verb = r.recording ? "Follow" : "Open"
+        let all = [("claude", "Claude"), ("codex", "Codex")]
+        let here = all.filter { r.hasApp($0.0) || r.commands[$0.0] == true }
+        return VStack(spacing: 0) {
+            ForEach(here, id: \.0) { id, name in
+                Button("\(verb) in \(name)") { Task { await r.openSession(id); if r.message == nil { close() } } }
+            }
+            Menu {
+                ForEach(all.filter { r.commands[$0.0] == true }, id: \.0) { id, name in
+                    Button("\(name) in Terminal") {
+                        Task { await r.openSession(id, terminal: true); if r.message == nil { close() } }
+                    }
+                }
+                Button("Copy Transcript for Any AI Chat") { Task { await r.copyPrompt(text: true) } }
+                Button("Copy Prompt for Another Agent on This Mac") { Task { await r.copyPrompt(text: false) } }
+                if here.isEmpty {
+                    Divider()
+                    Button("Get the Claude App") { open("https://claude.ai/download") }
+                    Button("Get Codex") { open("https://openai.com/codex/") }
+                }
+            } label: { submenu(here.isEmpty ? "Use with Your AI" : "\(verb) With") }
+            .menuStyle(.button).menuIndicator(.hidden)
         }.buttonStyle(Row())
+    }
+
+    func open(_ page: String) {
+        if let url = URL(string: page) { NSWorkspace.shared.open(url) }
+        close()
     }
 
     /// Everything that is not needed at a glance.
@@ -256,9 +316,8 @@ struct Panel: View {
                 }
                 Toggle("Corner Widget", isOn: $r.corner)
                 Divider()
-                Button(r.recording ? "Open Live Transcript" : "Open Last Transcript") { r.openTranscript(); close() }
-                Button("Open Meetings Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
-                Button("Copy Prompt for an Open Session") { Task { await r.copyPrompt() } }
+                Button("Open Recordings Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
+                Button("Change Recordings Folder…") { close(); Task { await r.chooseFolder() } }.disabled(r.recording)
                 Divider()
             }
             Button("Quit Keepalong") { NSApp.terminate(nil) }.keyboardShortcut("q")

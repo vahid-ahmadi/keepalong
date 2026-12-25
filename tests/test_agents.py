@@ -123,3 +123,101 @@ def test_panel_link_carries_the_key(monkeypatch, tmp_path):
     (tmp_path / "widget.json").write_text(json.dumps({"key": "abc"}))
     macapps.panel("ask")
     assert ran == [["open", "keepalong://ask?key=abc"]]
+
+
+def test_choosing_an_earlier_recording(cfg):
+    d = Daemon(cfg)
+    for name in ("First", "Second"):
+        (storage.new_meeting(cfg.meetings, name) / "transcript.txt").write_text(f"[09:00:01] Mic: {name}.\n")
+    (storage.new_meeting(cfg.meetings, "Empty") / "transcript.txt").write_text("=== Started ===\n")
+    rs = d.recent()["recordings"]
+    assert {r["title"] for r in rs} == {"First", "Second"}
+    first = next(r["id"] for r in rs if r["title"] == "First")
+    assert d.live(ref=first)["title"] == "First" and "First" in d.session(ref=first)["prompt"]
+
+
+def test_film_gets_the_microphone_and_keeps_no_extra_file(cfg, tmp_path):
+    from keepalong.recorder import MeetingRouter, Recording
+    fake = tmp_path / "screen"
+    fake.write_text("""#!/bin/sh
+if [ "$1" = join ]; then printf 'mixed %s' "$7" > "$9"; exit 0; fi
+printf film > "$3"; echo "started 100.0"; echo "protected on"
+""")
+    fake.chmod(0o755)
+    cfg.screen_bin, cfg.record_video = str(fake), True
+    folder = storage.new_meeting(cfg.meetings, "T")
+    r = Recording(cfg, None, MeetingRouter(folder), ["mic", "system"], log=lambda m: None)
+    (folder / "audio-mic.wav").write_text("sound")
+    r.wavs["mic"], r.mic_start = object(), 101.5
+    r._start_film()
+    r.film.wait()
+    for _ in range(100):
+        if r.film_hides:
+            break
+        __import__("time").sleep(0.01)
+    r._finish_film()
+    assert (folder / "video.mov").read_text() == "mixed 1.500" and r.film_hides
+    assert not (folder / "audio-mic.wav").exists()
+    assert Recording(cfg, None, MeetingRouter(folder), ["system"]).label("system") == "Audio"
+
+
+def test_changing_the_recordings_folder(cfg, tmp_path):
+    d = Daemon(cfg)
+    new = tmp_path / "Elsewhere" / "Talks"
+    assert d.set_folder(str(new))["ok"] and cfg.meetings == new and list(new.iterdir()) == []
+    (tmp_path / "file").write_text("")
+    assert not d.set_folder(str(tmp_path / "file"))["ok"] and not d.set_folder("relative")["ok"]
+    assert cfg.meetings == new
+    d.rec = object()
+    assert "Stop" in d.set_folder(str(tmp_path / "Other"))["error"]
+
+
+def test_saved_audio_is_made_small(cfg):
+    import wave
+    from keepalong.recorder import MeetingRouter, Recording
+    folder = storage.new_meeting(cfg.meetings, "T")
+    r = Recording(cfg, None, MeetingRouter(folder), ["mic"], log=print)
+    with wave.open(str(folder / "audio-mic.wav"), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+        w.writeframes(__import__("random").Random(1).randbytes(16000 * 2 * 20))
+    before = (folder / "audio-mic.wav").stat().st_size
+    r.wavs["mic"] = object()
+    r._shrink_audio()
+    assert not (folder / "audio-mic.wav").exists()
+    assert (folder / "audio-mic.m4a").stat().st_size < before / 5
+
+
+def test_paid_streaming_is_not_recorded(cfg, tmp_path):
+    fake = tmp_path / "screen"
+    fake.write_text("#!/bin/sh\necho Safari\n")
+    fake.chmod(0o755)
+    cfg.screen_bin = str(fake)
+    r = Daemon(cfg).start(sources=["system"])
+    assert not r["ok"] and "Safari" in r["error"] and not storage.meetings(cfg.meetings)
+
+
+def test_terminal_when_there_is_no_app(cfg, tmp_path, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(agents, "SUPPORT", tmp_path / "s")
+    fake = tmp_path / "my claude"
+    fake.write_text('#!/bin/sh\npwd; printf "%s" "$1"\n')
+    fake.chmod(0o755)
+    cfg.claude_bin, cfg.codex_bin = str(fake), str(tmp_path / "none")
+    m = storage.new_meeting(cfg.meetings, "T")
+    (m / "transcript.txt").write_text("[09:00:01] Mic: Hello.\n")
+    storage.update_meta(m, title="It's $(touch bad) `x`")
+    r = Daemon(cfg).session("claude", terminal=True)
+    script = (tmp_path / "s/claude.command")
+    assert r["file"] == str(script) and script.stat().st_mode & 0o777 == 0o700
+    out = subprocess.run(["zsh", str(script)], capture_output=True, text=True, cwd=tmp_path).stdout
+    assert "It's $(touch bad) `x`" in out and str(cfg.meetings) in out
+    assert not list(tmp_path.rglob("bad"))
+    assert "not installed" in Daemon(cfg).session("codex", terminal=True)["error"]
+
+
+def test_prompt_for_a_chat_has_the_words_not_the_path(cfg):
+    m = storage.new_meeting(cfg.meetings, "T")
+    (m / "transcript.txt").write_text("[09:00:01] Mic: Rents rose by four percent.\n")
+    chat, agent = (Daemon(cfg).session(text=t)["prompt"] for t in (True, False))
+    assert "four percent" in chat and str(m) not in chat
+    assert "four percent" not in agent and str(m) in agent

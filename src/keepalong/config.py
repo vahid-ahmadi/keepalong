@@ -55,6 +55,7 @@ class Config:
     vad_min_level: float = 60.0  # ... and louder than this RMS (16-bit)
     keep_audio: bool = False  # also save audio.wav per meeting
     # Screen notes: a picture and its text, each time the screen changes during a recording.
+    record_video: bool = False  # also film the main display into video.mov
     capture_screen: bool = False
     screen_bin: str = str(SUPPORT / "bin/screen")
     screen_every_s: float = 4.0
