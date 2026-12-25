@@ -5,7 +5,7 @@
     {
       "name": "keepalong",
       "source": "./",
-      "description": "Local meeting recorder for Claude: mic + call audio, Whisper transcripts, summaries."
+      "description": "Open-source Mac app that records calls, rooms and webinars, turns them into text on your Mac, and lets Claude, Codex or any AI follow along."
     }
   ]
 }

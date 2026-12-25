@@ -2,7 +2,7 @@
 
 <img src="docs/cover.jpg" alt="Keepalong: your AI follows the meeting while you work. The menu shows a talk being written down, and Claude answers a question from it." width="840">
 
-**Keepalong records a call, a room or a webinar, writes down what is said on your Mac,
+**Keepalong is a free, open-source Mac app that records a call, a room or a webinar, writes down what is said on your Mac,
 and lets Claude, Codex or another AI answer from it while it happens.**
 
 [**Download for Mac**](https://github.com/vahid-ahmadi/keepalong/releases/latest/download/Keepalong.dmg) &nbsp;·&nbsp;
@@ -19,7 +19,7 @@ and lets Claude, Codex or another AI answer from it while it happens.**
 ## What it does
 
 - 🎙️&ensp;**Call, room or webinar.** One click in the menu bar. It hears the microphone and the sound of the call.
-- 🌍&ensp;**Up to 100 languages.** It works out which one is spoken, by itself.
+- 🌍&ensp;**Up to 100 languages.** It listens for the languages of your Mac by itself. Choose any other in Settings.
 - ✨&ensp;**Ask while it happens.** Type a question, or open Claude or Codex on the live recording.
 - 📝&ensp;**Notes when you stop.** Summary, key points, action items and open questions.
 - 🎬&ensp;**Voice, or voice and video.** Video films your screen too. Off until you choose it.

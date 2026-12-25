@@ -102,6 +102,10 @@ noise and single words, which Whisper often takes for English, don't count for m
 becomes clear, the unclear lines of the last two minutes are transcribed again and corrected in place.
 Languages set up on your Mac or heard in earlier recordings are recognised sooner.
 
+The model built into macOS listens for at most four languages at a time: those heard in earlier recordings, those set up on your Mac, and
+English. If people will speak another one, choose it in **Settings > Language** before you record, or use a Whisper model, which
+listens for all 100.
+
 If you only use a few languages, say which (**Settings > Language > Only Detect These**). If you know the language of
 a recording, setting it is the most reliable:
 
