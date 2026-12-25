@@ -1,0 +1,36 @@
+{
+  "name": "keepalong",
+  "version": "1.0.0",
+  "description": "Ask Codex about a talk or call while it is still going. Needs the free Keepalong app for Mac, which saves what is said as text files. The plugin teaches Codex how to read those files and write notes when you ask.",
+  "author": {
+    "name": "Vahid Ahmadi",
+    "url": "https://www.vahidahmadi.me"
+  },
+  "homepage": "https://www.vahidahmadi.me/tools/keepalong",
+  "repository": "https://github.com/vahid-ahmadi/keepalong",
+  "license": "MIT",
+  "keywords": ["meetings", "transcription", "recorder", "seminars", "conferences", "macos"],
+  "skills": "./skills/",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Keepalong",
+    "shortDescription": "Ask about talks and calls",
+    "longDescription": "Ask about a talk or call while it is still going, search past recordings, and write notes.\n\nKeepalong is a free, open-source Mac app that records calls, rooms and webinars and saves what is said as plain text on your Mac. This plugin is one text file of instructions that teaches Codex how to read those files. It has no server and no scripts.\n\nYou need the Keepalong app (macOS 14.4 or later, Apple silicon) and at least one recording. You start and stop recordings in the app.\n\nThe app does not tell other people that you record. Before your first recording, it asks you to confirm that you will ask everyone each time.",
+    "developerName": "Vahid Ahmadi",
+    "category": "Productivity",
+    "capabilities": ["Follow a live transcript", "Search past recordings", "Write notes"],
+    "websiteURL": "https://www.vahidahmadi.me/tools/keepalong",
+    "supportURL": "https://github.com/vahid-ahmadi/keepalong/issues",
+    "privacyPolicyURL": "https://www.vahidahmadi.me/tools/keepalong/legal",
+    "termsOfServiceURL": "https://www.vahidahmadi.me/tools/keepalong/legal",
+    "defaultPrompt": [
+      "What did the speaker just say? Explain it simply.",
+      "What did we decide in my last call, and who does what?",
+      "Write notes for this morning's talk."
+    ],
+    "brandColor": "#23483E",
+    "brandColorDark": "#8FBFAE",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}
