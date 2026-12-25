@@ -16,6 +16,8 @@ A recorder that comes along to your seminars, meetings and calls, and keeps your
   session you already have open can read it too, so you can keep working on your project.
 - **Notes what you look up.** Turn on *Settings > Screen Notes*, and when your screen changes it keeps a picture and the
   text on it, next to what was being said. Off by default.
+- **Voice, or voice and video.** Choose *Voice + Video* at the top of the menu to film your screen too, with the
+  sound. Off by default.
 - **One click to start**, from the menu bar, a small corner widget, Siri or Spotlight.
 - **Two contexts.**
   - *Meeting*: one folder per meeting or call.
@@ -35,15 +37,18 @@ A recorder that comes along to your seminars, meetings and calls, and keeps your
 
 ## Install
 
-Requires macOS, the Xcode command line tools (`xcode-select --install`) and [Homebrew](https://brew.sh).
+Paste this line into Terminal. You need macOS 14.4 or later.
 
 ```bash
-git clone https://github.com/vahid-ahmadi/keepalong.git
-cd keepalong
-./install.sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/vahid-ahmadi/keepalong/main/get.sh)"
 ```
 
-The script installs whisper.cpp and uv when they are missing. It builds the audio helper,
+It gets what is missing (Apple's command line tools and [Homebrew](https://brew.sh), asking first), downloads
+Keepalong and runs `install.sh`. Run the same line again to update. You can also ask Claude Code or Codex:
+*"Install Keepalong from github.com/vahid-ahmadi/keepalong"*. To work on the code, clone the repository and
+run `./install.sh` yourself.
+
+`install.sh` installs whisper.cpp and uv when they are missing. It builds the audio helper,
 downloads the Whisper model (`large-v3-turbo-q5_0`, 574 MB, 100 languages), and installs the `keepalong` command (a copy,
 so the background agent never runs code from your Documents folder). It then starts the
 background agent, adds the menu bar app, and registers the MCP server with Claude Code and Codex if they are installed.
@@ -62,7 +67,7 @@ background agent, adds the menu bar app, and registers the MCP server with Claud
 System Settings → Privacy & Security. Without permission a source records silence, and
 `keepalong status` shows `no signal for N s`. An update that changes the helper can make macOS ask again.
 
-**Updating.** `git pull && ./install.sh`. Your settings and meetings are kept.
+**Updating.** Run the install line again, or `git pull && ./install.sh` in your own clone. Your settings and meetings are kept.
 
 ## Connect your AI
 
@@ -98,19 +103,25 @@ Keep in mind:
 
 ### Menu bar
 
-Click the Keepalong icon: **Record a call** (microphone and call audio) or **Record the room**
-(microphone). While recording, the icon is red with a timer, and the menu shows the latest lines
-and any problem.
+Click the Keepalong icon: **Record a Call** (microphone and call audio), **Record the Room**
+(microphone) or **Record What's Playing** (only what your Mac plays, such as a webinar). While recording, the icon is
+red with a timer, and the menu shows the latest lines and any problem. The small cross clears the lines or the
+answers from the menu; the transcript is not touched.
 
-- **Settings** has everything else: the language, **Screen Notes** and **Save Audio** (both off at first), and links to
-  the transcript and your meetings folder. Language and saved audio apply to the next recording.
-- **Ask** answers from the live recording, or the latest one. Click the microphone to ask out loud, and
+Every recording gets its own folder, named by date and time, with its transcript, notes and any video or audio.
+**Open Transcript** and **Show in Finder** open the recording you are looking at.
+
+- **Settings** has everything else: the language, **Screen Notes** and **Save Audio** (both off at first), and your
+  recordings folder, which you can open or change. A new folder is used for new recordings; earlier ones stay where
+  they are. Language and saved audio apply to the next recording.
+- **Ask** answers from the live recording. When nothing is being recorded, it answers from the recording named above the
+  box: the latest one, unless you choose another. Each answer says which recording it came from. Click the microphone to ask out loud, and
   carry on until you stop talking. Answers are read out only when nothing is being recorded.
   **Settings** chooses whether Claude or Codex answers.
-- **Claude** and **Codex** open a new session in their desktop apps with a prompt that points to the
+- **Claude** and **Codex** open a new session in their desktop apps, or in Terminal if you only have the command, with a prompt that points to the
   recording. You read it and send it. The session opens in your meetings folder, so the app asks whether you
-  trust that folder only once, and it can read your other recordings too. **Settings > Copy Prompt** gives the same prompt for a session you already
-  have open.
+  trust that folder only once, and it can read your other recordings too. **Open With** starts the Terminal version, copies the transcript to paste into any AI chat,
+  or copies the prompt for another agent on this Mac.
 - **Settings > Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
 
 There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
@@ -118,6 +129,18 @@ macOS may not show it (see [Status](#status)). `keepalong menubar off` hides the
 
 The same from a terminal: `keepalong ask "What did they mean by pass-through?"`, `keepalong ask` (by
 voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong panel --corner`.
+
+### Video
+
+With **Voice + Video** chosen, a recording also films the main display into `video.mov`, with what your Mac plays and, in
+a call or a room, your microphone. macOS asks for Screen Recording permission for **screen** the first time. A video is at most about
+1 GB an hour, and much less when little moves on screen.
+
+Record only what you have the right to record. Films, music, courses and most online videos belong to someone, and
+sites such as YouTube don't allow copies without permission. Keepalong says so once, before the first video or
+recording of what is playing. It also leaves well-known paid streaming services (Netflix, Disney+, Spotify and others) out of the video,
+picture and sound, and won't start **Record What's Playing** while one is on screen. It recognises them by app and window title, so
+it can miss one, and it can't tell whether you have permission for anything else.
 
 ### Screen notes
 
@@ -302,7 +325,7 @@ capture system ┘            └────────────┘        
 ## Privacy
 
 - Audio and transcription stay on your Mac, and audio is not saved unless you turn on
-  **Settings > Save Audio** in the menu bar menu (or `keepalong audio on`), at about 115 MB per hour and source.
+  **Settings > Save Audio** in the menu bar menu (or `keepalong audio on`), at about 15 MB per hour and source. Video is off too, until you choose **Voice + Video**.
 - Notes, talk boundaries and programme parsing send transcript or programme text to the notes
   provider you choose. Choose `ollama` to keep everything local, or `none` and
   `"auto_summarize": false` to send nothing unless you ask your AI.
@@ -327,7 +350,8 @@ capture system ┘            └────────────┘        
 | `default_sources` | `["mic", "system"]` | e.g. `["mic", "device:BlackHole 2ch"]` |
 | `summary`, `auto_summarize` | auto, true | notes provider (see above) |
 | `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 2.0, 60 | utterance cutting |
-| `keep_audio` | false | also save audio-*.wav |
+| `keep_audio` | false | also save audio-*.m4a |
+| `record_video` | false | also film the main display into video.mov |
 | `capture_screen`, `screen_every_s`, `screen_exclude` | false, 4, password managers | screen notes |
 | `agent` | `auto` | who answers questions: `claude`, `codex`, or the notes provider |
 | `daemon_port`, `http_port`, `http_allow_control`, `http_allowed_hosts` | 8791, 8792, false, [] | local ports, HTTP control, tunnel host names |
