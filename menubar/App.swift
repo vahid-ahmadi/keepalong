@@ -214,6 +214,36 @@ enum Brand {
     words.read()
     precondition(words.entries.count == 5, "the new lines did not appear")
     shot("transcript", view: AnyView(TranscriptView(t: words).frame(width: 460, height: 330).background(.background))) { _ in }
+    // Notes as they are meant to look, and the pictures: here the app's own icons stand in for a screen.
+    let whole = Transcript(URL(fileURLWithPath: dir), nil)
+    whole.notes = """
+        # Talk: working from home
+        *2026-12-11 10:11*
+
+        ## Summary
+        A survey of staff: **about 40%** say they get more done at home, but new staff do better with others around.
+
+        ## Key points
+        - [10:12] About forty percent say they get more done at home.
+          - Most of them still like two days in the office.
+        1. New staff do better with others around.
+
+        ## Action items
+        - [ ] Send the survey results on Friday
+        """
+    whole.entries = words.entries
+    whole.shots = ["10.12.20", "10.13.05"].map { name in
+        let u = URL(fileURLWithPath: dir).appendingPathComponent("\(name).jpg")
+        try? NSBitmapImageRep(data: Brand.logo.tiffRepresentation!)!.representation(using: .jpeg, properties: [:])!.write(to: u)
+        return u
+    }
+    let kinds = NotesView.blocks(whole.notes).map { "\($0.level)\($0.mark)\($0.indent)" }
+    precondition(kinds == ["10", "00", "20", "00", "20", "0•0", "0•1", "01.0", "20", "0☐0"], "the notes were read wrongly: \(kinds)")
+    for part in [Transcript.Part.notes, .pictures] {
+        whole.part = part
+        shot(part == .notes ? "notes" : "pictures", view: AnyView(TranscriptView(t: whole).frame(width: 520, height: 470).background(.background))) { _ in }
+    }
+    shot("with-pictures") { r in r.pictures = 3 }
     shot("answer") { r in
         seminar(r)
         r.turns = [Turn(q: "Does it hold for everyone?", a: "No. **About 40%** say they get more done at home [10:12], but new staff do better with others around [10:12].", source: "Claude, from “Talk: working from home”")]

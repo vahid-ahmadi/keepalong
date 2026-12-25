@@ -43,6 +43,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var recent: [Past] = []
     @Published var commands: [String: Bool] = [:]  // agents installed for the terminal
     @Published var hasNotes = false  // the recording below has written notes
+    @Published var pictures = 0  // screen notes of the recording below
     @Published var about: Past?  // the recording to ask about; nil is the live or latest one
     @Published var agent = "auto"
     @Published var agents: [String: Bool] = [:]
@@ -135,6 +136,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
                 Line(time: $0["time"] ?? "", who: $0["who"] ?? "", text: $0["text"] ?? "")
             }.filter { $0.time > cleared ?? "" }
         }
+        pictures = current.map { Transcript.pictures(URL(fileURLWithPath: $0)).count } ?? 0
         writeWidget()
     }
 
@@ -302,15 +304,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     }
 
     /// The words of the live recording, or of the chosen one, in a window that keeps up with them.
-    func openTranscript() { Transcript.show(folder: URL(fileURLWithPath: current ?? meetings), r: self) }
-
-    func openNotes() {
-        let file = URL(fileURLWithPath: current ?? meetings).appendingPathComponent("notes.md")
-        if NSWorkspace.shared.open(file) { return }
-        // No app on this Mac opens Markdown files, so use TextEdit.
-        NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
-                                configuration: NSWorkspace.OpenConfiguration())
-    }
+    /// Notes, transcript and pictures share one window, so none depends on which app opens such files.
+    func read(_ part: Transcript.Part) { Transcript.show(folder: URL(fileURLWithPath: current ?? meetings), part, r: self) }
 
     /// Shows the video if there is one, else the transcript, selected in its folder.
     func showInFinder() {

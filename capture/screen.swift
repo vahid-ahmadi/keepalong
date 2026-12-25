@@ -42,8 +42,21 @@ func changed(_ a: [UInt8], _ b: [UInt8]) -> Bool {
     a.count != b.count || zip(a, b).filter { abs(Int($0) - Int($1)) > 12 }.count > a.count / 25
 }
 
+/// Which pictures to keep: one that is new and has held still for one look, so scrolling isn't saved. A screen that
+/// never holds still, with a video or a moving counter on it, is kept every fifth look instead of never.
+struct Keeper {
+    var last: [UInt8] = [], saved: [UInt8] = [], waited = 0
+    mutating func wants(_ thumb: [UInt8]) -> Bool {
+        defer { last = thumb }
+        guard changed(thumb, saved) else { waited = 0; return false }
+        waited += 1
+        return !changed(thumb, last) || waited >= 5
+    }
+    mutating func kept(_ thumb: [UInt8]) { saved = thumb; waited = 0 }
+}
+
 func watch(dir: URL, every: Double, exclude: Set<String>) async {
-    var last: [UInt8] = [], saved: [UInt8] = []
+    var keeper = Keeper()
     while true {
         if getppid() == 1 { exit(0) }  // the recorder is gone: never look at the screen without it
         do {
@@ -61,9 +74,8 @@ func watch(dir: URL, every: Double, exclude: Set<String>) async {
                 contentFilter: SCContentFilter(display: display, excludingApplications: hidden, exceptingWindows: []),
                 configuration: config)
             let thumb = thumbnail(image)
-            // Saved once it has changed and then held still for one tick, so scrolling isn't saved.
-            if changed(thumb, saved), !changed(thumb, last), !exclude.contains(front?.bundleIdentifier ?? "") {
-                saved = thumb
+            if keeper.wants(thumb), !exclude.contains(front?.bundleIdentifier ?? "") {
+                keeper.kept(thumb)
                 let f = DateFormatter()
                 f.locale = Locale(identifier: "en_US_POSIX")
                 f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
@@ -81,7 +93,6 @@ func watch(dir: URL, every: Double, exclude: Set<String>) async {
                                               "window": window?.title ?? "", "text": readText(image)]
                 print(String(decoding: try JSONSerialization.data(withJSONObject: line), as: UTF8.self))
             }
-            last = thumb
         } catch {
             fail(CGPreflightScreenCaptureAccess() ? "Screen capture failed: \(error.localizedDescription)"
                 : "No permission: allow it in Privacy & Security > Screen & System Audio Recording", 2)

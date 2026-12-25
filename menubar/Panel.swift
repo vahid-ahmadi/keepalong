@@ -175,15 +175,25 @@ struct Panel: View {
     var recording: some View {
         VStack(alignment: .leading, spacing: 0) {
             if r.recording { if !r.lines.isEmpty { transcript } } else if !r.recent.isEmpty { choosing }
-            HStack(spacing: 5) {
-                if r.hasNotes, !r.recording {
-                    Button { r.openNotes(); close() } label: { Label("Notes", systemImage: "note.text") }.help("Open the written notes")
+            let notes = r.hasNotes && !r.recording, pictures = r.pictures > 0
+            VStack(spacing: 5) {  // four of them need two lines
+                HStack(spacing: 5) {
+                    if notes { Button { r.read(.notes); close() } label: { Label("Notes", systemImage: "note.text") }.help("Read the written notes") }
+                    Button { r.read(.transcript); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
+                        .help(r.recording ? "Watch the words appear" : "Read what was said")
+                    if pictures, !notes { pictureTile }
+                    if !(notes && pictures) { folderTile }
                 }
-                Button { r.openTranscript(); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
-                    .help(r.recording ? "Watch the words appear" : "Read what was said")
-                Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
+                if notes, pictures { HStack(spacing: 5) { pictureTile; folderTile } }
             }.buttonStyle(Tile()).padding(.top, 4)
         }.modifier(Card())
+    }
+
+    var pictureTile: some View {
+        Button { r.read(.pictures); close() } label: { Label("Pictures", systemImage: "photo") }.help("See the screen notes: what was on your screen")
+    }
+    var folderTile: some View {
+        Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
     }
 
     /// Everything an AI can do with it.
@@ -415,24 +425,28 @@ struct Panel: View {
     /// The same three ways for everyone. An agent this Mac does not have says where to get it.
     var handoff: some View {
         let verb = r.recording ? "Follow" : "Open"
-        return VStack(spacing: 0) {
-            ForEach([("claude", "Claude", "asterisk"), ("codex", "Codex", "chevron.left.forwardslash.chevron.right")], id: \.0) { id, name, icon in
-                Button {
-                    if r.hasApp(id) || r.commands[id] == true {
-                        Task { await r.openSession(id); if r.message == nil { close() } }
-                    } else { r.missing = r.missing == id ? nil : id }
-                } label: { Label("\(verb) in \(name)", systemImage: icon) }.buttonStyle(Row())
-                if r.missing == id {
-                    HStack(spacing: 8) {
-                        Text("\(name) is not on this Mac yet.")
-                        Button("Get \(name)") { open(id == "claude" ? "https://claude.ai/download" : "https://openai.com/codex/") }.buttonStyle(.link)
-                    }.font(.system(size: 11)).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 35).padding(.vertical, 3)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                ForEach([("claude", "Claude", "asterisk"), ("codex", "Codex", "chevron.left.forwardslash.chevron.right")], id: \.0) { id, name, icon in
+                    Button {
+                        if r.hasApp(id) || r.commands[id] == true {
+                            Task { await r.openSession(id); if r.message == nil { close() } }
+                        } else { r.missing = r.missing == id ? nil : id }
+                    } label: { Label(name, systemImage: icon) }
+                        .help("\(verb) this recording in \(name)").accessibilityLabel("\(verb) in \(name)")
                 }
+                Button { Task { await r.copyPrompt(text: true) } } label: {
+                    Label(r.copied ? "Copied" : "Copy", systemImage: r.copied ? "checkmark" : "doc.on.doc")
+                }.help("Copy the transcript, to paste into any AI chat").accessibilityLabel(r.copied ? "Copied" : "Copy transcript for any AI chat")
+            }.buttonStyle(Tile())
+            if r.copied { Text("Now paste it into any AI chat.").font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 4) }
+            if let id = r.missing {
+                let name = id == "claude" ? "Claude" : "Codex"
+                HStack(spacing: 8) {
+                    Text("\(name) is not on this Mac yet.")
+                    Button("Get \(name)") { open(id == "claude" ? "https://claude.ai/download" : "https://openai.com/codex/") }.buttonStyle(.link)
+                }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 4)
             }
-            Button { Task { await r.copyPrompt(text: true) } } label: {
-                Label(r.copied ? "Copied. Paste It into Your AI Chat" : "Copy Transcript for Any AI Chat", systemImage: r.copied ? "checkmark" : "doc.on.doc")
-            }.buttonStyle(Row())
         }
     }
 

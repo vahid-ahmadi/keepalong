@@ -124,8 +124,8 @@ red with a timer, and the menu shows the latest lines and any problem. The small
 answers from the menu; the transcript is not touched.
 
 Every recording gets its own folder, named by date and time, with its transcript, notes and any video or audio.
-**Notes**, **Transcript** and **Folder** open the recording you are looking at. The transcript window keeps up with a live
-recording by itself; TextEdit would show the file as it was when you opened it.
+**Notes**, **Transcript** and **Pictures** open the recording you are looking at in one window, which keeps up with a live
+recording by itself. **Folder** shows its files in Finder. Pictures are there when Screen Notes saved some.
 
 - **Settings** has everything else: the language, **Screen Notes** and **Save Audio** (both off at first), and your
   recordings folder, which you can open or change. A new folder is used for new recordings; earlier ones stay where
@@ -136,7 +136,7 @@ recording by itself; TextEdit would show the file as it was when you opened it.
   **Settings** chooses whether Claude or Codex answers.
 - **Claude** and **Codex** open a new session in their desktop apps, or in Terminal if you only have the command, with a prompt that points to the
   recording. You read it and send it. The session opens in your meetings folder, so the app asks whether you
-  trust that folder only once, and it can read your other recordings too. **Copy Transcript for Any AI Chat** puts
+  trust that folder only once, and it can read your other recordings too. **Copy** puts
   the transcript on the clipboard, with a short introduction, to paste anywhere.
 - **Settings > Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
 
