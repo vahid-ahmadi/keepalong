@@ -163,12 +163,12 @@ class Whisper:
         self.log = log
         self.lock = threading.Lock()
 
-    def ensure(self, wait=60):
+    def ensure(self, language: str | None = None, wait=60):
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 return
             if not Path(self.cmd[2]).exists():
-                raise FileNotFoundError(f"Whisper model not found: {self.cmd[2]}")
+                raise FileNotFoundError("there is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again")
             self.sock.unlink(missing_ok=True)
             self.proc = subprocess.Popen(self.cmd, stdout=self.log or subprocess.DEVNULL,
                                          stderr=self.log or subprocess.DEVNULL)

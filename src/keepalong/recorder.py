@@ -116,7 +116,7 @@ class Recording:
 
     def start(self):
         languages.check(self.cfg.model, self.language)
-        self.whisper.ensure()
+        self.whisper.ensure(self.language)
         worker = threading.Thread(target=self._worker, daemon=True)
         worker.start()
         self.worker = worker

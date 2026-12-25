@@ -46,20 +46,27 @@ def load_agent(label: str, plist: Path) -> None:
     sys.exit(f"Could not start {label}: {r.stderr.strip()}")
 
 
-def menubar(action: str) -> str:
+def menubar(action: str, app: str | None = None) -> str:
     domain = f"gui/{os.getuid()}"
     if action == "off":
         subprocess.run(["launchctl", "bootout", f"{domain}/{MENUBAR_LABEL}"], capture_output=True)
         MENUBAR_PLIST.unlink(missing_ok=True)
         return "Menu bar icon removed. Turn it back on with: keepalong menubar on"
-    binary = MENUBAR_APP / "Contents/MacOS/Keepalong"
+    if not app and not MENUBAR_APP.exists() and Path("/Applications/Keepalong.app").exists():
+        app = "/Applications/Keepalong.app"
+    bundle = Path(app) if app else MENUBAR_APP
+    binary = bundle / "Contents/MacOS/Keepalong"
     if not binary.exists():
-        sys.exit(f"{MENUBAR_APP} is missing. Run ./install.sh from the repo to build it.")
+        sys.exit(f"{bundle} is missing. Run ./install.sh from the repo to build it.")
+    if action == "login" and MENUBAR_PLIST.exists() and str(binary) not in plistlib.loads(MENUBAR_PLIST.read_bytes())["ProgramArguments"]:
+        unload_agent(MENUBAR_LABEL)  # an older copy somewhere else: one icon is enough
     MENUBAR_PLIST.parent.mkdir(parents=True, exist_ok=True)
     # No KeepAlive, so Quit in the menu really quits (until the next login).
     MENUBAR_PLIST.write_bytes(plistlib.dumps({
         "Label": MENUBAR_LABEL, "ProgramArguments": [str(binary)], "RunAtLoad": True,
         "ProcessType": "Interactive", "LimitLoadToSessionType": "Aqua"}))
+    if action == "login":  # asked by the app itself, so it is running already
+        return "Keepalong will open at login."
     load_agent(MENUBAR_LABEL, MENUBAR_PLIST)
     return "Keepalong is in your menu bar, and will be after each login."
 

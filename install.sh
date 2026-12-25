@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # keepalong installer (macOS). Run from the repo:  ./install.sh
 #
-#   --model NAME     Whisper model. Default large-v3-turbo-q5_0: 100 languages, 574 MB.
-#                    Smaller: small or base (100 languages), small.en or base.en (English only)
+#   --model NAME     Use this Whisper model, downloaded if needed: large-v3-turbo-q5_0 (100 languages, 574 MB),
+#                    small-q5_1 (190 MB), or small.en or base.en (English only). Without this option, a first
+#                    install uses the speech model built into macOS 26, and an update keeps what you have.
 #   --no-service     don't install the launchd background agent
 #   --no-claude      don't register the MCP server with Claude Code
 #   --no-codex       don't register the MCP server with Codex
@@ -10,7 +11,8 @@
 #   --siri           add "Start", "Stop" and "Ask Keepalong" apps for Siri and Spotlight
 #   --dev            install the CLI in editable mode (code runs from this folder)
 #
-# Installs: whisper.cpp (Homebrew), uv, the keepalong CLI (~/.local/bin, a copy, so
+# For a ready-made app without any of this, see get.sh. This one builds everything here.
+# Installs: whisper.cpp (Homebrew, only for a Whisper model), uv, the keepalong CLI (~/.local/bin, a copy, so
 # the background agent never runs code from ~/Documents), the Swift audio helper,
 # a Whisper model, a launchd agent, and the MCP server for Claude Code.
 # Nothing is recorded until you (or your AI) start a recording.
@@ -18,7 +20,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
 HOME_DIR="${KEEPALONG_HOME:-$HOME/Library/Application Support/keepalong}"
-MODEL_NAME="large-v3-turbo-q5_0"
+MODEL_NAME=""
 SERVICE=1
 CLAUDE=1
 CODEX=1
@@ -59,9 +61,13 @@ if [ "$(printf '%s\n' 14.4 "$OSV" | sort -V | head -1)" != "14.4" ]; then
   echo "macOS $OSV: call audio without BlackHole needs macOS 14.4+. Mic and BlackHole capture still work."
 fi
 
+APPLE=0  # macOS 26 on Apple silicon has speech models of its own
+[ "${OSV%%.*}" -ge 26 ] && [ "$(uname -m)" = arm64 ] && APPLE=1
+if [ -z "$MODEL_NAME" ] && [ ! -f "$HOME_DIR/config.json" ] && [ "$APPLE" = 0 ]; then MODEL_NAME="small-q5_1"; fi
+
 say "Checking tools"
 command -v swiftc >/dev/null || die "Swift compiler missing. Run: xcode-select --install"
-if ! command -v whisper-server >/dev/null; then
+if [ -n "$MODEL_NAME" ] && ! command -v whisper-server >/dev/null; then
   command -v brew >/dev/null || die "Install Homebrew (https://brew.sh), then rerun."
   say "Installing whisper.cpp"
   brew install whisper-cpp
@@ -81,13 +87,17 @@ if [ ! -x "$HOME_DIR/bin/capture" ] || [ "$(cat "$HOME_DIR/bin/capture.sha256" 2
   echo "$CAPTURE_SUM" > "$HOME_DIR/bin/capture.sha256"
 fi
 
-MODEL_DIR="$HOME/.cache/whisper-models"
-MODEL="$MODEL_DIR/ggml-$MODEL_NAME.bin"
-if [ ! -f "$MODEL" ]; then
-  say "Downloading Whisper model $MODEL_NAME"
-  mkdir -p "$MODEL_DIR"
-  curl -fL --progress-bar -o "$MODEL.part" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$MODEL_NAME.bin"
-  mv "$MODEL.part" "$MODEL"
+INIT=()
+if [ -n "$MODEL_NAME" ]; then
+  MODEL_DIR="$HOME/.cache/whisper-models"
+  MODEL="$MODEL_DIR/ggml-$MODEL_NAME.bin"
+  if [ ! -f "$MODEL" ]; then
+    say "Downloading Whisper model $MODEL_NAME"
+    mkdir -p "$MODEL_DIR"
+    curl -fL --progress-bar -o "$MODEL.part" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$MODEL_NAME.bin"
+    mv "$MODEL.part" "$MODEL"
+  fi
+  INIT=(--model "$MODEL")
 fi
 
 # A separate helper, so a change to it never resets the audio permissions.
@@ -99,10 +109,21 @@ if [ ! -x "$HOME_DIR/bin/screen" ] || [ "$(cat "$HOME_DIR/bin/screen.sha256" 2>/
   echo "$SCREEN_SUM" > "$HOME_DIR/bin/screen.sha256"
 fi
 
+if [ "$APPLE" = 1 ]; then
+  SPEECH_SUM="$(shasum -a 256 < "$REPO/capture/speech.swift" | cut -d' ' -f1)"
+  if [ ! -x "$HOME_DIR/bin/speech" ] || [ "$(cat "$HOME_DIR/bin/speech.sha256" 2>/dev/null)" != "$SPEECH_SUM" ]; then
+    say "Building the speech helper"
+    swiftc -O -parse-as-library -target arm64-apple-macos14.4 -o "$HOME_DIR/bin/speech" "$REPO/capture/speech.swift"
+    codesign -s - -f --identifier local.keepalong.speech "$HOME_DIR/bin/speech" 2>/dev/null
+    echo "$SPEECH_SUM" > "$HOME_DIR/bin/speech.sha256"
+  fi
+fi
+
 say "Installing the keepalong CLI"
 uv tool install --force --quiet $EDITABLE "$REPO"
 BIN="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
-"$BIN/keepalong" init --model "$MODEL" --capture-bin "$HOME_DIR/bin/capture" --screen-bin "$HOME_DIR/bin/screen"
+"$BIN/keepalong" init --fresh ${INIT[@]+"${INIT[@]}"} --capture-bin "$HOME_DIR/bin/capture" \
+  --screen-bin "$HOME_DIR/bin/screen" --speech-bin "$HOME_DIR/bin/speech"
 
 if [ "$SERVICE" = 1 ]; then
   not_recording  # one may have been started meanwhile

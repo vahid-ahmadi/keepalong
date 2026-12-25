@@ -7,12 +7,13 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest -q
       - run: swiftc -O -o /tmp/capture capture/capture.swift
       - run: swiftc -O -o /tmp/screen capture/screen.swift
+      - run: swiftc -O -parse-as-library -target arm64-apple-macos14.4 -o /tmp/speech capture/speech.swift
       - run: menubar/build.sh /tmp/Keepalong.app
-      - run: bash -n install.sh
+      - run: bash -n install.sh get.sh packaging/build.sh packaging/setup.sh

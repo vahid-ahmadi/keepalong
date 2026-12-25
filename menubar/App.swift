@@ -56,6 +56,7 @@ enum Brand {
             corner.set(on, recorder, open: { self.show() }, ask: { self.show(); Task { await self.recorder.converse() } })
         }
         Task {
+            guard await Installer.prepare() else { return NSApp.terminate(nil) }
             while true {
                 await recorder.refresh()
                 draw()
@@ -126,15 +127,15 @@ enum Brand {
 
 @MainActor func snapshots(to dir: String) {
     MenuBackground.plain = true
-    func shot(_ name: String, dark: Bool = false, corner: Bool = false, _ setup: (Recorder) -> Void) {
+    func shot(_ name: String, dark: Bool = false, corner: Bool = false, reading: Bool = false, view other: AnyView? = nil, _ setup: (Recorder) -> Void) {
         let r = Recorder()
         r.running = true
         r.current = "/"
         r.hasNotes = true
-        r.recent = [Past(id: "1", title: "Seminar: rents", start: Recorder.stamp.string(from: .now).prefix(10) + "T10:11")]
+        r.recent = [Past(id: "1", title: "Talk: working from home", start: Recorder.stamp.string(from: .now).prefix(10) + "T10:11")]
         r.languages = ["en": "English", "fr": "French", "de": "German"]
         setup(r)
-        let view = NSHostingView(rootView: corner ? AnyView(Corner(r: r)) : AnyView(Panel(r: r).environment(\.controlActiveState, .key)))
+        let view = NSHostingView(rootView: other ?? (corner ? AnyView(Corner(r: r)) : AnyView(Panel(r: r, reading: reading).environment(\.controlActiveState, .key))))
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         view.frame = CGRect(origin: .zero, size: view.fittingSize)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -151,18 +152,18 @@ enum Brand {
         try? image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])?
             .write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
-    // An invented seminar.
+    // An invented talk.
     func seminar(_ r: Recorder) {
         r.recording = true
-        r.title = "Seminar: housing and interest rates"
+        r.title = "Talk: working from home"
         r.started = .now - 754
         r.heard = "en"
         r.screenOn = true
         r.screenCount = 6
-        r.lines = [Line(time: "10:12:08", who: "Mic", text: "So the pass-through is about forty percent in the first year."),
-                   Line(time: "10:12:19", who: "Mic", text: "Renters see most of it, and that is new relative to the literature."),
-                   Line(time: "10:12:27", who: "Call", text: "Is that before or after you control for region?"),
-                   Line(time: "10:12:34", who: "Mic", text: "After. Without the controls it is closer to sixty.")]
+        r.lines = [Line(time: "10:12:08", who: "Mic", text: "About forty percent say they get more done at home."),
+                   Line(time: "10:12:19", who: "Mic", text: "Most of them still like two days in the office."),
+                   Line(time: "10:12:27", who: "Call", text: "Is that also true for new staff?"),
+                   Line(time: "10:12:34", who: "Mic", text: "Less so. New staff do better with others around.")]
     }
     shot("ready") { _ in }
     shot("ready-dark", dark: true) { _ in }
@@ -177,23 +178,42 @@ enum Brand {
         r.message = "The recorder did not start. Install Keepalong again (your recordings and settings are kept), or run keepalong doctor in Terminal."
     }
     shot("long") { r in
-        let long = "Quarterly review of the regional housing programme with the finance and planning teams"
+        let long = "Quarterly review of the travel programme with the finance and planning teams"
         r.recent = [Past(id: "1", title: long, start: "2026-01-05T10:11"), Past(id: "2", title: "Call", start: "2026-01-04T09:00")]
         r.message = "A paid streaming service is open in Safari (“Netflix - Wikipedia”), and those can't be recorded. Close it, then try again."
         r.job = "2026-01-05 1011 Call: notes failed: Claude Code could not answer. If you are signed out, open Terminal, run claude and sign in, then try again."
     }
     shot("problems") { r in
         seminar(r)
-        r.title = "Quarterly review of the regional housing programme with the finance and planning teams"
+        r.title = "Quarterly review of the travel programme with the finance and planning teams"
         r.video = true
         r.problems = ["The transcript can't be saved in /Volumes/Talks/2026-01-05 1011 Call: No space left on device. Stop, then check the folder and the disk.",
                       "Call audio: no signal for 45 s (check System Audio Recording / Microphone permission)",
                       "A paid streaming service is open. Its window and the sound the Mac plays are left out of the video."]
         r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > Answers From, or use the buttons below.", failed: true)]
     }
+    shot("responsibly", reading: true) { _ in }
+    shot("missing") { r in r.missing = "codex" }
+    // The window keeps up with a file that is still being written.
+    let file = URL(fileURLWithPath: dir).appendingPathComponent("transcript.txt"), said = """
+        === Started (Mic + Call) 2026-12-11 10:11:46 ===
+        [10:12:08] Mic: About forty percent say they get more done at home.
+        [10:12:19] Mic: Most of them still like two days in the office.
+        [10:12:27] Call: Is that also true for new staff?
+        [10:12:34] Mic: Less so. New staff do better with others around.
+        """
+    let words = Transcript(URL(fileURLWithPath: dir), nil)
+    words.live = true
+    try? said.split(separator: "\n").prefix(3).joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+    words.read()
+    precondition(words.entries.count == 3, "the first lines were not read")
+    try? said.write(to: file, atomically: true, encoding: .utf8)
+    words.read()
+    precondition(words.entries.count == 5, "the new lines did not appear")
+    shot("transcript", view: AnyView(TranscriptView(t: words).frame(width: 460, height: 330).background(.background))) { _ in }
     shot("answer") { r in
         seminar(r)
-        r.turns = [Turn(q: "What do they mean by pass-through?", a: "How much of a rise in mortgage rates shows up in rents. The speaker puts it at **about 40% in the first year** [10:12], after controlling for region.", source: "Claude, from “Seminar: housing and interest rates”")]
+        r.turns = [Turn(q: "Does it hold for everyone?", a: "No. **About 40%** say they get more done at home [10:12], but new staff do better with others around [10:12].", source: "Claude, from “Talk: working from home”")]
     }
 }
 

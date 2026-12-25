@@ -21,10 +21,10 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from . import agents, conference, languages, notes, providers, storage
+from . import agents, conference, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import ConferenceRouter, MeetingRouter, Recording
-from .transcribe import RATE, Segmenter, Whisper
+from .transcribe import RATE, Segmenter
 
 TOKEN_FILE = SUPPORT / "token"
 
@@ -46,8 +46,7 @@ class Daemon:
         self.cfg = cfg
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self.whisper_log = (LOG_DIR / "whisper-server.log").open("ab")
-        self.whisper = Whisper(cfg.whisper_server, cfg.model, cfg.whisper_socket, cfg.threads,
-                               cfg.language, log=self.whisper_log)
+        self.whisper = engines.make(cfg, self.whisper_log)
         self.rec: Recording | None = None
         self.lock = threading.RLock()
         self.jobs: dict[str, str] = {}  # background jobs: target -> state
@@ -69,7 +68,7 @@ class Daemon:
         """(code, error) for a new recording. Checked before a folder is made."""
         try:
             code = languages.normalize(asked or self.cfg.language)
-            languages.check(self.cfg.model, code)
+            engines.check(self.cfg, code)
             return code, None
         except ValueError as e:
             return "", str(e)
@@ -82,6 +81,7 @@ class Daemon:
         saved = load()
         saved.language = self.cfg.language = code
         saved.save()
+        self._prepare()
         return {"ok": True, "language": code, "name": languages.name(code)}
 
     def set_among(self, values: list) -> dict:
@@ -91,9 +91,89 @@ class Daemon:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         saved = load()
-        saved.detect_among = self.cfg.detect_among = [c for c in dict.fromkeys(codes) if c != languages.AUTO]
+        codes = [c for c in dict.fromkeys(codes) if c != languages.AUTO]
+        if self.cfg.engine == engines.APPLE:
+            try:
+                for c in codes:
+                    engines.check(self.cfg, c)
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+            if len(codes) > engines.AT_ONCE:
+                return {"ok": False, "error": f"The speech model built into macOS can listen for {engines.AT_ONCE} languages at a time."}
+        saved.detect_among = self.cfg.detect_among = codes
         saved.save()
+        self._prepare()
         return {"ok": True, "detect_among": saved.detect_among}
+
+    def _prepare(self):
+        """Fetch the languages Apple's model will need now, so the next recording can start at once."""
+        engine = self.whisper
+        if not isinstance(engine, engines.Apple):
+            return
+
+        def run():
+            try:
+                engine.ensure(self.cfg.language)
+            except Exception as e:
+                log(f"languages: {e}")
+        threading.Thread(target=run, daemon=True).start()
+
+    def set_model(self, kind: str) -> dict:
+        """Which speech model to use: the one built into macOS, or Whisper, downloaded first if it is not here."""
+        job = "Speech model"
+        if kind != engines.APPLE and kind not in engines.WHISPER:
+            return {"ok": False, "error": f"Use {engines.APPLE}, {' or '.join(engines.WHISPER)}."}
+        if kind == engines.APPLE and not engines.apple_available():
+            return {"ok": False, "error": "The speech model built into macOS needs macOS 26 and Apple silicon."}
+        with self.lock:
+            if self.rec or any(self._busy(v) for v in self.jobs.values()):
+                return {"ok": False, "error": "Wait until the recording is finished."}
+            if self.jobs.get(job, "").startswith("downloading"):
+                return {"ok": False, "error": "A speech model is already being downloaded."}
+            self.jobs.pop(job, None)
+            if kind != engines.APPLE:
+                file, size, _ = engines.WHISPER[kind]
+                if not (engines.FOLDER / file).exists():
+                    self.jobs[job] = "downloading, 0%"
+        if job not in self.jobs:
+            return self._use_model(kind)
+
+        def run():
+            def progress(percent):
+                self.jobs[job] = f"downloading, {percent}%"
+            try:
+                engines.fetch(kind, progress)
+            except Exception as e:
+                log(f"model download: {e}")
+                self.jobs[job] = "download failed. Check the internet connection and try again."
+                return
+            while self.rec:  # one started meanwhile: change over when it is finished
+                self.jobs[job] = "downloaded, used from the next recording"
+                time.sleep(2)
+            self._use_model(kind)
+            self.jobs.pop(job, None)
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "speech_model": kind, "downloading": True}
+
+    def _use_model(self, kind: str) -> dict:
+        with self.lock:
+            self.whisper.stop()
+            saved = load()
+            saved.engine = self.cfg.engine = engines.APPLE if kind == engines.APPLE else "whisper"
+            if kind != engines.APPLE:
+                saved.model = self.cfg.model = str(engines.FOLDER / engines.WHISPER[kind][0])
+            for key, code in (("language", self.cfg.language),):  # one the new model does not know
+                try:
+                    engines.check(self.cfg, code)
+                except ValueError:
+                    setattr(saved, key, languages.AUTO), setattr(self.cfg, key, languages.AUTO)
+            if kind == engines.APPLE:
+                saved.detect_among = self.cfg.detect_among = [
+                    c for c in self.cfg.detect_among if c in engines.APPLE_LANGUAGES][:engines.AT_ONCE]
+            saved.save()
+            self.whisper = engines.make(self.cfg, self.whisper_log)
+        self._prepare()
+        return {"ok": True, "speech_model": kind}
 
     def _learn(self, rec: Recording):
         """Remember the languages of this recording, latest first, so they are recognised sooner."""
@@ -235,9 +315,9 @@ class Daemon:
         """One spoken question from the microphone, as text. Nothing is saved."""
         seg = Segmenter(1100, 20.0, 300, self.cfg.vad_ratio, self.cfg.vad_min_level)
         try:
-            self.whisper.ensure()
+            self.whisper.ensure(self.cfg.language)
             proc = subprocess.Popen([self.cfg.capture_bin, "mic"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError as e:
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
             return {"ok": False, "error": str(e)}
         spoken, heard = None, 0
         try:
@@ -543,7 +623,7 @@ class Daemon:
         """The one line about background work worth showing: what is being done, else what failed last."""
         latest = list(self.jobs.items())[::-1]
         return next((f"{k}: {v}" for k, v in latest if self._busy(v)),
-                    next((f"{k}: {v}" for k, v in latest if "failed" in v), None))
+                    next((f"{k}: {v}" for k, v in latest if "failed" in v or "download" in v), None))
 
     def status(self) -> dict:
         self.cfg.find_agents()
@@ -552,7 +632,8 @@ class Daemon:
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
-                 "agents": agents.installed(self.cfg)}
+                 "agents": agents.installed(self.cfg), "speech_model": engines.name(self.cfg),
+                 "apple_speech": engines.apple_available()}
             if self.rec:
                 s.update(self.rec.status())
             return s
@@ -567,8 +648,10 @@ def serve(cfg: Config | None = None):
         ("POST", "/start"): lambda b: d.start(b.get("title"), b.get("sources"), b.get("event"),
                                               b.get("context", "meeting"), b.get("conference"),
                                               b.get("language")),
-        ("GET", "/languages"): lambda b: {"languages": languages.LANGUAGES,
-                                          "english_only_model": languages.english_only(cfg.model)},
+        ("GET", "/languages"): lambda b: {
+            "languages": {c: n for c, n in languages.LANGUAGES.items() if cfg.engine != engines.APPLE or c in engines.APPLE_LANGUAGES},
+            "english_only_model": cfg.engine != engines.APPLE and languages.english_only(cfg.model)},
+        ("POST", "/speech-model"): lambda b: d.set_model(b["model"]),
         ("POST", "/language"): lambda b: d.set_language(b["language"]),
         ("POST", "/among"): lambda b: d.set_among(b["languages"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),

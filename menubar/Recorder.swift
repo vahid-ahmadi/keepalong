@@ -32,6 +32,9 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var among: [String] = []
     @Published var languages: [String: String] = [:]
     @Published var englishOnly = false
+    @Published var speechModel = "large"
+    @Published var appleSpeech = false
+    @Published var missing: String?  // an agent that was clicked but is not on this Mac
     @Published var keepAudio = false
     @Published var screenOn = false
     @Published var screenCount = 0
@@ -102,6 +105,9 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         language = (recording ? s?["language"] : s?["default_language"]) as? String ?? "auto"
         heard = recording ? s?["detected_language"] as? String : nil
         among = s?["detect_among"] as? [String] ?? []
+        let model = s?["speech_model"] as? String ?? "other"
+        if model != speechModel { speechModel = model; languages = [:] }  // each model knows its own languages
+        appleSpeech = s?["apple_speech"] as? Bool ?? false
         keepAudio = s?["keep_audio"] as? Bool ?? false
         let screen = s?["screen"] as? [String: Any]
         screenOn = recording ? screen?["on"] as? Bool ?? false : s?["capture_screen"] as? Bool ?? false
@@ -180,20 +186,10 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
 
     func startCall() async { await send("/start", ["title": "Call"], "Starting…") }
     func startRoom() async { await send("/start", ["title": "Meeting", "sources": ["mic"]], "Starting…") }
-    func startPlaying() async {
-        let asked = !UserDefaults.standard.bool(forKey: "rights")
-        guard mayCopy() else { return }
-        await send("/start", ["title": "Playing", "sources": ["system"]], "Starting…")
-        if asked { tell() }
-    }
-    func setVideo(_ on: Bool) async {
-        let asked = on && !UserDefaults.standard.bool(forKey: "rights")
-        guard !on || mayCopy() else { return }
-        await send("/video", ["on": on], "Saving…")
-        if asked { tell() }
-    }
+    func startWebinar() async { await send("/start", ["title": "Webinar", "sources": ["system"]], "Starting…") }
+    func setVideo(_ on: Bool) async { await send("/video", ["on": on], "Saving…") }
 
-    /// Shows the message in a window of its own, for when the menu was closed by a question or a file dialog.
+    /// Shows the message in a window of its own, for when the menu was closed by a file dialog.
     func tell() {
         guard let message else { return }
         let a = NSAlert()
@@ -305,11 +301,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         copied = false
     }
 
-    /// The live recording's folder, or the latest one.
-    func openTranscript() {
-        let file = URL(fileURLWithPath: current ?? meetings).appendingPathComponent("transcript.txt")
-        NSWorkspace.shared.open(FileManager.default.fileExists(atPath: file.path) ? file : URL(fileURLWithPath: meetings))
-    }
+    /// The words of the live recording, or of the chosen one, in a window that keeps up with them.
+    func openTranscript() { Transcript.show(folder: URL(fileURLWithPath: current ?? meetings), r: self) }
 
     func openNotes() {
         let file = URL(fileURLWithPath: current ?? meetings).appendingPathComponent("notes.md")
@@ -343,26 +336,6 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         await send("/folder", ["path": url.path], "Saving…")
         tell()  // the menu is closed by now, so a folder that can't be used is said here
         await loadRecent()
-    }
-
-    /// Asked once, before the first film or recording of what the Mac plays.
-    func mayCopy() -> Bool {
-        if UserDefaults.standard.bool(forKey: "rights") { return true }
-        let a = NSAlert()
-        a.messageText = "Record only what you have the right to record"
-        a.informativeText = """
-            Films, music, courses and most online videos belong to someone, and sites such as YouTube don't allow \
-            copies without permission. Tell people before you record them. The rules depend on where you are.
-
-            Keepalong hides well-known paid streaming services from the video, but it can't check your rights for you.
-            """
-        a.addButton(withTitle: "I Understand")
-        a.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        a.window.level = .popUpMenu
-        guard a.runModal() == .alertFirstButtonReturn else { return false }
-        UserDefaults.standard.set(true, forKey: "rights")
-        return true
     }
 }
 

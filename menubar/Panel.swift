@@ -43,11 +43,38 @@ struct Row: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
         var body: some View {
             let lit = enabled && (over || c.isPressed)
-            c.label.lineLimit(1)
+            c.label.lineLimit(1).labelStyle(Icon())
                 .foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(tint) : AnyShapeStyle(.tertiary))
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
                 .padding(.horizontal, 9)
                 .background(lit ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 7))
+                .contentShape(.rect).onHover { over = $0 }
+        }
+    }
+}
+
+/// An icon in a column of its own, so the names of all rows line up.
+struct Icon: LabelStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        HStack(spacing: 8) {
+            c.icon.font(.system(size: 12.5)).frame(width: 18).opacity(0.85)
+            c.title
+        }
+    }
+}
+
+/// One of the small buttons that share a line.
+struct Tile: ButtonStyle {
+    func makeBody(configuration c: Configuration) -> some View { Item(c: c) }
+    struct Item: View {
+        let c: Configuration
+        @State private var over = false
+        var body: some View {
+            let lit = over || c.isPressed
+            c.label.lineLimit(1).labelStyle(.titleAndIcon).font(.system(size: 12))
+                .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .background(lit ? AnyShapeStyle(Color(nsColor: .selectedContentBackgroundColor)) : AnyShapeStyle(.quaternary.opacity(0.7)), in: .rect(cornerRadius: 7))
                 .contentShape(.rect).onHover { over = $0 }
         }
     }
@@ -58,13 +85,14 @@ struct Panel: View {
     var close: () -> Void = {}
     @State private var question = ""
     @FocusState private var typing: Bool
+    @State var reading = false  // the note about recording responsibly is open
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             line
             if !r.running {
-                Button("Start the Recorder") { Task { await r.startService() } }.buttonStyle(Row()).disabled(r.busy != nil)
+                Button { Task { await r.startService() } } label: { Label("Start the Recorder", systemImage: "power") }.buttonStyle(Row()).disabled(r.busy != nil)
                 notices
             } else {
                 actions
@@ -78,9 +106,14 @@ struct Panel: View {
             }
             if r.running, r.current != nil {
                 line
-                if r.hasNotes, !r.recording { Button("Open Notes") { r.openNotes(); close() }.buttonStyle(Row()) }
-                Button("Open Transcript") { r.openTranscript(); close() }.buttonStyle(Row())
-                Button("Show in Finder") { r.showInFinder(); close() }.buttonStyle(Row())
+                HStack(spacing: 5) {
+                    if r.hasNotes, !r.recording {
+                        Button { r.openNotes(); close() } label: { Label("Notes", systemImage: "note.text") }.help("Open the written notes")
+                    }
+                    Button { r.openTranscript(); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
+                        .help(r.recording ? "Watch the words appear" : "Read what was said")
+                    Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
+                }.buttonStyle(Tile()).padding(.horizontal, 4).padding(.vertical, 2)
             }
             line
             more
@@ -102,9 +135,7 @@ struct Panel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(r.recording ? r.title : "Keepalong").fontWeight(.semibold).lineLimit(1)
                 Group {
-                    if r.copied {
-                        Text("Copied. Paste it into your AI.")
-                    } else if r.recording {
+                    if r.recording {
                         TimelineView(.periodic(from: .now, by: 1)) { t in
                             Text("Recording \(clock(r.started, t.date))\(r.video ? ", with video" : r.screenOn ? ", with screen notes" : "")").monospacedDigit()
                         }
@@ -119,17 +150,44 @@ struct Panel: View {
     var actions: some View {
         VStack(spacing: 0) {
             if r.recording {
-                Button("Stop Recording") { Task { await r.stop() } }.buttonStyle(Row(tint: .red))
+                Button { Task { await r.stop() } } label: { Label("Stop Recording", systemImage: "stop.fill") }.buttonStyle(Row(tint: .red))
             } else {
                 Picker("Record", selection: Binding(get: { r.video }, set: { on in Task { await r.setVideo(on) } })) {
                     Text("Voice").tag(false)
                     Text("Voice + Video").tag(true)
                 }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 6).padding(.top, 3).padding(.bottom, 6)
-                Button("Record a Call") { Task { await r.startCall() } }.buttonStyle(Row())
-                Button("Record the Room") { Task { await r.startRoom() } }.buttonStyle(Row())
-                Button("Record What's Playing") { Task { await r.startPlaying() } }.buttonStyle(Row())
+                Group {
+                    Button { Task { await r.startCall() } } label: { Label("Record a Call", systemImage: "phone") }
+                    Button { Task { await r.startRoom() } } label: { Label("Record the Room", systemImage: "person.2") }
+                    Button { Task { await r.startWebinar() } } label: { Label("Record a Webinar", systemImage: "play.rectangle") }
+                }.buttonStyle(Row())
+                responsibly
             }
         }.disabled(r.busy != nil)
+    }
+
+    /// Never in the way: one quiet line that opens when it is clicked.
+    var responsibly: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { reading.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle").frame(width: 18)
+                    Text("Tell people you're recording")
+                    Spacer()
+                    Image(systemName: reading ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
+                }.contentShape(.rect)
+            }.buttonStyle(.plain).accessibilityHint("Shows how to record responsibly")
+            if reading {
+                Group {
+                    Text("Record responsibly").fontWeight(.semibold).foregroundStyle(.primary)
+                    Text("Keepalong is free, open-source software, provided as is. You choose what to record, and you are responsible for having the right to do so.")
+                    Text("Tell people before you record them, and get their agreement where the law requires it. Don't record films, music, courses or online videos without permission.")
+                    Text("Your recordings stay on your Mac. Keepalong's contributors never receive them and, as far as the law allows, accept no liability for how the software is used.")
+                }.fixedSize(horizontal: false, vertical: true).padding(.leading, 26).padding(.trailing, 6)
+            }
+        }
+        .font(.system(size: 11)).foregroundStyle(.secondary)
+        .padding(.horizontal, 9).padding(.top, 5).padding(.bottom, reading ? 4 : 1)
     }
 
     func toggle(_ name: String, _ on: Bool, _ path: String) -> some View {
@@ -138,9 +196,9 @@ struct Panel: View {
     }
 
     /// A row that opens a submenu.
-    func submenu(_ name: String) -> some View {
+    func submenu(_ name: String, _ icon: String) -> some View {
         HStack(spacing: 6) {
-            Text(name).truncationMode(.middle)  // a long title keeps its time at the end
+            Label(name, systemImage: icon).labelStyle(Icon()).truncationMode(.middle)  // a long title keeps its time at the end
             Spacer()
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).opacity(0.6)
         }
@@ -176,6 +234,13 @@ struct Panel: View {
     }
 
     @ViewBuilder var notices: some View {
+        if r.running, r.speechModel == "none", r.job == nil {
+            HStack(spacing: 10) {
+                Text("Choose a speech model to start:")
+                Button("190 MB") { Task { await r.send("/speech-model", ["model": "small"], "Saving…") } }
+                Button("574 MB, best") { Task { await r.send("/speech-model", ["model": "large"], "Saving…") } }
+            }.font(.system(size: 11)).buttonStyle(.link).padding(.horizontal, 9).padding(.top, 6)
+        }
         ForEach([r.message, r.job].compactMap { $0 } + r.problems, id: \.self) { text in
             Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -214,7 +279,7 @@ struct Panel: View {
                     if p.id == (r.about ?? r.recent.first)?.id { Label(p.label, systemImage: "checkmark") } else { Text(p.label) }
                 }
             }
-        } label: { submenu((r.about ?? r.recent.first)?.label ?? "") }
+        } label: { submenu((r.about ?? r.recent.first)?.label ?? "", "clock.arrow.circlepath") }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).help("Choose which recording to ask about or open")
     }
 
@@ -270,31 +335,28 @@ struct Panel: View {
         Task { await r.ask(q) }
     }
 
-    /// Only the agents this Mac has. Anything else gets the prompt to paste.
+    /// The same three ways for everyone. An agent this Mac does not have says where to get it.
     var handoff: some View {
         let verb = r.recording ? "Follow" : "Open"
-        let all = [("claude", "Claude"), ("codex", "Codex")]
-        let here = all.filter { r.hasApp($0.0) || r.commands[$0.0] == true }
         return VStack(spacing: 0) {
-            ForEach(here, id: \.0) { id, name in
-                Button("\(verb) in \(name)") { Task { await r.openSession(id); if r.message == nil { close() } } }
+            ForEach([("claude", "Claude", "asterisk"), ("codex", "Codex", "chevron.left.forwardslash.chevron.right")], id: \.0) { id, name, icon in
+                Button {
+                    if r.hasApp(id) || r.commands[id] == true {
+                        Task { await r.openSession(id); if r.message == nil { close() } }
+                    } else { r.missing = r.missing == id ? nil : id }
+                } label: { Label("\(verb) in \(name)", systemImage: icon) }.buttonStyle(Row())
+                if r.missing == id {
+                    HStack(spacing: 8) {
+                        Text("\(name) is not on this Mac yet.")
+                        Button("Get \(name)") { open(id == "claude" ? "https://claude.ai/download" : "https://openai.com/codex/") }.buttonStyle(.link)
+                    }.font(.system(size: 11)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 35).padding(.vertical, 3)
+                }
             }
-            Menu {
-                ForEach(all.filter { r.commands[$0.0] == true }, id: \.0) { id, name in
-                    Button("\(name) in Terminal") {
-                        Task { await r.openSession(id, terminal: true); if r.message == nil { close() } }
-                    }
-                }
-                Button("Copy Transcript for Any AI Chat") { Task { await r.copyPrompt(text: true) } }
-                Button("Copy Prompt for Another Agent on This Mac") { Task { await r.copyPrompt(text: false) } }
-                if here.isEmpty {
-                    Divider()
-                    Button("Get the Claude App") { open("https://claude.ai/download") }
-                    Button("Get Codex") { open("https://openai.com/codex/") }
-                }
-            } label: { submenu(here.isEmpty ? "Use with Your AI" : "\(verb) With") }
-            .menuStyle(.button).menuIndicator(.hidden)
-        }.buttonStyle(Row())
+            Button { Task { await r.copyPrompt(text: true) } } label: {
+                Label(r.copied ? "Copied. Paste It into Your AI Chat" : "Copy Transcript for Any AI Chat", systemImage: r.copied ? "checkmark" : "doc.on.doc")
+            }.buttonStyle(Row())
+        }
     }
 
     func open(_ page: String) {
@@ -307,6 +369,15 @@ struct Panel: View {
         Menu {
             if r.running {
                 languageMenu
+                Picker("Speech Model", selection: Binding(get: { r.speechModel }, set: { m in
+                    Task { await r.send("/speech-model", ["model": m], "Saving…"); r.languages = [:]; await r.refresh() }
+                })) {
+                    if r.appleSpeech { Text("Built into macOS (33 languages)").tag("apple") }
+                    Text("Whisper Small, 190 MB (100 languages)").tag("small")
+                    Text("Whisper Large, 574 MB (100 languages, best accuracy)").tag("large")
+                    if r.speechModel == "none" { Text("None yet").tag("none") }
+                    if r.speechModel == "other" { Text("Your own Whisper model").tag("other") }
+                }.disabled(r.recording || r.busy != nil)
                 toggle("Screen Notes", r.screenOn, "/screen")
                 toggle("Save Audio", r.keepAudio, "/keep-audio")
                 Picker("Answers From", selection: Binding(get: { r.agent }, set: { a in
@@ -322,8 +393,11 @@ struct Panel: View {
                 Button("Change Recordings Folder…") { close(); Task { await r.chooseFolder() } }.disabled(r.recording)
                 Divider()
             }
+            if Installer.shipped { Button("Check for Updates…") { close(); Task { await Installer.update(r) } }.disabled(r.recording) }
+            Button("Legal and Privacy") { open("https://github.com/vahid-ahmadi/keepalong/blob/main/LEGAL.md") }
+            Divider()
             Button("Quit Keepalong") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        } label: { submenu("Settings") }
+        } label: { submenu("Settings", "gearshape") }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row())
     }
 }

@@ -1,0 +1,19 @@
+name: release
+# Push a tag such as v0.4.0 (the version in pyproject.toml) to build the app and put it in a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  app:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)" = "$GITHUB_REF_NAME"
+      - run: uv run pytest -q
+      - run: packaging/build.sh "$RUNNER_TEMP/release"
+      - run: gh release create "$GITHUB_REF_NAME" --generate-notes "$RUNNER_TEMP"/release/Keepalong.dmg "$RUNNER_TEMP"/release/Keepalong.zip
+        env:
+          GH_TOKEN: ${{ github.token }}

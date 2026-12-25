@@ -21,7 +21,7 @@ class Whisper:
     def __init__(self):
         self.said = 0
 
-    def ensure(self):
+    def ensure(self, language=None):
         pass
 
     def stop(self):
@@ -126,7 +126,7 @@ def test_a_drive_that_is_gone_gives_a_message_to_act_on(cfg, tmp_path):
 
 def test_a_start_that_fails_leaves_no_empty_folder(cfg):
     d = daemon(cfg)
-    d.whisper.ensure = lambda: (_ for _ in ()).throw(FileNotFoundError("Whisper model not found: /nowhere"))
+    d.whisper.ensure = lambda *a: (_ for _ in ()).throw(FileNotFoundError("Whisper model not found: /nowhere"))
     r = d.start("Call", ["mic"])
     assert not r["ok"] and "keepalong doctor" in r["error"] and not list(cfg.meetings.iterdir())
 

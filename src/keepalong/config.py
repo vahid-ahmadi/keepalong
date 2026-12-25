@@ -33,6 +33,7 @@ def agent_bin(name: str) -> str:
 @dataclass
 class Config:
     meetings_dir: str = str(Path.home() / "Meetings")
+    engine: str = "whisper"  # "apple": the speech models built into macOS 26; "whisper": the model below
     model: str = str(Path.home() / ".cache/whisper-models/ggml-large-v3-turbo-q5_0.bin")
     language: str = "auto"  # or a code/name: "fa", "French"; English-only (.en) models need "en"
     detect_among: list = field(default_factory=list)  # limit "auto" to these codes, e.g. ["en", "fr"]; empty = all
@@ -42,6 +43,7 @@ class Config:
     daemon_port: int = 8791  # local control API (127.0.0.1 only)
     whisper_server: str = _which("whisper-server", "/opt/homebrew/bin", "/usr/local/bin")
     capture_bin: str = str(SUPPORT / "bin/capture")
+    speech_bin: str = str(SUPPORT / "bin/speech")
     claude_bin: str = agent_bin("claude")
     codex_bin: str = agent_bin("codex")
     agent: str = "auto"  # who answers questions: "claude", "codex", or "auto" (the notes provider)

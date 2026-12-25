@@ -2,13 +2,15 @@
 
 # Keepalong
 
+[![MIT licence](https://img.shields.io/badge/licence-MIT-17594d)](LICENSE)
+
 A recorder that comes along to your seminars, meetings and calls, and keeps your AI agent in the loop while you work.
 
 - **Hears the room and the call at once.** It records the microphone (in-room talks, your side) and
   call audio (Zoom, Meet, Teams, anything the Mac plays) through a Core Audio process tap,
   so no BlackHole or virtual audio device is needed (macOS 14.4+).
-- **Transcribes locally** with whisper.cpp. Audio never leaves your Mac.
-- **100 languages.** It detects the language by itself, and follows a conversation that switches
+- **Transcribes locally**, with the speech model built into macOS 26 or with Whisper. Audio never leaves your Mac.
+- **100 languages.** 33 with nothing extra to download, the rest with a Whisper model. It detects the language by itself, and follows a conversation that switches
   between languages. Notes can be in English or any language you choose.
 - **Ask while it happens.** Type or say a question in the menu bar menu, and Claude or Codex answers
   from what has been said so far.
@@ -37,37 +39,50 @@ A recorder that comes along to your seminars, meetings and calls, and keeps your
 
 ## Install
 
-Paste this line into Terminal. You need macOS 14.4 or later.
+Download [Keepalong.dmg](https://github.com/vahid-ahmadi/keepalong/releases/latest/download/Keepalong.dmg), open it and drag
+Keepalong to Applications. You need macOS 14.4 or later and Apple silicon. Everything is inside: no Homebrew, no command line tools.
+
+The first time, macOS says it can't check the app, because it is not registered with Apple yet. Go to **System Settings > Privacy &
+Security** and click **Open Anyway**. Or install with one line in Terminal, which also skips that step:
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/vahid-ahmadi/keepalong/main/get.sh)"
 ```
 
-It gets what is missing (Apple's command line tools and [Homebrew](https://brew.sh), asking first), downloads
-Keepalong and runs `install.sh`. Run the same line again to update. You can also ask Claude Code or Codex:
-*"Install Keepalong from github.com/vahid-ahmadi/keepalong"*. To work on the code, clone the repository and
-run `./install.sh` yourself.
+You can also ask Claude Code or Codex: *"Install Keepalong from github.com/vahid-ahmadi/keepalong"*. On its first launch the app starts
+the background recorder and registers the MCP server with Claude Code and Codex if they are installed.
 
-`install.sh` installs whisper.cpp and uv when they are missing. It builds the audio helper,
-downloads the Whisper model (`large-v3-turbo-q5_0`, 574 MB, 100 languages), and installs the `keepalong` command (a copy,
-so the background agent never runs code from your Documents folder). It then starts the
-background agent, adds the menu bar app, and registers the MCP server with Claude Code and Codex if they are installed.
+**Updating.** *Settings > Check for Updates*, or the same line again. Your settings and recordings are kept.
+
+**Permissions.** The first recording makes macOS ask whether **capture** may use the **Microphone** and **System Audio Recording**. If you
+miss the prompt, enable both in System Settings > Privacy & Security. Without permission a source records silence, and
+`keepalong status` shows `no signal for N s`. An update that changes a helper can make macOS ask again.
+
+### Speech models
+
+Choose one in **Settings > Speech Model**, or with `keepalong model apple|small|large`:
+
+| Model | Download | Languages |
+|---|---|---|
+| Built into macOS 26 (first choice there) | none; macOS fetches each language once, when it is first needed | 33: Arabic, Cantonese, Catalan, Chinese, Croatian, Czech, Danish, Dutch, English, Finnish, French, German, Greek, Hebrew, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Malay, Norwegian, Polish, Portuguese, Romanian, Russian, Slovak, Spanish, Swedish, Thai, Turkish, Ukrainian, Vietnamese. It listens for up to 4 at a time |
+| Whisper Small | 190 MB | 100 |
+| Whisper Large | 574 MB | 100, with the best accuracy |
+
+macOS 14 and 15 have no such model, so choose a Whisper one before the first recording.
+
+### Build it yourself
+
+Clone the repository and run `./install.sh`. It needs Apple's command line tools, and Homebrew if you choose a Whisper model. It builds
+everything on your Mac and works on Intel too. `packaging/build.sh DIR` makes the disk image. Update with `git pull && ./install.sh`.
 
 | Option | Effect |
 |---|---|
-| `--model NAME` | A smaller model for older Macs: `small` or `base` (100 languages, less accurate), `small.en` or `base.en` (English only) |
+| `--model NAME` | A Whisper model: `large-v3-turbo-q5_0`, `small-q5_1`, or `small.en` or `base.en` (English only) |
 | `--siri` | Add *Start*, *Stop* and *Ask Keepalong* apps for Siri and Spotlight |
 | `--no-menubar` | No menu bar app or widget |
 | `--no-service` | No launchd agent: run `keepalong daemon` yourself |
 | `--no-claude`, `--no-codex` | Don't register with Claude Code, or with Codex |
 | `--dev` | Editable install that runs from the repo |
-
-**Permissions.** The first recording makes macOS ask whether **capture** may use the
-**Microphone** and **System Audio Recording**. If you miss the prompt, enable both in
-System Settings → Privacy & Security. Without permission a source records silence, and
-`keepalong status` shows `no signal for N s`. An update that changes the helper can make macOS ask again.
-
-**Updating.** Run the install line again, or `git pull && ./install.sh` in your own clone. Your settings and meetings are kept.
 
 ## Connect your AI
 
@@ -75,8 +90,8 @@ All clients see the same tools (see [MCP tools](#mcp-tools)).
 
 | Client | How |
 |---|---|
-| Claude Code | `./install.sh` registers it, or `claude mcp add -s user keepalong -- ~/.local/bin/keepalong-mcp`. The plugin also adds a skill: `/plugin marketplace add vahid-ahmadi/keepalong`, then `/plugin install keepalong@keepalong` (use the plugin *or* the `mcp add`, not both) |
-| Codex | `./install.sh` registers it, or `codex mcp add keepalong -- ~/.local/bin/keepalong-mcp` |
+| Claude Code | The installer registers it, or `claude mcp add -s user keepalong -- ~/.local/bin/keepalong-mcp`. The plugin also adds a skill: `/plugin marketplace add vahid-ahmadi/keepalong`, then `/plugin install keepalong@keepalong` (use the plugin *or* the `mcp add`, not both) |
+| Codex | The installer registers it, or `codex mcp add keepalong -- ~/.local/bin/keepalong-mcp` |
 | Claude Desktop, Cursor, Windsurf, Gemini CLI, other stdio MCP clients | Add a stdio server whose command is `~/.local/bin/keepalong-mcp`. `keepalong desktop-config` prints the JSON |
 | Clients that need a URL | `keepalong http enable` starts `http://127.0.0.1:8792/mcp`; `keepalong http url` shows the bearer token |
 | ChatGPT in the browser | See [ChatGPT and other cloud clients](#chatgpt-and-other-cloud-clients) |
@@ -104,12 +119,13 @@ Keep in mind:
 ### Menu bar
 
 Click the Keepalong icon: **Record a Call** (microphone and call audio), **Record the Room**
-(microphone) or **Record What's Playing** (only what your Mac plays, such as a webinar). While recording, the icon is
+(microphone) or **Record a Webinar** (only what your Mac plays). While recording, the icon is
 red with a timer, and the menu shows the latest lines and any problem. The small cross clears the lines or the
 answers from the menu; the transcript is not touched.
 
 Every recording gets its own folder, named by date and time, with its transcript, notes and any video or audio.
-**Open Transcript** and **Show in Finder** open the recording you are looking at.
+**Notes**, **Transcript** and **Folder** open the recording you are looking at. The transcript window keeps up with a live
+recording by itself; TextEdit would show the file as it was when you opened it.
 
 - **Settings** has everything else: the language, **Screen Notes** and **Save Audio** (both off at first), and your
   recordings folder, which you can open or change. A new folder is used for new recordings; earlier ones stay where
@@ -120,14 +136,14 @@ Every recording gets its own folder, named by date and time, with its transcript
   **Settings** chooses whether Claude or Codex answers.
 - **Claude** and **Codex** open a new session in their desktop apps, or in Terminal if you only have the command, with a prompt that points to the
   recording. You read it and send it. The session opens in your meetings folder, so the app asks whether you
-  trust that folder only once, and it can read your other recordings too. **Open With** starts the Terminal version, copies the transcript to paste into any AI chat,
-  or copies the prompt for another agent on this Mac.
+  trust that folder only once, and it can read your other recordings too. **Copy Transcript for Any AI Chat** puts
+  the transcript on the clipboard, with a short introduction, to paste anywhere.
 - **Settings > Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
 
 There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
 macOS may not show it (see [Status](#status)). `keepalong menubar off` hides the icon.
 
-The same from a terminal: `keepalong ask "What did they mean by pass-through?"`, `keepalong ask` (by
+The same from a terminal: `keepalong ask "What did they decide?"`, `keepalong ask` (by
 voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong video on`, `keepalong folder ~/Talks`, `keepalong panel --corner`.
 
 ### Video
@@ -137,11 +153,9 @@ a call or a room, your microphone. macOS asks for Screen Recording permission fo
 1 GB an hour, and much less when little moves on screen. If the video fails, your
 voice is kept as a sound file.
 
-Record only what you have the right to record. Films, music, courses and most online videos belong to someone, and
-sites such as YouTube don't allow copies without permission. Keepalong says so once, before the first video or
-recording of what is playing. It also leaves well-known paid streaming services (Netflix, Disney+, Spotify and others) out of the video,
-picture and sound, and won't start **Record What's Playing** while one is on screen. It recognises them by app and window title, so
-it can miss one, and it can't tell whether you have permission for anything else.
+Keepalong leaves well-known paid streaming services (Netflix, Disney+, Spotify and others) out of the video, picture and sound, and
+won't start **Record a Webinar** while one is on screen. It recognises them by app and window title, so it can miss one. You are
+responsible for having the right to record: see [Legal and privacy](LEGAL.md).
 
 ### Screen notes
 
@@ -371,7 +385,8 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | File transcription, meeting notes (claude-cli provider) | tested |
 | Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
 | MCP stdio (23 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
-| Languages | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech, from a cold start and when switching from one to the next. The other languages rely on Whisper and are untested here |
+| Speech model built into macOS | detection was right on nine short synthetic clips in English, German, Spanish and Arabic. Not yet compared with Whisper on long real recordings |
+| Languages (Whisper) | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech, from a cold start and when switching from one to the next. The other languages rely on Whisper and are untested here |
 | Menu bar menu and corner widget | built and drawn in every state; the menu opens, and links without its key cannot start a recording. Not yet used day to day |
 | Questions | Claude and Codex both answered correctly from a live recording of synthetic speech, in 4 to 7 seconds. A spoken question was tested from a sound file, not yet from a microphone |
 | Screen notes | building, reading text from a picture and filing it are tested. Not yet tested during a real recording, which needs the macOS permission |
@@ -387,7 +402,7 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 
 - Google Calendar (optional OAuth): name meetings after the current event, start and stop
   around events, and import a conference programme from calendar events.
-- Claude Desktop extension (`.mcpb`), speaker labels, a signed download that needs no build, parallel sessions
+- Claude Desktop extension (`.mcpb`), speaker labels, a download signed with Apple, parallel sessions
   and multi-room conferences, recordings that cross midnight.
 
 ## Uninstall
@@ -396,10 +411,11 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 keepalong menubar off; keepalong siri off
 keepalong http disable; keepalong service uninstall
 claude mcp remove -s user keepalong; codex mcp remove keepalong
-uv tool uninstall keepalong
-rm -rf ~/Applications/Keepalong.app ~/Library/Application\ Support/keepalong   # your ~/Meetings are kept
+rm -f ~/.local/bin/keepalong ~/.local/bin/keepalong-mcp
+rm -rf /Applications/Keepalong.app ~/Applications/Keepalong.app ~/Library/Application\ Support/keepalong   # your ~/Meetings are kept
 ```
 
-## License
+## Licence
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE): free to use, change and share. Provided as is, without warranty. See also [Legal and privacy](LEGAL.md) and
+[software inside the app](packaging/THIRD-PARTY.md).
