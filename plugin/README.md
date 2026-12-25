@@ -3,40 +3,36 @@
 Ask Claude about a talk or call while it is still going.
 
 [Keepalong](https://vahidahmadi.me/tools/keepalong) is a free, open-source Mac app that records calls, rooms and webinars and
-turns them into text on your Mac. The app gives Claude Code its tools. This plugin teaches Claude how to use them well: to
-follow a talk live, find things in past recordings, and write notes.
+saves what is said as plain text on your Mac. This plugin teaches Claude how to read those files: to follow a talk live, find
+things in past recordings, and write notes.
 
-## Set up
+## What you need
 
-You need a Mac with Apple silicon, and Claude Code.
-
-1. Install [Keepalong](https://vahidahmadi.me/tools/keepalong) and open it once. It adds its tools to Claude Code.
-2. Add this plugin, then restart Claude Code.
-
-For other AI apps, see [Connect your AI](https://github.com/vahid-ahmadi/keepalong/blob/main/docs/GUIDE.md#connect-your-ai).
+- Claude Code on a Mac.
+- Recordings made with [Keepalong](https://vahidahmadi.me/tools/keepalong). You start and stop them in the app.
 
 ## Try it
 
-- "Record this seminar, from the microphone only."
 - "What did the speaker just say about the sample? Explain it simply."
 - "What did we decide in yesterday's call, and who does what?"
-- "Load this conference programme, then keep a file for each talk."
+- "Search my Keepalong recordings for interest rates."
+- "Write notes for this morning's talk."
 
-## What it runs, reads and sends
+## What it reads, writes and sends
 
-- **The plugin** is only text: instructions for Claude. It runs nothing and downloads nothing.
-- **The app's tools read and save** in your recordings folder, normally `~/Meetings`: transcripts, notes, conference programmes and, if you
-  turned Screen Notes on, the text on your screen. Files stay until you delete them.
-- **They record** only when you ask, and macOS shows that the microphone is on. Ask people before you record them.
-- **What is sent:** what Claude reads through the tools goes to Claude, as part of your conversation. If you ask Keepalong itself to
-  write notes, the transcript goes to the AI you chose in its settings. Nothing goes to Keepalong's authors.
+- **Runs nothing.** The plugin is one text file of instructions. It has no server, script or hook.
+- **Reads** your recordings folder, normally `~/Meetings`: transcripts, notes, conference programmes and, if you turned Screen
+  Notes on, the text from your screen. These can include other people's names and words.
+- **Writes** `notes.md` in a recording's folder, when you ask for notes. It never changes a transcript.
+- **Sends** nothing to any other service. What Claude reads becomes part of your conversation with Claude. Nothing goes to
+  Keepalong's authors. Files stay on your Mac until you delete them.
+
+The Keepalong app is separate software. It can add its own tools to Claude Code, as its guide explains. They are not part of
+this plugin, which does not need or use them.
 
 [Privacy and legal](https://www.vahidahmadi.me/tools/keepalong/legal)
 
 ## If something does not work
 
-- **No Keepalong tools:** the app adds them when it is set up. If you installed Claude Code later, see
-  [Connect your AI](https://github.com/vahid-ahmadi/keepalong/blob/main/docs/GUIDE.md#connect-your-ai).
-- **"No signal":** allow Keepalong under System Settings > Privacy & Security > Microphone, and Screen & System Audio Recording.
-- **Anything else:** [report a problem](https://github.com/vahid-ahmadi/keepalong/issues) or read the
-  [guide](https://github.com/vahid-ahmadi/keepalong/blob/main/docs/GUIDE.md).
+- **Claude finds no recordings:** tell it which folder you chose in Keepalong, under Settings.
+- **Anything else:** [report a problem](https://github.com/vahid-ahmadi/keepalong/issues).

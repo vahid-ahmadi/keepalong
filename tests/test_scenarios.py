@@ -360,13 +360,13 @@ def test_the_claude_plugin():
     files = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file() and p.name != ".DS_Store")
     assert files == [".claude-plugin/icon.png", ".claude-plugin/plugin.json", "LICENSE", "README.md", "skills/keepalong/SKILL.md"]
     assert not {"mcpServers", "hooks"} & set(json.loads((folder / ".claude-plugin/plugin.json").read_text()))
-    # Every tool says what it is called and whether it only reads, and the skill names only tools that exist.
+    # Every tool says what it is called and whether it only reads.
     names = set()
     for http in (False, True):
         for t in asyncio.run(mcp_server.build(http=http).list_tools()):
             names.add(t.name)
             assert t.title and t.annotations.title and t.annotations.read_only_hint is not None, t.name
             assert t.annotations.destructive_hint is not None and len(t.name) <= 64
-    import re
-    skill = (folder / "skills/keepalong/SKILL.md").read_text()
-    assert set(re.findall(r"`([a-z]+_[a-z_]+)(?:\(|`)", skill)) - {"next_line"} <= names
+    # The plugin works from the files alone: the directory refuses one that leans on tools it does not declare.
+    text = (folder / "skills/keepalong/SKILL.md").read_text() + (folder / "README.md").read_text()
+    assert not [n for n in names if n in text] and "mcp" not in text.lower() and "plugin install" not in text

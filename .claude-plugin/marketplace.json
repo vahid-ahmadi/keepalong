@@ -6,7 +6,7 @@
     {
       "name": "keepalong",
       "source": "./plugin",
-      "description": "Ask Claude about a talk or call while it is still going. Works with the free Keepalong app for Mac, which records and writes down what is said on your Mac."
+      "description": "Ask Claude about a talk or call while it is still going. Reads the transcripts that the free Keepalong app saves as text files on your Mac, and writes notes when you ask."
     }
   ]
 }
