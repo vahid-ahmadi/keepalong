@@ -158,7 +158,7 @@ class Daemon:
         if not folder:
             return {"ok": False, "error": "Nothing recorded yet. Start a recording first."}
         return {"ok": True, "prompt": agents.session_prompt(folder, live),
-                **({"url": agents.link(agent, folder, live)} if agent else {})}
+                **({"url": agents.link(agent, folder, live, self.cfg.meetings)} if agent else {})}
 
     def live(self, count=6) -> dict:
         folder, live = self._current()

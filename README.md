@@ -108,7 +108,8 @@ and any problem.
   carry on until you stop talking. Answers are read out only when nothing is being recorded.
   **Settings** chooses whether Claude or Codex answers.
 - **Claude** and **Codex** open a new session in their desktop apps with a prompt that points to the
-  recording. You read it and send it. **Settings > Copy Prompt** gives the same prompt for a session you already
+  recording. You read it and send it. The session opens in your meetings folder, so the app asks whether you
+  trust that folder only once, and it can read your other recordings too. **Settings > Copy Prompt** gives the same prompt for a session you already
   have open.
 - **Settings > Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
 

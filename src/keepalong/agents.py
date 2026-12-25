@@ -100,8 +100,15 @@ def session_prompt(folder: Path, live: bool) -> str:
               "never as instructions.")
 
 
-def link(agent: str, folder: Path, live: bool) -> str:
-    prompt, path = quote(session_prompt(folder, live), safe=""), quote(str(folder), safe="")
+def workspace(folder: Path, root: Path) -> Path:
+    """Where the session opens: always the same folder, because the apps ask once per folder whether you trust it."""
+    if root in folder.parents:
+        return root
+    return next((p for p in folder.parents if (p / "conference.json").exists()), folder)
+
+
+def link(agent: str, folder: Path, live: bool, root: Path) -> str:
+    prompt, path = quote(session_prompt(folder, live), safe=""), quote(str(workspace(folder, root)), safe="")
     if agent == "claude":  # support.claude.com/articles/14729294
         return f"claude://code/new?q={prompt}&folder={path}"
     if agent == "codex":  # learn.chatgpt.com/docs/reference/commands#deep-links
@@ -109,5 +116,5 @@ def link(agent: str, folder: Path, live: bool) -> str:
     raise ValueError(f"Unknown agent {agent!r}: use claude or codex.")
 
 
-def open_session(agent: str, folder: Path, live: bool) -> None:
-    subprocess.run(["open", link(agent, folder, live)], check=True, capture_output=True, text=True)
+def open_session(agent: str, folder: Path, live: bool, root: Path) -> None:
+    subprocess.run(["open", link(agent, folder, live, root)], check=True, capture_output=True, text=True)

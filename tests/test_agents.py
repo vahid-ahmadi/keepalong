@@ -50,12 +50,12 @@ def test_question_gets_transcript_screen_and_history_as_data(cfg, folder, monkey
 def test_links_hold_a_pointer_and_never_the_transcript(folder):
     for agent, scheme, key, path in (("claude", "claude://code/new", "q", "folder"),
                                      ("codex", "codex://threads/new", "prompt", "path")):
-        url = agents.link(agent, folder, True)
+        url = agents.link(agent, folder, True, folder.parent)
         q = parse_qs(urlparse(url).query)
-        assert url.startswith(scheme + "?") and q[path] == [str(folder)]
+        assert url.startswith(scheme + "?") and q[path] == [str(folder.parent)]  # always the same, so you are asked to trust it only once
         assert str(folder / "transcript.txt") in q[key][0] and "forty" not in url
     with pytest.raises(ValueError):
-        agents.link("other", folder, True)
+        agents.link("other", folder, True, folder.parent)
 
 
 def test_long_transcripts_keep_the_end_at_a_whole_line():

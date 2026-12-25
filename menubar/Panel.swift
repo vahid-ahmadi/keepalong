@@ -209,7 +209,7 @@ struct Panel: View {
                 }
             }
             HStack(spacing: 2) {
-                TextField(r.listening ? "Listening…" : r.recording ? "Ask about what they're saying" : "Ask about your last recording",
+                TextField(r.listening ? "Listening…" : r.recording ? "Ask about what they're saying" : "Ask AI about your last recording",
                           text: $question)
                     .textFieldStyle(.plain).focused($typing).onSubmit(submit)
                 Button { Task { await r.converse() } } label: {
