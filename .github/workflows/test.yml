@@ -1,0 +1,17 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run pytest -q
+      - run: swiftc -O -o /tmp/capture capture/capture.swift
+      - run: swiftc -O -o /tmp/menubar menubar/main.swift
+      - run: bash -n install.sh

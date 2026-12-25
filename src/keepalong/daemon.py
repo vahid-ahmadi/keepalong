@@ -19,7 +19,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from . import conference, notes, providers, storage
+from . import conference, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import ConferenceRouter, MeetingRouter, Recording
 from .transcribe import Whisper
@@ -57,9 +57,40 @@ class Daemon:
                 self.watch.add(c.root)
         threading.Thread(target=self._scheduler, daemon=True).start()
 
+    # ------------------------------------------------------------ language
+
+    def _language(self, asked=None) -> tuple[str, str | None]:
+        """(code, error) for a new recording. Checked before a folder is made."""
+        try:
+            code = languages.normalize(asked or self.cfg.language)
+            languages.check(self.cfg.model, code)
+            return code, None
+        except ValueError as e:
+            return "", str(e)
+
+    def set_language(self, value: str) -> dict:
+        """Change the default language, from the next recording on."""
+        code, error = self._language(value)
+        if error:
+            return {"ok": False, "error": error}
+        saved = load()
+        saved.language = self.cfg.language = code
+        saved.save()
+        return {"ok": True, "language": code, "name": languages.name(code)}
+
+    def set_keep_audio(self, on: bool) -> dict:
+        """Save audio next to the transcript, from the next recording on."""
+        saved = load()
+        saved.keep_audio = self.cfg.keep_audio = bool(on)
+        saved.save()
+        return {"ok": True, "keep_audio": saved.keep_audio}
+
     # ------------------------------------------------------------ recording
 
-    def start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None) -> dict:
+    def start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
+        language, error = self._language(language)
+        if error:
+            return {"ok": False, "error": error}
         with self.lock:
             if self.rec:
                 return {"ok": False, "error": "Already recording.", **self.rec.status()}
@@ -73,11 +104,11 @@ class Daemon:
                 router = ConferenceRouter(c)
                 self.watch.add(c.root)
             else:
-                meta = {"sources": sources}
+                meta = {"sources": sources, "language": language}
                 if event:
                     meta["calendar_event"] = event
                 router = MeetingRouter(storage.new_meeting(self.cfg.meetings, title, **meta))
-            rec = Recording(self.cfg, self.whisper, router, sources, log=log)
+            rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
             try:
                 rec.start()
             except Exception as e:
@@ -240,9 +271,15 @@ class Daemon:
 
     # ------------------------------------------------------------ misc
 
-    def transcribe_file(self, path: str, title=None, do_summary=True, conf_ref=None, start=None) -> dict:
+    def transcribe_file(self, path: str, title=None, do_summary=None, conf_ref=None, start=None,
+                        language=None) -> dict:
         """A recorded file into a new meeting folder, or into a conference at its start time
         (lines are then filed by the programme like a live recording)."""
+        if do_summary is None:
+            do_summary = self.cfg.auto_summarize
+        language, error = self._language(language)
+        if error:
+            return {"ok": False, "error": error}
         if conf_ref is not None:
             c = conference.find(self.cfg, conf_ref)
             if not c:
@@ -252,13 +289,14 @@ class Daemon:
             router = ConferenceRouter(c)
             folder = c.root
         else:
-            folder = storage.new_meeting(self.cfg.meetings, title or path.rsplit("/", 1)[-1], source_file=path)
+            folder = storage.new_meeting(self.cfg.meetings, title or path.rsplit("/", 1)[-1], source_file=path,
+                                         language=language)
             router = MeetingRouter(folder)
 
         def run():
             key = storage.ident(self.cfg.meetings, folder)
             self.jobs[key] = "transcribing"
-            rec = Recording(self.cfg, self.whisper, router, [f"file:{path}"], log=log)
+            rec = Recording(self.cfg, self.whisper, router, [f"file:{path}"], log=log, language=language)
             if start:
                 rec.file_start = datetime.fromisoformat(start)
             try:
@@ -297,7 +335,8 @@ class Daemon:
     def status(self) -> dict:
         with self.lock:
             s = {"recording": bool(self.rec), "meetings_dir": str(self.cfg.meetings),
-                 "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs)}
+                 "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
+                 "default_language": self.cfg.language, "keep_audio": self.cfg.keep_audio}
             if self.rec:
                 s.update(self.rec.status())
             return s
@@ -310,11 +349,16 @@ def serve(cfg: Config | None = None):
     routes = {
         ("GET", "/status"): lambda b: d.status(),
         ("POST", "/start"): lambda b: d.start(b.get("title"), b.get("sources"), b.get("event"),
-                                              b.get("context", "meeting"), b.get("conference")),
+                                              b.get("context", "meeting"), b.get("conference"),
+                                              b.get("language")),
+        ("GET", "/languages"): lambda b: {"languages": languages.LANGUAGES,
+                                          "english_only_model": languages.english_only(cfg.model)},
+        ("POST", "/language"): lambda b: d.set_language(b["language"]),
+        ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
         ("POST", "/stop"): lambda b: d.stop(b.get("summarize"), b.get("wait", False)),
         ("POST", "/note"): lambda b: d.note(b.get("text", "")),
-        ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize", True),
-                                                             b.get("conference"), b.get("start")),
+        ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize"),
+                                                             b.get("conference"), b.get("start"), b.get("language")),
         ("POST", "/notes"): lambda b: d.generate_notes(b.get("target")),
         ("POST", "/digest"): lambda b: d.digest(b.get("conference"), b.get("day")),
         ("POST", "/refile"): lambda b: d.refile(b.get("conference"), b.get("day")),

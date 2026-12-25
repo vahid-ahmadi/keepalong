@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import conference, providers, storage
+from . import conference, languages, macapps, providers, storage
 from .config import CONFIG_FILE, LOG_DIR, SUPPORT, load
 
 LABEL = "local.keepalong.daemon"
@@ -27,6 +27,13 @@ def out(obj):
         print(obj)
 
 
+def finish(reply: dict):
+    """Print a daemon reply; exit 1 with its message if it failed, so scripts and Siri notice."""
+    if reply.get("ok") is False:
+        sys.exit(reply.get("error", "failed"))
+    out(reply)
+
+
 def daemon_call(path, body=None):
     from .client import DaemonDown, call
     try:
@@ -38,7 +45,6 @@ def daemon_call(path, body=None):
 # ---------------------------------------------------------------- launchd
 
 def _agent(label: str, plist: Path, args: list[str], log_name: str):
-    uid = os.getuid()
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     path = ":".join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin",
                      "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
@@ -48,8 +54,7 @@ def _agent(label: str, plist: Path, args: list[str], log_name: str):
         "EnvironmentVariables": {"PATH": path, "PYTHONUNBUFFERED": "1"},
         "StandardOutPath": str(LOG_DIR / log_name), "StandardErrorPath": str(LOG_DIR / log_name),
     }))
-    subprocess.run(["launchctl", "bootout", f"gui/{uid}/{label}"], capture_output=True)
-    subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], check=True)
+    macapps.load_agent(label, plist)
 
 
 def _exe(name: str) -> str:
@@ -76,8 +81,7 @@ def service(action: str):
             "StandardOutPath": str(LOG_DIR / "daemon.log"),
             "StandardErrorPath": str(LOG_DIR / "daemon.log"),
         }))
-        subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"], capture_output=True)
-        subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(PLIST)], check=True)
+        macapps.load_agent(LABEL, PLIST)
         print(f"Installed and started {LABEL} (logs: {LOG_DIR / 'daemon.log'})")
     elif action == "uninstall":
         subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"], capture_output=True)
@@ -86,14 +90,24 @@ def service(action: str):
     elif action == "start":
         if not PLIST.exists():
             sys.exit("Not installed. Run: keepalong service install")
-        subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(PLIST)], capture_output=True)
-        subprocess.run(["launchctl", "kickstart", f"gui/{uid}/{LABEL}"])
+        running = subprocess.run(["launchctl", "print", f"gui/{uid}/{LABEL}"], capture_output=True, text=True)
+        if "state = running" not in running.stdout:
+            macapps.load_agent(LABEL, PLIST)
     elif action == "stop":
-        subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"])
+        macapps.unload_agent(LABEL)
     elif action == "status":
         r = subprocess.run(["launchctl", "print", f"gui/{uid}/{LABEL}"], capture_output=True, text=True)
         state = next((l.strip() for l in r.stdout.splitlines() if l.strip().startswith("state =")), "not loaded")
         print(f"{LABEL}: {state}")
+
+
+def _language_ok(cfg) -> bool:
+    try:
+        languages.check(cfg.model, languages.normalize(cfg.language))
+        return True
+    except ValueError as e:
+        print(f"  {e}")
+        return False
 
 
 def doctor():
@@ -101,6 +115,7 @@ def doctor():
     checks = [
         ("whisper-server", Path(cfg.whisper_server).exists(), cfg.whisper_server),
         ("model", Path(cfg.model).exists(), cfg.model),
+        ("language", _language_ok(cfg), f"{languages.name(cfg.language)} ({cfg.language})"),
         ("capture helper", Path(cfg.capture_bin).exists(), cfg.capture_bin),
         ("notes provider", providers.available(cfg), providers.resolve(cfg)[0]),
         ("launchd agent", PLIST.exists(), str(PLIST)),
@@ -127,6 +142,7 @@ def main(argv=None):
     s.add_argument("--mic-only", action="store_true")
     s.add_argument("--call-only", action="store_true")
     s.add_argument("--conference", nargs="?", const="", help="record into a conference (latest if no name)")
+    s.add_argument("--language", "-l", help="language of this recording, e.g. Persian, fr, auto")
     s = sub.add_parser("stop", help="stop recording (and write notes)")
     s.add_argument("--no-summary", action="store_true")
     s.add_argument("--wait", action="store_true", help="wait until transcription finishes")
@@ -137,6 +153,7 @@ def main(argv=None):
     s.add_argument("file")
     s.add_argument("--title")
     s.add_argument("--conference", help="file into this conference by its programme")
+    s.add_argument("--language", "-l", help="language of the file, e.g. Persian, fr, auto")
     s.add_argument("--start", help="when the recording started, YYYY-MM-DDTHH:MM[:SS] (with --conference)")
     s.add_argument("--no-summary", action="store_true")
     s = sub.add_parser("list", help="list meetings")
@@ -189,6 +206,15 @@ def main(argv=None):
     s.add_argument("--model")
     s.add_argument("--meetings-dir")
     s.add_argument("--capture-bin")
+    s = sub.add_parser("language", help="show or set the default language (auto, Persian, fr, ...)")
+    s.add_argument("value", nargs="*")
+    s.add_argument("--list", action="store_true", help="list all languages")
+    s = sub.add_parser("audio", help="also save the audio of new recordings: on | off (default off)")
+    s.add_argument("action", choices=["on", "off"])
+    s = sub.add_parser("menubar", help="menu bar icon: on | off")
+    s.add_argument("action", choices=["on", "off"])
+    s = sub.add_parser("siri", help="apps that let Siri and Spotlight start and stop recording: on | off")
+    s.add_argument("action", choices=["on", "off"])
     sub.add_parser("doctor", help="check the installation")
     sub.add_parser("desktop-config", help="print the Claude Desktop MCP config snippet")
     sub.add_parser("config", help="print config path and values")
@@ -201,20 +227,20 @@ def main(argv=None):
             sources = ["mic"]
         if a.call_only:
             sources = ["system"]
-        body = {"title": a.title, "sources": sources}
+        body = {"title": a.title, "sources": sources, "language": a.language}
         if a.conference is not None:
             body.update(context="conference", conference=a.conference or a.title)
-        out(daemon_call("/start", body))
+        finish(daemon_call("/start", body))
     elif a.cmd == "stop":
-        out(daemon_call("/stop", {"summarize": not a.no_summary, "wait": a.wait}))
+        finish(daemon_call("/stop", {"summarize": False if a.no_summary else None, "wait": a.wait}))
     elif a.cmd == "status":
         out(daemon_call("/status"))
     elif a.cmd == "note":
         out(daemon_call("/note", {"text": " ".join(a.text)}))
     elif a.cmd == "transcribe":
-        out(daemon_call("/transcribe", {"path": str(Path(a.file).resolve()), "title": a.title,
-                                        "summarize": not a.no_summary, "conference": a.conference,
-                                        "start": a.start}))
+        finish(daemon_call("/transcribe", {"path": str(Path(a.file).resolve()), "title": a.title,
+                                        "summarize": False if a.no_summary else None, "conference": a.conference,
+                                        "start": a.start, "language": a.language}))
     elif a.cmd == "list":
         for m in storage.meetings(cfg.meetings)[: a.n]:
             i = storage.summary_info(m, cfg.meetings)
@@ -319,6 +345,10 @@ def main(argv=None):
         calendar_sync.cli(cfg, a.action)
     elif a.cmd == "init":
         if a.model:
+            if languages.english_only(a.model):
+                cfg.language = "en"
+            elif languages.english_only(cfg.model):  # moving to a multilingual model
+                cfg.language = languages.AUTO
             cfg.model = a.model
         if a.meetings_dir:
             cfg.meetings_dir = a.meetings_dir
@@ -330,6 +360,19 @@ def main(argv=None):
     elif a.cmd == "desktop-config":
         exe = Path(sys.executable).parent / "keepalong-mcp"
         out({"mcpServers": {"keepalong": {"command": str(exe)}}})
+    elif a.cmd == "language":
+        if a.list:
+            print("\n".join(f"{code:5} {n}" for code, n in sorted(languages.LANGUAGES.items(), key=lambda x: x[1])))
+        elif a.value:
+            finish(daemon_call("/language", {"language": " ".join(a.value)}))
+        else:
+            print(f"{languages.name(cfg.language)} ({cfg.language})")
+    elif a.cmd == "audio":
+        finish(daemon_call("/keep-audio", {"on": a.action == "on"}))
+    elif a.cmd == "menubar":
+        print(macapps.menubar(a.action))
+    elif a.cmd == "siri":
+        print(macapps.siri(a.action, _exe("keepalong")))
     elif a.cmd == "doctor":
         doctor()
     elif a.cmd == "config":

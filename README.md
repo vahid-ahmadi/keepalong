@@ -6,6 +6,10 @@ A recorder that comes along to your meetings, calls and conferences, and keeps y
   call audio (Zoom, Meet, Teams, anything the Mac plays) through a Core Audio process tap,
   so no BlackHole or virtual audio device is needed (macOS 14.4+).
 - **Transcribes locally** with whisper.cpp. Audio never leaves your Mac.
+- **100 languages.** It detects the language by itself, and follows a conversation that switches
+  between languages. Notes can be in English or any language you choose.
+- **One click to start.** A menu bar icon starts and stops recording, turns red with a timer while
+  recording, and sets the language. Siri and Spotlight can start it too.
 - **Two contexts.**
   - *Meeting*: one folder per meeting or call.
   - *Conference*: load the programme, and every line is filed under the talk on now. A folder
@@ -19,10 +23,8 @@ A recorder that comes along to your meetings, calls and conferences, and keeps y
   OpenAI-compatible server), a local Ollama model, or the AI you chat with.
 - **Runs in the background** as a launchd agent, whether or not a chat is open.
 
-> Status: v0.2. See [Status](#status) for what is tested. A fresh install was tested end to
-> end on macOS: mic and system audio (Core Audio tap) recorded together under launchd, with
-> notes written on stop. Not yet tested with a live Zoom, Meet or Teams call. Google Calendar
-> is next.
+> Status: v0.3, an early release. It has been used for a two-day workshop and an hour-long live
+> call on the author's Mac. See [Status](#status) for what is and isn't tested.
 
 ## Install
 
@@ -35,13 +37,15 @@ cd keepalong
 ```
 
 The script installs whisper.cpp and uv when they are missing. It builds the audio helper,
-downloads the Whisper model (`base.en`, 140 MB), and installs the `keepalong` command (a copy,
+downloads the Whisper model (`large-v3-turbo-q5_0`, 574 MB, 100 languages), and installs the `keepalong` command (a copy,
 so the background agent never runs code from your Documents folder). It then starts the
-background agent and registers the MCP server with Claude Code if Claude Code is installed.
+background agent, adds the menu bar icon, and registers the MCP server with Claude Code if Claude Code is installed.
 
 | Option | Effect |
 |---|---|
-| `--model small.en` | More accurate (recommended for talks in a room). Also `medium.en`, or `large-v3-turbo` (multilingual; set `"language": "auto"`) |
+| `--model NAME` | A smaller model for older Macs: `small` or `base` (100 languages, less accurate), `small.en` or `base.en` (English only) |
+| `--siri` | Add *Start Keepalong* and *Stop Keepalong* apps for Siri and Spotlight |
+| `--no-menubar` | No menu bar icon |
 | `--no-service` | No launchd agent: run `keepalong daemon` yourself |
 | `--no-claude` | Don't register with Claude Code |
 | `--dev` | Editable install that runs from the repo |
@@ -49,7 +53,9 @@ background agent and registers the MCP server with Claude Code if Claude Code is
 **Permissions.** The first recording makes macOS ask whether **capture** may use the
 **Microphone** and **System Audio Recording**. If you miss the prompt, enable both in
 System Settings → Privacy & Security. Without permission a source records silence, and
-`keepalong status` shows `no signal for N s`. Rebuilding the helper can make macOS ask again.
+`keepalong status` shows `no signal for N s`. An update that changes the helper can make macOS ask again.
+
+**Updating.** `git pull && ./install.sh`. Your settings and meetings are kept.
 
 ## Connect your AI
 
@@ -81,6 +87,38 @@ Keep in mind:
   supports. Keepalong uses a static bearer token and has not been tested with ChatGPT.
 
 ## Use
+
+### Menu bar
+
+Click the waveform icon: **Record a Call** (microphone and call audio) or **Record the Room Only**
+(microphone). While recording, the icon is red with a timer, and the menu shows the live transcript
+and any audio problem. **Language** sets the language for the next recording. Hide the icon with
+`keepalong menubar off`.
+
+### Siri and Spotlight
+
+`keepalong siri on` adds two small apps to `~/Applications`. With Siri turned on, say *"Hey Siri,
+open Start Keepalong"* and *"Hey Siri, open Stop Keepalong"*, or type the names in Spotlight.
+For a shorter phrase, make a shortcut in the Shortcuts app called "Start Keepalong" with one
+**Open App** action that opens the app. Then *"Hey Siri, Start Keepalong"* works.
+
+### Languages
+
+The default is `auto`: each utterance's language is detected, and very short ones ("yes", "mm")
+use the language of the conversation, because detection is unreliable on them. If you know the
+language, setting it is faster and safer:
+
+```bash
+keepalong language German              # default for new recordings; "auto" to go back
+keepalong language --list              # all 100
+keepalong start "Interview" --language fr
+keepalong transcribe talk.m4a --language German
+```
+
+Or tell your AI: *"Record this call in Spanish"*. Accuracy differs by language: it is best for widely
+spoken ones and weaker for those with little training data. Notes are in English by default; set
+`"notes_language"` to another language, or to `"same"` for the language spoken. English-only (`.en`)
+models refuse other languages, because they would invent English text.
 
 ### Meetings and calls
 
@@ -180,7 +218,7 @@ provider also settles talk boundaries and parses programmes on the command line.
 
 | Tool | What it does |
 |---|---|
-| `start_recording(title?, sources?, context?, conference?)` | Start a meeting, or record into a conference. Sources: `mic`, `system`, `device:<input>` |
+| `start_recording(title?, sources?, context?, conference?, language?)` | Start a meeting, or record into a conference. Sources: `mic`, `system`, `device:<input>` |
 | `stop_recording(write_notes)` | Stop. The remaining audio, boundaries and notes finish in the background |
 | `recording_status` | Current meeting or talk, source health, notes provider, jobs |
 | `follow_live(next_line)` | New lines since the last call; during a conference, tagged with their talk |
@@ -189,7 +227,7 @@ provider also settles talk boundaries and parses programmes on the command line.
 | `get_notes`, `save_notes`, `generate_notes` | Read, save (written by your AI) or generate notes.md |
 | `create_conference`, `set_schedule`, `get_schedule`, `list_conferences` | Conferences and programmes |
 | `current_talk`, `set_boundary`, `day_digest`, `add_followup` | Live talk, overrun fixes, digest, follow-ups |
-| `transcribe_file(path)` | Transcribe a recording into a new meeting (stdio only) |
+| `transcribe_file(path, language?)` | Transcribe a recording into a new meeting (stdio only) |
 
 Over HTTP, only the read tools plus `add_followup` (append-only) are offered, unless `http_allow_control` is on.
 
@@ -203,7 +241,7 @@ capture system ┘            └────────────┘        
                                                                ▼
  launchd agent ── cleanup (dedup, hallucination filter) ── Router ─┬─ meeting folder
    ▲ 127.0.0.1 + token                                             └─ conference: day log →
- CLI / MCP (stdio, optional HTTP)                                     talk by programme, settle, refile
+ CLI / menu bar / MCP (stdio, HTTP)                                   talk by programme, settle, refile
                                        notes provider (Claude / OpenAI / Ollama / your AI) → notes.md
 ```
 
@@ -219,7 +257,8 @@ capture system ┘            └────────────┘        
 
 ## Privacy
 
-- Audio and transcription stay on your Mac, and audio is not saved unless `"keep_audio": true`.
+- Audio and transcription stay on your Mac, and audio is not saved unless you turn on
+  **Save Audio of New Recordings** in the menu (or `keepalong audio on`), at about 115 MB per hour and source.
 - Notes, talk boundaries and programme parsing send transcript or programme text to the notes
   provider you choose. Choose `ollama` to keep everything local, or `none` and
   `"auto_summarize": false` to send nothing unless you ask your AI.
@@ -234,7 +273,8 @@ capture system ┘            └────────────┘        
 | Key | Default | |
 |---|---|---|
 | `meetings_dir` | `~/Meetings` | where meetings and conferences go (keep it out of Documents/iCloud: launchd agents may be blocked there) |
-| `model`, `language`, `threads` | base.en, `en`, 4 | Whisper |
+| `model`, `language`, `threads` | large-v3-turbo-q5_0, `auto`, 4 | Whisper |
+| `notes_language` | `English` | language of the notes, or `same` as the recording |
 | `default_sources` | `["mic", "system"]` | e.g. `["mic", "device:BlackHole 2ch"]` |
 | `summary`, `auto_summarize` | auto, true | notes provider (see above) |
 | `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 2.0, 60 | utterance cutting |
@@ -253,27 +293,30 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | Area | State |
 |---|---|
 | File transcription, meeting notes (claude-cli provider) | tested |
-| Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). 12 unit tests (`uv run pytest`). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
+| Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
 | MCP stdio (22 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
-| Mic capture | works on live room audio from a shell; far-field accuracy with `base.en` is modest, so use `small.en` for talks |
+| Languages | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech in one mixed file. The other languages rely on Whisper and are untested here |
+| Menu bar, Siri and Spotlight | start, stop, timer, language and error messages tested against the live recorder; the *Start* and *Stop Keepalong* apps start and stop a real recording. The spoken Siri step itself is not yet tested |
+| Mic capture | works in a room and on calls |
 | Anthropic, OpenAI and Ollama providers | implemented, not yet run against the live services |
-| Call audio via Core Audio tap; permission prompts under launchd | works: a live recording under the launchd agent captured mic and system audio together (system audio played through the Mac's output). Not yet tested with a real Zoom, Meet or Teams call |
+| Call audio via Core Audio tap; permission prompts under launchd | works: a live recording under the launchd agent captured mic and system audio together and an hour-long real call was captured on both sides |
 | Installer | tested in an isolated prefix, and from a fresh clone on the author's Mac (not yet on a second machine): `./install.sh`, `keepalong doctor`, file transcription, a live recording, notes, and the Claude Code MCP connection |
 
 ## Roadmap
 
 - Google Calendar (optional OAuth): name meetings after the current event, start and stop
   around events, and import a conference programme from calendar events.
-- Claude Desktop extension (`.mcpb`), speaker labels, menu-bar indicator, parallel sessions
+- Claude Desktop extension (`.mcpb`), speaker labels, a signed download that needs no build, parallel sessions
   and multi-room conferences, recordings that cross midnight.
 
 ## Uninstall
 
 ```bash
+keepalong menubar off; keepalong siri off
 keepalong http disable; keepalong service uninstall
 claude mcp remove -s user keepalong
 uv tool uninstall keepalong
-rm -rf ~/Library/Application\ Support/keepalong   # your ~/Meetings are kept
+rm -rf ~/Applications/Keepalong.app ~/Library/Application\ Support/keepalong   # your ~/Meetings are kept
 ```
 
 ## License

@@ -25,7 +25,7 @@ from .config import SUPPORT, load
 
 INSTRUCTIONS = (
     "keepalong records the room microphone and/or call audio on this Mac, transcribes it locally "
-    "with Whisper, and files it as plain text. Two contexts: 'meeting' (one folder per meeting) and "
+    "with Whisper in any of its 100 languages, and files it as plain text. Two contexts: 'meeting' (one folder per meeting) and "
     "'conference' (a programme in schedule.json; one folder per talk, grouped by day, plus "
     "'Breaks and other'). Transcript lines look like '[HH:MM:SS] Source: text' (Mic = room or user, "
     "Call = remote audio). Speech recognition mishears names and jargon: correct obvious errors from "
@@ -70,19 +70,22 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
     if control:
         @tool()
         def start_recording(title: str | None = None, sources: list[str] | None = None,
-                            context: str = "meeting", conference: str | None = None) -> dict:
+                            context: str = "meeting", conference: str | None = None,
+                            language: str | None = None) -> dict:
             """Start recording. context "meeting" (default) makes a new folder named by title;
             context "conference" records into a conference (see list_conferences) and files each
             line under the talk on now, by its programme. sources: any of "mic" (room microphone),
             "system" (call audio: everything the Mac plays), "device:<input name>"; default
-            mic + system. For an in-room talk with no call, use ["mic"]."""
+            mic + system. For an in-room talk with no call, use ["mic"].
+            language: a name or code ("Persian", "fr"), or "auto"; default is the user's setting."""
             return _daemon("/start", {"title": title, "sources": sources, "context": context,
-                                      "conference": conference})
+                                      "conference": conference, "language": language})
 
         @tool()
-        def stop_recording(write_notes: bool = True) -> dict:
+        def stop_recording(write_notes: bool | None = None) -> dict:
             """Stop recording. Remaining audio is transcribed in the background; notes are then
-            generated if a notes provider is configured (otherwise write them with save_notes)."""
+            generated if a notes provider is configured (otherwise write them with save_notes).
+            write_notes: leave out to follow the user's auto_summarize setting."""
             return _daemon("/stop", {"summarize": write_notes})
 
         @tool()
@@ -93,9 +96,12 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
 
         if not http:
             @tool()
-            def transcribe_file(path: str, title: str | None = None, write_notes: bool = True) -> dict:
-                """Transcribe an existing audio/video file (any format macOS reads) into a new meeting folder."""
-                return _daemon("/transcribe", {"path": path, "title": title, "summarize": write_notes})
+            def transcribe_file(path: str, title: str | None = None, write_notes: bool | None = None,
+                                language: str | None = None) -> dict:
+                """Transcribe an existing audio/video file (any format macOS reads) into a new meeting
+                folder. language: a name or code, or "auto"; default is the user's setting."""
+                return _daemon("/transcribe", {"path": path, "title": title, "summarize": write_notes,
+                                               "language": language})
 
     @tool()
     def recording_status() -> dict:

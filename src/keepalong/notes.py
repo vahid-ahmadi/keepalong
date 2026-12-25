@@ -58,6 +58,13 @@ Bullets: papers, data, methods or people worth a follow-up, with the talk they c
 {data}"""
 
 
+def _in_language(cfg: Config, prompt: str) -> str:
+    """The headings are matched by code, so only the text under them is translated."""
+    lang = cfg.notes_language.strip()
+    text = "the main language of the material" if lang.lower() == "same" else lang
+    return f"Write the text in {text}, but keep the ## headings exactly as given, in English.\n\n{prompt}"
+
+
 def sections(md: str) -> dict[str, str]:
     """{heading: body} for each '## heading' block."""
     out = {}
@@ -98,7 +105,7 @@ def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> 
     when = (meta.get("start") or "")[:16].replace("T", " ")
     prompt = MEETING_PROMPT.format(title=meta.get("title", folder.name), when=when,
                                    data=providers.data_block(transcript))
-    return _write(folder, providers.complete(cfg, prompt), MEETING_SECTIONS,
+    return _write(folder, providers.complete(cfg, _in_language(cfg, prompt)), MEETING_SECTIONS,
                   header=f"# {meta.get('title', folder.name)}\n*{when}*\n")
 
 
@@ -106,12 +113,12 @@ def generate_talk(cfg: Config, folder: Path, entry: dict, transcript: str) -> Pa
     when = f"{entry['date']} {entry['start']}-{entry['end']}"
     prompt = TALK_PROMPT.format(title=entry.get("title", ""), speaker=entry.get("speaker", "the speaker"),
                                 when=when, data=providers.data_block(transcript))
-    return _write(folder, providers.complete(cfg, prompt), TALK_SECTIONS)
+    return _write(folder, providers.complete(cfg, _in_language(cfg, prompt)), TALK_SECTIONS)
 
 
 def generate_digest(cfg: Config, name: str, day: str, talk_notes: str) -> str:
-    return providers.complete(cfg, DIGEST_PROMPT.format(name=name, day=day,
-                                                         data=providers.data_block(talk_notes)))
+    return providers.complete(cfg, _in_language(cfg, DIGEST_PROMPT.format(
+        name=name, day=day, data=providers.data_block(talk_notes))))
 
 
 def _write(folder: Path, reply: str, owned: list[str], header: str = "") -> Path:

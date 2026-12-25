@@ -19,18 +19,28 @@ import socket
 import subprocess
 import threading
 import time
+import unicodedata
 import uuid
 import wave
 from collections import deque
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from .languages import AUTO, LANGUAGES, Tracker
+
 RATE = 16000
 FRAME = 480  # 30 ms
 NOISE = re.compile(r"^[\[\(\*♪].*[\]\)\*♪]$")
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+")  # "0.8%" stays whole
+# Latin/Arabic/Indic ends need a space after them ("0.8%" stays whole); CJK ends don't.
+SENTENCE_END = re.compile(r"(?<=[.!?؟۔।॥።])\s+|(?<=[。！？])")
 GHOSTS = {"you", "thanks for watching", "thank you for watching", "bye", "thank you",
-          "subtitles by the amaraorg community", "please subscribe"}
+          "please subscribe", "ご視聴ありがとうございました", "продолжение следует", "시청해주셔서 감사합니다"}
+GHOST_MARKS = ("amaraorg", "dimatorzok")  # subtitle credits Whisper adds in many languages
+
+
+def sentence_key(s: str) -> str:
+    """Letters, digits and combining marks (vowel signs in Hindi, Thai...) of any script, lowercased."""
+    return "".join(ch for ch in s.lower() if ch == " " or unicodedata.category(ch)[0] in "LNM").strip()
 
 
 # ---------------------------------------------------------------- VAD
@@ -138,6 +148,10 @@ class _UnixHTTP(http.client.HTTPConnection):
         self.sock.connect(self.path)
 
 
+# whisper-server reports the detected language by its English name.
+CODES = {n.lower(): c for c, n in LANGUAGES.items()} | {"haitian creole": "ht"}
+
+
 class Whisper:
     """Runs whisper-server on a private unix socket; the model loads once."""
 
@@ -184,11 +198,24 @@ class Whisper:
             self.proc = None
             self.sock.unlink(missing_ok=True)
 
-    def transcribe(self, pcm: bytes) -> str:
+    def transcribe(self, pcm: bytes, language: str = "en", tracker: Tracker | None = None) -> str:
+        """Text of one utterance. With "auto", an unsure detection is redone in the recording's language."""
+        if language != AUTO:
+            return self._infer(pcm, language)["text"].strip()
+        r = self._infer(pcm, AUTO)
+        detected = CODES.get(str(r.get("detected_language", "")).lower())
+        if tracker and detected:
+            use = tracker.resolve(detected, float(r.get("detected_language_probability") or 0))
+            if use != detected:
+                r = self._infer(pcm, use)
+        return r["text"].strip()
+
+    def _infer(self, pcm: bytes, language: str) -> dict:
         self.ensure()
         boundary = uuid.uuid4().hex
         parts = []
-        for name, value in (("response_format", "json"), ("temperature", "0.0")):
+        for name, value in (("response_format", "verbose_json" if language == AUTO else "json"),
+                            ("temperature", "0.0"), ("language", language)):
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n'
                      f"Content-Type: audio/wav\r\n\r\n".encode() + to_wav(pcm) + b"\r\n")
@@ -200,7 +227,7 @@ class Whisper:
         data = r.read()
         if r.status != 200:
             raise RuntimeError(f"whisper-server {r.status}: {data[:200]!r}")
-        return json.loads(data).get("text", "").strip()
+        return {"text": "", **json.loads(data)}
 
 
 # ---------------------------------------------------------------- cleanup
@@ -220,8 +247,8 @@ class Cleaner:
                 s = s.strip()
                 if not s or NOISE.match(s):
                     continue
-                key = re.sub(r"[^a-z0-9 ]", "", s.lower()).strip()
-                if not key or key in GHOSTS:
+                key = sentence_key(s)
+                if not key or key in GHOSTS or any(g in key.replace(" ", "") for g in GHOST_MARKS):
                     continue
                 if any(SequenceMatcher(None, key, r).ratio() > 0.75 for r in self.recent):
                     continue
