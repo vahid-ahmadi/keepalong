@@ -142,6 +142,8 @@ recording by itself. **Folder** shows its files in Finder. Pictures are there wh
 There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
 macOS may not show it (see [Status](#status)). `keepalong menubar off` hides the icon.
 
+The icon opens when you log in. Nothing records until you start it. *Settings > Open at Login* turns that off.
+
 The same from a terminal: `keepalong ask "What did they decide?"`, `keepalong ask` (by
 voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong video on`, `keepalong folder ~/Talks`.
 
