@@ -88,16 +88,20 @@ struct Icon: LabelStyle {
 
 /// One of the small buttons that share a line.
 struct Tile: ButtonStyle {
-    func makeBody(configuration c: Configuration) -> some View { Item(c: c) }
+    var main = false  // the one that says yes
+    func makeBody(configuration c: Configuration) -> some View { Item(c: c, main: main) }
     struct Item: View {
         let c: Configuration
+        let main: Bool
         @State private var over = false
         var body: some View {
             let lit = over || c.isPressed
             HStack(spacing: 5) { c.label }.lineLimit(1).labelStyle(Close()).font(.system(size: 12))
-                .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .fontWeight(main ? .semibold : .regular)
+                .foregroundStyle(lit || main ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .frame(maxWidth: .infinity, minHeight: 27)
-                .background(lit ? AnyShapeStyle(Color.lit) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .rect(cornerRadius: 8))
+                .background(lit || main ? AnyShapeStyle(Color.lit) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .rect(cornerRadius: 8))
+                .brightness(main && lit ? 0.06 : 0)
                 .contentShape(.rect).onHover { over = $0 }
         }
     }
@@ -186,13 +190,22 @@ struct Panel: View {
                 if notes, pictures { HStack(spacing: 5) { pictureTile; folderTile } }
             }.buttonStyle(Tile()).padding(.top, 4)
             if !r.recording, !r.hasNotes, let name = r.askNotes {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Let \(name) write notes when a recording stops? The text is sent to \(name).").fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 12) {
-                        Button("Always") { Task { await r.setNotes(true) } }
-                        Button("Not Now") { Task { await r.setNotes(false) } }
-                    }.buttonStyle(.plain).foregroundStyle(Color.brand).fontWeight(.semibold)
-                }.font(.system(size: 11)).foregroundStyle(.secondary).disabled(r.busy != nil).padding(.horizontal, 5).padding(.top, 7)
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "note.text.badge.plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
+                            .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Write notes automatically?").font(.system(size: 12.5, weight: .semibold))
+                            Text("When you stop, the text is sent to \(name).").font(.system(size: 11)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }.padding(.horizontal, 4).accessibilityElement(children: .combine)
+                    HStack(spacing: 5) {
+                        Button("Not Now") { Task { await r.setNotes(false) } }.buttonStyle(Tile())
+                        Button("Always") { Task { await r.setNotes(true) } }.buttonStyle(Tile(main: true))
+                    }
+                }.disabled(r.busy != nil).padding(.top, 11)
+                    .overlay(alignment: .top) { Divider().padding(.horizontal, 4) }.padding(.top, 8)
             }
         }.modifier(Card())
     }
