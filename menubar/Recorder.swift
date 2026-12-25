@@ -58,7 +58,10 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var voice = false
     @Published var copied = false
     var folder: String?, meetings = NSHomeDirectory() + "/Meetings"
-    var visible = false                        // the window is open: poll the live lines too
+    var visible = false {                      // the window is open: poll the live lines too
+        didSet { if !visible { reading = false } }
+    }
+    @Published var reading = false  // the note about recording is open, until the window closes
     let key = (0..<4).map { _ in String(UInt32.random(in: .min ... .max), radix: 16) }.joined()
     private let speaker = AVSpeechSynthesizer()
     private var written = ""

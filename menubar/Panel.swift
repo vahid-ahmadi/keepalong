@@ -149,7 +149,6 @@ struct Panel: View {
     var close: () -> Void = {}
     @State private var question = ""
     @FocusState private var typing: Bool
-    @State var reading = false  // the note about recording responsibly is open
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -282,13 +281,13 @@ struct Panel: View {
     /// Never in the way: a quiet last line that opens when it is clicked.
     var responsibly: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { reading.toggle() } label: {
+            Button { r.reading.toggle() } label: {
                 HStack(spacing: 5) {
                     Text("Ask before you record")
-                    Image(systemName: reading ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold))
+                    Image(systemName: r.reading ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold))
                 }.frame(maxWidth: .infinity, minHeight: 20).contentShape(.rect)
             }.buttonStyle(.plain).accessibilityHint("Shows how to record responsibly")
-            if reading {
+            if r.reading {
                 VStack(alignment: .leading, spacing: 9) {
                     point("person.2", "Ask everyone first", "In some places, everyone must agree.")
                     point("film", "Respect copyright", "No films, music, courses or online videos without permission.")
@@ -299,7 +298,7 @@ struct Panel: View {
             }
         }
         .font(.system(size: 11)).foregroundStyle(.secondary)
-        .padding(.top, 6).padding(.bottom, reading ? 6 : 0)
+        .padding(.top, 6).padding(.bottom, r.reading ? 6 : 0)
     }
 
     func toggle(_ name: String, _ on: Bool, _ path: String) -> some View {

@@ -123,7 +123,7 @@ enum Brand {
 
 @MainActor func snapshots(to dir: String) {
     MenuBackground.plain = true
-    func shot(_ name: String, dark: Bool = false, reading: Bool = false, view other: AnyView? = nil, _ setup: (Recorder) -> Void) {
+    func shot(_ name: String, dark: Bool = false, view other: AnyView? = nil, _ setup: (Recorder) -> Void) {
         let r = Recorder()
         r.running = true
         r.current = "/"
@@ -131,7 +131,7 @@ enum Brand {
         r.recent = [Past(id: "1", title: "Talk: working from home", start: Recorder.stamp.string(from: .now).prefix(10) + "T10:11")]
         r.languages = ["en": "English", "fr": "French", "de": "German"]
         setup(r)
-        let view = NSHostingView(rootView: other ?? AnyView(Panel(r: r, reading: reading).environment(\.controlActiveState, .key)))
+        let view = NSHostingView(rootView: other ?? AnyView(Panel(r: r).environment(\.controlActiveState, .key)))
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         view.frame = CGRect(origin: .zero, size: view.fittingSize)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -185,7 +185,7 @@ enum Brand {
                       "A paid streaming service is open. Its window and the sound the Mac plays are left out of the video."]
         r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > Answers From, or use the buttons below.", failed: true)]
     }
-    shot("responsibly", reading: true) { _ in }
+    shot("responsibly") { r in r.reading = true; precondition(r.reading); r.visible = true; r.visible = false; precondition(!r.reading, "the note must fold when the window closes"); r.reading = true }
     shot("missing") { r in r.missing = "codex" }
     // The window keeps up with a file that is still being written.
     let file = URL(fileURLWithPath: dir).appendingPathComponent("transcript.txt"), said = """
