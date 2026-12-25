@@ -1,11 +1,12 @@
 {
   "name": "keepalong",
+  "description": "Keepalong for Claude: ask about a talk or call while it is still going.",
   "owner": { "name": "Vahid Ahmadi" },
   "plugins": [
     {
       "name": "keepalong",
-      "source": "./",
-      "description": "Open-source Mac app that records calls, rooms and webinars, turns them into text on your Mac, and lets Claude, Codex or any AI follow along."
+      "source": "./plugin",
+      "description": "Ask Claude about a talk or call while it is still going. Works with the free Keepalong app for Mac, which records and writes down what is said on your Mac."
     }
   ]
 }

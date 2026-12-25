@@ -341,3 +341,24 @@ def test_without_an_ai_the_window_offers_to_connect_one(cfg, tmp_path, monkeypat
     assert d.status()["needs_ai"] is False and d.status()["notes_provider"] == "codex-cli"
     text = open(d.connect("codex")["file"]).read()
     assert "install.sh" not in text and f"'{codex}' login" in text
+
+
+def test_the_claude_plugin(tmp_path):
+    import asyncio
+    import pathlib
+    import subprocess
+    from keepalong import mcp_server
+    folder = pathlib.Path(__file__).parent.parent / "plugin"
+    manifest = json.loads((folder / ".claude-plugin/plugin.json").read_text())
+    assert manifest["mcpServers"]["keepalong"]["command"] == "${CLAUDE_PLUGIN_ROOT}/server.sh"
+    # Without the app it says where to get it; with it, it starts the app's own server.
+    start = lambda: subprocess.run([folder / "server.sh"], env={"HOME": str(tmp_path)}, capture_output=True, text=True)
+    assert start().returncode == 1 and "https://vahidahmadi.me/tools/keepalong" in start().stderr
+    (tmp_path / ".local/bin").mkdir(parents=True)
+    script(tmp_path / ".local/bin/keepalong-mcp", "echo started\n")
+    assert start().stdout == "started\n"
+    # Every tool says what it is called and whether it only reads.
+    for http in (False, True):
+        for t in asyncio.run(mcp_server.build(http=http).list_tools()):
+            assert t.title and t.annotations.title and t.annotations.read_only_hint is not None, t.name
+            assert t.annotations.destructive_hint is not None and len(t.name) <= 64
