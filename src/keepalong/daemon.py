@@ -286,10 +286,17 @@ class Daemon:
             answer = agents.ask(self.cfg, folder, question, live, agent, history)
         except Exception as e:
             log(f"ask failed: {e}")
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": str(e), "agent": by.split("-")[0] if by in agents.AGENTS.values() else None}
         return {"ok": True, "answer": answer, "about": storage.ident(self.cfg.meetings, folder),
                 "by": agents.NAMES.get(by, by), "title": storage.read_meta(folder).get("title") or folder.name,
                 "partial": agents.too_long(folder)}
+
+    def connect(self, agent: str) -> dict:
+        self.cfg.find_agents()
+        try:
+            return {"ok": True, "file": str(agents.connect(self.cfg, agent))}
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
 
     def session(self, agent=None, ref=None, terminal=False, text=False) -> dict:
         """The link that opens a new agent session on this recording, and its prompt for pasting anywhere."""
@@ -649,7 +656,7 @@ class Daemon:
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
-                 "agents": agents.installed(self.cfg), "speech_model": engines.name(self.cfg),
+                 "agents": agents.installed(self.cfg), "needs_ai": agents.needed(self.cfg), "speech_model": engines.name(self.cfg),
                  "apple_speech": engines.apple_available(), "ask_model": self._ask_model(),
                  "auto_notes": providers.automatic(self.cfg), "ask_notes": self._ask_notes()}
             if self.rec:
@@ -679,6 +686,7 @@ def serve(cfg: Config | None = None):
         ("POST", "/video"): lambda b: d.set_video(b["on"]),
         ("POST", "/agent"): lambda b: d.set_agent(b["agent"]),
         ("POST", "/ask"): lambda b: d.ask(b.get("question", ""), b.get("agent"), b.get("history"), b.get("meeting")),
+        ("POST", "/connect"): lambda b: d.connect(b["agent"]),
         ("POST", "/session"): lambda b: d.session(b.get("agent"), b.get("meeting"), b.get("terminal", False), b.get("text", False)),
         ("POST", "/listen"): lambda b: d.listen(),
         ("GET", "/live"): lambda b: d.live(),

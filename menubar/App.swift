@@ -44,7 +44,12 @@ enum Brand {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        // A full menu bar hides the icons furthest from the clock first, and new ones go there. So start next to the clock;
+        // where someone drags the icon (with Command) is then kept by macOS.
+        let place = "NSStatusItem Preferred Position Keepalong"
+        if UserDefaults.standard.object(forKey: place) == nil { UserDefaults.standard.set(0.0, forKey: place) }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "Keepalong"
         item.button?.target = self
         item.button?.action = #selector(toggle)
         let host = NSHostingController(rootView: Panel(r: recorder, close: { [weak self] in self?.box.close() }))
@@ -221,6 +226,8 @@ enum Brand {
     precondition((NSDictionary(contentsOf: login)?["ProgramArguments"] as? [String])?.first?.hasSuffix("Keepalong") == true, "the login entry has no app")
     try? FileManager.default.removeItem(at: login.deletingLastPathComponent())
     shot("missing") { r in r.missing = "codex" }
+    shot("connect") { r in r.needsAI = true; r.recent = [] }
+    shot("sign-in") { r in r.turns = [Turn(q: "What was decided?", a: "Claude Code could not answer. If you are signed out, sign in below, then try again.", failed: true, signIn: "claude")] }
     shot("model-apple") { r in r.askModel = true; r.appleSpeech = true; r.speechModel = "apple" }
     shot("model-none") { r in r.speechModel = "none"; r.recent = [] }
     shot("icon-hidden") { r in r.iconHidden = true }

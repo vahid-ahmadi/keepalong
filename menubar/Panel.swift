@@ -235,7 +235,7 @@ struct Panel: View {
             Label(r.recording ? "Ask AI, live" : "Ask AI about this recording", systemImage: "sparkles")
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.brand)
                 .padding(.leading, 4).padding(.top, 3).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
-            asking
+            if r.needsAI { connecting } else { asking }
             handoff
         }.modifier(Card())
     }
@@ -358,17 +358,32 @@ struct Panel: View {
     }
 
     @ViewBuilder var notices: some View {
-        if r.iconHidden {
-            Label("macOS is not showing the Keepalong icon. The menu bar may be full: quit another app that has an icon there, or look in System Settings under Menu Bar or Control Center. To get this window back, open Keepalong from Applications again.",
-                  systemImage: "menubar.rectangle").font(.system(size: 11)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 9).padding(.top, 6)
-        }
+        if r.iconHidden { hiddenCard }
         if r.running, !r.recording, r.job == nil, r.askModel || r.speechModel == "none" { modelCard }
         ForEach([r.message, r.job].compactMap { $0 } + r.problems, id: \.self) { text in
             Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .padding(.horizontal, 9).padding(.top, 6)
         }
+    }
+
+    /// No app can force its icon into a full menu bar, so say how to make room.
+    var hiddenCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "menubar.rectangle").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
+                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Your menu bar is hiding the icon").font(.system(size: 12.5, weight: .semibold))
+                    Text("Make room: quit an app that has an icon there, or remove one in Settings. Until then, open Keepalong from Applications.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(.horizontal, 4).accessibilityElement(children: .combine)
+            Button("Open Menu Bar Settings") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!)
+                close()
+            }.buttonStyle(Tile(main: true))
+        }.modifier(Card()).padding(.top, 6)
     }
 
     /// Asked once, before the first recording: the model decides how good every transcript is.
@@ -437,6 +452,18 @@ struct Panel: View {
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).help("Choose which recording to ask about or open")
     }
 
+    /// Instead of the question box, while this Mac has no AI to answer.
+    var connecting: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Connect your AI to ask questions and get notes. Terminal opens, installs what is needed and asks you to sign in.")
+                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+            HStack(spacing: 5) {
+                Button("Connect Claude") { Task { await r.connect("claude") } }.buttonStyle(Tile(main: true))
+                Button("Connect ChatGPT") { Task { await r.connect("codex") } }.buttonStyle(Tile(main: true))
+            }
+        }.padding(.bottom, 6)
+    }
+
     var asking: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !r.turns.isEmpty {
@@ -449,6 +476,10 @@ struct Panel: View {
                                     if let a = t.a {
                                         Text((try? AttributedString(markdown: a, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(a))
                                             .foregroundStyle(t.failed ? Color.red : .primary).lineSpacing(2)
+                                        if let id = t.signIn {
+                                            Button("Sign in to \(id == "claude" ? "Claude" : "ChatGPT")") { Task { await r.connect(id) } }
+                                                .buttonStyle(.link).font(.system(size: 12, weight: .medium))
+                                        }
                                         if let s = t.source { Text(s).font(.system(size: 11)).foregroundStyle(.secondary) }
                                     } else {
                                         Text("Reading the transcript…").foregroundStyle(.secondary)

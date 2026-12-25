@@ -159,5 +159,40 @@ def terminal(cfg: Config, agent: str, folder: Path, live: bool) -> Path:
     return script
 
 
+INSTALL = {"claude": "curl -fsSL https://claude.ai/install.sh | bash",
+           "codex": "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"}  # the makers' own installers
+LOGIN = {"claude": "claude auth login", "codex": "codex login"}
+MAKER = {"claude": ("Claude", "Claude Code"), "codex": ("ChatGPT", "Codex")}
+
+
+def needed(cfg: Config) -> bool:
+    """Whether there is no AI here that could answer a question."""
+    by = choose(cfg)
+    return by in (None, "none") or by in AGENTS.values() and not installed(cfg)[by.split("-")[0]]
+
+
+def connect(cfg: Config, agent: str) -> Path:
+    """A script that installs the agent's command from its maker if it is missing, then signs in. You see it run in your
+    terminal, and the sign-in is on the maker's own page: Keepalong never sees a password."""
+    if agent not in AGENTS:
+        raise ValueError(f"Unknown agent {agent!r}: use claude or codex.")
+    name, program = MAKER[agent]
+    here = getattr(cfg, f"{agent}_bin") if installed(cfg)[agent] else ""
+    if here:
+        steps = f"{shlex.quote(here)} {LOGIN[agent].split(' ', 1)[1]}"
+    else:
+        steps = (f"echo {shlex.quote(f'Installing {program}, from its maker. It connects your {name} account.')}\n"
+                 f"{INSTALL[agent]}\nrehash\n{LOGIN[agent]}")
+    script = SUPPORT / f"connect-{agent}.command"
+    SUPPORT.mkdir(parents=True, exist_ok=True)
+    script.touch(mode=0o700)
+    script.write_text('#!/bin/zsh -l\nclear\nset -e -o pipefail\nexport PATH="$HOME/.local/bin:$PATH"\n'
+                      f"trap '[ $? = 0 ] || echo \"That did not finish. Try again from Keepalong.\"' EXIT\n"
+                      f"echo {shlex.quote(f'Keepalong: connect {name}')}\n{steps}\n"
+                      f"echo {shlex.quote(f'{name} is connected. Go back to Keepalong and ask your question.')}\n")
+    script.chmod(0o700)
+    return script
+
+
 def open_session(agent: str, folder: Path, live: bool, root: Path) -> None:
     subprocess.run(["open", link(agent, folder, live, root)], check=True, capture_output=True, text=True)

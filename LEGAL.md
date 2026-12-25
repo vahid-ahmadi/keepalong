@@ -29,6 +29,7 @@ people by their voice. Things leave your Mac only in these cases:
 - **Notes.** Writing notes sends the text to your AI too. Keepalong asks once before it does this by itself, and you can change
   it in Settings > AI. A model that runs on your Mac sends nothing.
 - **Updates**, from GitHub, when you ask for them.
+- **Connecting an AI.** If you press Connect, your terminal downloads Claude Code from Anthropic or Codex from OpenAI, and you sign in with them.
 - **Speech models.** Apple's languages come from Apple, and the Whisper models from Hugging Face if you choose one.
 - **Extras you set up yourself:** Google Calendar, and the web page of a conference programme if you give its address.
 

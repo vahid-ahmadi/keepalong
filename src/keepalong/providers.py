@@ -9,7 +9,7 @@ config.json:  "summary": {"provider": "auto", "model": null, "base_url": null}
                                  key: OPENAI_API_KEY or `keepalong key set openai`
   ollama      local model (OpenAI-compatible API at http://localhost:11434/v1), no key
   none        nothing is generated here; the AI you chat with writes notes via MCP
-  auto        claude-cli if installed, else none
+  auto        claude-cli if installed, else codex-cli if installed, else none
 
 Keys are read from the environment first, then the macOS Keychain (service
 "keepalong"). launchd agents don't see your shell environment, so use the
@@ -68,7 +68,8 @@ def resolve(cfg: Config) -> tuple[str, str | None, str | None]:
     s = cfg.summary
     name = s.get("provider", "auto")
     if name == "auto":
-        name = "claude-cli" if Path(cfg.claude_bin).exists() or shutil.which(cfg.claude_bin) else "none"
+        name = next((n for n, program in (("claude-cli", cfg.claude_bin), ("codex-cli", cfg.codex_bin))
+                     if Path(program).exists() or shutil.which(program)), "none")
     return name, s.get("model") or DEFAULT_MODELS.get(name), s.get("base_url")
 
 
@@ -124,6 +125,7 @@ def complete(cfg: Config, prompt: str, timeout: int = 600, provider: str | None 
             reply = Path(tmp) / "reply.txt"
             cmd = [cfg.codex_bin, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
                    "--ignore-user-config", "--disable", "shell_tool", "-c", 'web_search="disabled"',
+                   "-c", 'model_reasoning_effort="medium"',  # without -m, Codex takes the best model it has; let it think
                    *(["-m", model] if model else []), "-C", tmp, "-o", str(reply), "-"]
             r = _run("Codex", cmd, input=f"{SYSTEM}\n\n{prompt}", timeout=timeout)
             text = reply.read_text().strip() if reply.exists() else ""
