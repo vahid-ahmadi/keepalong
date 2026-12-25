@@ -111,7 +111,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }) { info(menu, "\(job.key): \(job.value)") }
         }
         menu.addItem(.separator())
-        if status != nil { menu.addItem(languageItem()) }
+        if status != nil {
+            menu.addItem(languageItem())
+            add(menu, "Save Audio of New Recordings", nil, #selector(toggleAudio))
+            menu.items.last?.state = status?["keep_audio"] as? Bool == true ? .on : .off
+        }
         add(menu, recording ? "Open Live Transcript" : "Open Last Transcript", "text.alignleft", #selector(openTranscript))
         add(menu, "Open Meetings Folder", "folder", #selector(openFolder))
         menu.addItem(.separator())
@@ -195,6 +199,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func setLanguage(_ sender: NSMenuItem) {
         send("/language", ["language": sender.representedObject as? String ?? "auto"], "Changing language…")
+    }
+
+    @objc func toggleAudio() {
+        send("/keep-audio", ["on": status?["keep_audio"] as? Bool != true], "Saving…")
     }
 
     @objc func startService() {

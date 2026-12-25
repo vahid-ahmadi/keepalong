@@ -257,7 +257,8 @@ capture system ┘            └────────────┘        
 
 ## Privacy
 
-- Audio and transcription stay on your Mac, and audio is not saved unless `"keep_audio": true`.
+- Audio and transcription stay on your Mac, and audio is not saved unless you turn on
+  **Save Audio of New Recordings** in the menu (or `keepalong audio on`), at about 115 MB per hour and source.
 - Notes, talk boundaries and programme parsing send transcript or programme text to the notes
   provider you choose. Choose `ollama` to keep everything local, or `none` and
   `"auto_summarize": false` to send nothing unless you ask your AI.

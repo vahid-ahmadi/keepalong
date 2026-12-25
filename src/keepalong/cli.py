@@ -209,6 +209,8 @@ def main(argv=None):
     s = sub.add_parser("language", help="show or set the default language (auto, Persian, fr, ...)")
     s.add_argument("value", nargs="*")
     s.add_argument("--list", action="store_true", help="list all languages")
+    s = sub.add_parser("audio", help="also save the audio of new recordings: on | off (default off)")
+    s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("menubar", help="menu bar icon: on | off")
     s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("siri", help="apps that let Siri and Spotlight start and stop recording: on | off")
@@ -365,6 +367,8 @@ def main(argv=None):
             finish(daemon_call("/language", {"language": " ".join(a.value)}))
         else:
             print(f"{languages.name(cfg.language)} ({cfg.language})")
+    elif a.cmd == "audio":
+        finish(daemon_call("/keep-audio", {"on": a.action == "on"}))
     elif a.cmd == "menubar":
         print(macapps.menubar(a.action))
     elif a.cmd == "siri":

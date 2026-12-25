@@ -96,3 +96,14 @@ def test_stop_leaves_notes_to_the_auto_summarize_setting(monkeypatch, args, sent
     monkeypatch.setattr(cli, "daemon_call", lambda path, body=None: bodies.append(body) or {"ok": True})
     cli.main(args)
     assert bodies[0]["summarize"] is sent
+
+
+def test_audio_is_off_by_default_and_can_be_turned_on(monkeypatch, tmp_path):
+    from keepalong import config, daemon
+    monkeypatch.setattr(config, "SUPPORT", tmp_path)
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "config.json")
+    d = Daemon.__new__(Daemon)
+    d.cfg = daemon.load()
+    assert d.cfg.keep_audio is False
+    d.set_keep_audio(True)
+    assert d.cfg.keep_audio and daemon.load().keep_audio

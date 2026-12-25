@@ -78,6 +78,13 @@ class Daemon:
         saved.save()
         return {"ok": True, "language": code, "name": languages.name(code)}
 
+    def set_keep_audio(self, on: bool) -> dict:
+        """Save audio next to the transcript, from the next recording on."""
+        saved = load()
+        saved.keep_audio = self.cfg.keep_audio = bool(on)
+        saved.save()
+        return {"ok": True, "keep_audio": saved.keep_audio}
+
     # ------------------------------------------------------------ recording
 
     def start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
@@ -329,7 +336,7 @@ class Daemon:
         with self.lock:
             s = {"recording": bool(self.rec), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
-                 "default_language": self.cfg.language}
+                 "default_language": self.cfg.language, "keep_audio": self.cfg.keep_audio}
             if self.rec:
                 s.update(self.rec.status())
             return s
@@ -347,6 +354,7 @@ def serve(cfg: Config | None = None):
         ("GET", "/languages"): lambda b: {"languages": languages.LANGUAGES,
                                           "english_only_model": languages.english_only(cfg.model)},
         ("POST", "/language"): lambda b: d.set_language(b["language"]),
+        ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
         ("POST", "/stop"): lambda b: d.stop(b.get("summarize"), b.get("wait", False)),
         ("POST", "/note"): lambda b: d.note(b.get("text", "")),
         ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize"),
