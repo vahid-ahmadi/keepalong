@@ -104,7 +104,7 @@ Keepalong is an early release. It has been used for a two-day workshop and an ho
 | Languages (Whisper) | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech, from a cold start and when switching from one to the next. The other languages rely on Whisper and are untested here |
 | Menu bar menu | built and drawn in every state; the menu opens, and links without its key cannot start a recording. Not yet used day to day |
 | Questions | Claude and Codex both answered correctly from a live recording of synthetic speech, in 4 to 7 seconds. A spoken question was tested from a sound file, not yet from a microphone |
-| Screen notes | building, reading text from a picture and filing it are tested. Not yet tested during a real recording, which needs the macOS permission |
+| Screen notes | reading text from a picture and filing it are tested, and pictures were saved during real recordings on macOS 26, with and without video |
 | Claude and Codex session links | follow their documented formats; not yet confirmed by hand in the apps |
 | Siri and Spotlight | the apps are built; the spoken Siri step is not yet tested |
 | Widget for the macOS gallery | macOS registers it, but it has not been seen in the gallery. It probably needs an Apple developer signature |

@@ -79,7 +79,7 @@ responsible for having the right to record: see [Legal and privacy](../LEGAL.md)
 ## Screen notes
 
 With **Screen Notes** on, Keepalong looks at the main display every 4 seconds during a recording. When the picture has
-changed and settled, it saves it in `screens/` and adds a line to `screen.txt` with the time, app, window
+changed and settled, or keeps moving for five looks, it saves it in `screens/` and adds a line to `screen.txt` with the time, app, window
 title and the text on screen, read on your Mac with Apple's Vision framework. macOS asks for Screen
 Recording permission for **screen** the first time.
 

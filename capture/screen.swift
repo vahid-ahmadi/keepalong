@@ -42,12 +42,13 @@ func changed(_ a: [UInt8], _ b: [UInt8]) -> Bool {
     a.count != b.count || zip(a, b).filter { abs(Int($0) - Int($1)) > 12 }.count > a.count / 25
 }
 
-/// Which pictures to keep: one that is new and has held still for one look, so scrolling isn't saved. A screen that
+/// Which pictures to keep: the first, then one that is new and has held still for one look, so scrolling isn't saved. A screen that
 /// never holds still, with a video or a moving counter on it, is kept every fifth look instead of never.
 struct Keeper {
     var last: [UInt8] = [], saved: [UInt8] = [], waited = 0
     mutating func wants(_ thumb: [UInt8]) -> Bool {
         defer { last = thumb }
+        if saved.isEmpty { return true }
         guard changed(thumb, saved) else { waited = 0; return false }
         waited += 1
         return !changed(thumb, last) || waited >= 5
