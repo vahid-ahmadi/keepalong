@@ -1,3 +1,5 @@
+<img src="menubar/icon/Keepalong.svg" width="112" alt="Keepalong logo: a sound wave becoming the letter A">
+
 # Keepalong
 
 A recorder that comes along to your seminars, meetings and calls, and keeps your AI agent in the loop while you work.

@@ -104,7 +104,11 @@ def siri(action: str, exe: str) -> str:
         info = app / "Contents/Info.plist"
         plist = plistlib.loads(info.read_bytes())
         plist.update(LSUIElement=True, CFBundleIdentifier=f"local.keepalong.{command.split()[-1].strip('-')}")
+        plist.pop("CFBundleIconName", None)  # it would win over the icon file
         info.write_bytes(plistlib.dumps(plist))
+        icon = APPS / "Keepalong.app/Contents/Resources/Keepalong.icns"  # there once the menu bar app is installed
+        if icon.exists():
+            shutil.copy(icon, app / "Contents/Resources" / f"{plist['CFBundleIconFile'].removesuffix('.icns')}.icns")
         # Editing Info.plist breaks osacompile's signature, so sign again.
         subprocess.run(["codesign", "-s", "-", "-f", str(app)], check=True, capture_output=True)
     return ('Say "Hey Siri, open Ask Keepalong" (or Start, or Stop). Siri must be on in '
