@@ -1,0 +1,121 @@
+# Technical notes
+
+For people who build Keepalong, connect tools to it or change its settings by hand. For everyday use, see the [guide](GUIDE.md).
+
+- [How it works](#how-it-works)
+- [Build it yourself](#build-it-yourself)
+- [MCP tools](#mcp-tools)
+- [Configuration](#configuration)
+- [What is tested](#what-is-tested)
+- [Roadmap](#roadmap)
+
+## How it works
+
+```
+capture mic ───┐ 16 kHz PCM ┌ energy VAD ┐ utterances ┌──────────────────┐
+               ├───────────►│per source  ├───────────►│ whisper-server   │ model loaded once,
+capture system ┘            └────────────┘            │ (unix socket)    │ private socket
+ (Core Audio tap)                                     └────────┬─────────┘
+                                                               ▼
+ launchd agent ── cleanup (dedup, hallucination filter) ── Router ─┬─ meeting folder
+   ▲ 127.0.0.1 + token                                             └─ conference: day log →
+ CLI / menu bar / MCP (stdio, HTTP)                                   talk by programme, settle, refile
+                                       notes provider (Claude / OpenAI / Ollama / your AI) → notes.md
+```
+
+- `capture/capture.swift` streams one source as 16 kHz mono PCM. `system` makes a private
+  aggregate device around a process tap of all output, so you still hear the call.
+  `mic --device "BlackHole 2ch"` reads any named input.
+- Cleanup comes from a listener that ran for a full day at a workshop. It drops noise tags,
+  drops words Whisper invents in silence, and drops sentences more than 75 % similar to one
+  of the last 12. That last check is shared across sources, so the mic picking up the call
+  from your speakers isn't written twice.
+- The control API listens only on 127.0.0.1 and needs a random token
+  (`~/Library/Application Support/keepalong/token`), so web pages cannot start a recording.
+
+## Build it yourself
+
+Clone the repository and run `./install.sh`. It needs Apple's command line tools, and Homebrew if you choose a Whisper model. It builds
+everything on your Mac and works on Intel too. `packaging/build.sh DIR` makes the disk image. Update with `git pull && ./install.sh`.
+
+| Option | Effect |
+|---|---|
+| `--model NAME` | A Whisper model: `large-v3-turbo-q5_0`, `small-q5_1`, or `small.en` or `base.en` (English only) |
+| `--siri` | Add *Start*, *Stop* and *Ask Keepalong* apps for Siri and Spotlight |
+| `--no-menubar` | No menu bar app or widget |
+| `--no-service` | No launchd agent: run `keepalong daemon` yourself |
+| `--no-claude`, `--no-codex` | Don't register with Claude Code, or with Codex |
+| `--dev` | Editable install that runs from the repo |
+
+## MCP tools
+
+| Tool | What it does |
+|---|---|
+| `start_recording(title?, sources?, context?, conference?, language?)` | Start a meeting, or record into a conference. Sources: `mic`, `system`, `device:<input>` |
+| `stop_recording(write_notes)` | Stop. The remaining audio, boundaries and notes finish in the background |
+| `recording_status` | Current meeting or talk, source health, notes provider, jobs |
+| `follow_live(next_line)` | New lines since the last call; during a conference, tagged with their talk |
+| `add_note(text)` | A note line (meeting) or a *My questions* item (talk) |
+| `list_meetings`, `get_transcript`, `search_transcripts` | Read the archive (works when the recorder is down) |
+| `get_screen` | Screen notes of a recording (not over HTTP) |
+| `get_notes`, `save_notes`, `generate_notes` | Read, save (written by your AI) or generate notes.md |
+| `create_conference`, `set_schedule`, `get_schedule`, `list_conferences` | Conferences and programmes |
+| `current_talk`, `set_boundary`, `day_digest`, `add_followup` | Live talk, overrun fixes, digest, follow-ups |
+| `transcribe_file(path, language?)` | Transcribe a recording into a new meeting (stdio only) |
+
+Over HTTP, only the read tools plus `add_followup` (append-only) are offered, unless `http_allow_control` is on.
+
+## Configuration
+
+`keepalong config` prints `~/Library/Application Support/keepalong/config.json`. Main keys:
+
+| Key | Default | |
+|---|---|---|
+| `meetings_dir` | `~/Meetings` | where meetings and conferences go (keep it out of Documents/iCloud: launchd agents may be blocked there) |
+| `model`, `language`, `threads` | large-v3-turbo-q5_0, `auto`, 4 | Whisper |
+| `detect_among` | `[]` | limit `auto` to these language codes |
+| `notes_language` | `English` | language of the notes, or `same` as the recording |
+| `default_sources` | `["mic", "system"]` | e.g. `["mic", "device:BlackHole 2ch"]` |
+| `summary`, `auto_summarize` | auto, ask once | [who writes the notes](GUIDE.md#who-writes-the-notes) |
+| `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 2.0, 60 | utterance cutting |
+| `keep_audio` | false | also save audio-*.m4a |
+| `record_video` | false | also film the main display into video.mov |
+| `capture_screen`, `screen_every_s`, `screen_exclude` | false, 4, password managers | screen notes |
+| `agent` | `auto` | who answers questions: `claude`, `codex`, or the notes provider |
+| `daemon_port`, `http_port`, `http_allow_control`, `http_allowed_hosts` | 8791, 8792, false, [] | local ports, HTTP control, tunnel host names |
+
+After changes, restart the agent: `keepalong service stop && keepalong service start`.
+
+**BlackHole fallback.** If the process tap is unavailable (macOS < 14.4 or device policy),
+install [BlackHole 2ch](https://existential.audio/blackhole/) and create a Multi-Output
+Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and set
+`default_sources` to `["mic", "device:BlackHole 2ch"]`.
+
+## What is tested
+
+Keepalong is an early release. It has been used for a two-day workshop and an hour-long live call on the author's Mac.
+
+| Area | State |
+|---|---|
+| File transcription, meeting notes (claude-cli provider) | tested |
+| Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
+| MCP stdio (23 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
+| Speech model built into macOS | detection was right on nine short synthetic clips in English, German, Spanish and Arabic. Not yet compared with Whisper on long real recordings |
+| Languages (Whisper) | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech, from a cold start and when switching from one to the next. The other languages rely on Whisper and are untested here |
+| Menu bar menu | built and drawn in every state; the menu opens, and links without its key cannot start a recording. Not yet used day to day |
+| Questions | Claude and Codex both answered correctly from a live recording of synthetic speech, in 4 to 7 seconds. A spoken question was tested from a sound file, not yet from a microphone |
+| Screen notes | building, reading text from a picture and filing it are tested. Not yet tested during a real recording, which needs the macOS permission |
+| Claude and Codex session links | follow their documented formats; not yet confirmed by hand in the apps |
+| Siri and Spotlight | the apps are built; the spoken Siri step is not yet tested |
+| Widget for the macOS gallery | macOS registers it, but it has not been seen in the gallery. It probably needs an Apple developer signature |
+| Mic capture | works in a room and on calls |
+| Anthropic, OpenAI and Ollama providers | implemented, not yet run against the live services |
+| Call audio via Core Audio tap; permission prompts under launchd | works: a live recording under the launchd agent captured mic and system audio together and an hour-long real call was captured on both sides |
+| Installer | tested in an isolated prefix, and from a fresh clone on the author's Mac (not yet on a second machine): `./install.sh`, `keepalong doctor`, file transcription, a live recording, notes, and the Claude Code MCP connection |
+
+## Roadmap
+
+- Google Calendar (optional OAuth): name meetings after the current event, start and stop
+  around events, and import a conference programme from calendar events.
+- Claude Desktop extension (`.mcpb`), speaker labels, a download signed with Apple, parallel sessions
+  and multi-room conferences, recordings that cross midnight.
