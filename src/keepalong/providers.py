@@ -32,7 +32,9 @@ from pathlib import Path
 from .config import SUPPORT, Config
 
 ENV_KEYS = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
-DEFAULT_MODELS = {"claude-cli": "sonnet", "anthropic": "claude-sonnet-5-5", "openai": "gpt-5-mini",
+# The best one first. Claude Code goes on to the next when a plan does not include a model or it is busy.
+CLAUDE_MODELS = ("fable", "opus", "sonnet")
+DEFAULT_MODELS = {"claude-cli": CLAUDE_MODELS[0], "anthropic": "claude-opus-5-6", "openai": "gpt-5-mini",
                   "ollama": "llama3.1"}
 
 SYSTEM = ("You process transcripts made by local speech recognition and conference programmes. "
@@ -107,7 +109,12 @@ def complete(cfg: Config, prompt: str, timeout: int = 600, provider: str | None 
                "--tools", "", "--strict-mcp-config", "--no-session-persistence",
                "--setting-sources", "project", "--system-prompt", SYSTEM]
         SUPPORT.mkdir(parents=True, exist_ok=True)
+        if model == CLAUDE_MODELS[0]:
+            cmd += ["--fallback-model", ",".join(CLAUDE_MODELS[1:])]
         r = _run("Claude Code", cmd, input=prompt, timeout=timeout, cwd=SUPPORT)
+        if r.returncode != 0 and model == CLAUDE_MODELS[0]:  # an older Claude Code knows neither the model nor the list
+            cmd = [*cmd[:-2], "--model", CLAUDE_MODELS[-1]]
+            r = _run("Claude Code", cmd, input=prompt, timeout=timeout, cwd=SUPPORT)
         if r.returncode != 0 or not r.stdout.strip():
             raise _failed("Claude Code", cfg.claude_bin, r)
         return r.stdout.strip()
@@ -124,7 +131,7 @@ def complete(cfg: Config, prompt: str, timeout: int = 600, provider: str | None 
             raise _failed("Codex", cfg.codex_bin, r)
         return text
     if name == "anthropic":
-        body = {"model": model, "max_tokens": 8000, "system": SYSTEM,
+        body = {"model": model, "max_tokens": 16000, "system": SYSTEM,
                 "messages": [{"role": "user", "content": prompt}]}
         data = _post(base_url or "https://api.anthropic.com/v1/messages", body,
                      {"x-api-key": api_key("anthropic"), "anthropic-version": "2023-06-01"}, timeout)

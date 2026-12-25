@@ -155,6 +155,10 @@ class Daemon:
         threading.Thread(target=run, daemon=True).start()
         return {"ok": True, "speech_model": kind, "downloading": True}
 
+    def _ask_model(self) -> bool:
+        """Whether to offer the larger speech model: nobody has chosen one yet, and it is not in use already."""
+        return not self.cfg.speech_chosen and engines.name(self.cfg) in (engines.APPLE, "none")
+
     def _use_model(self, kind: str) -> dict:
         with self.lock:
             self.whisper.stop()
@@ -167,6 +171,7 @@ class Daemon:
                     engines.check(self.cfg, code)
                 except ValueError:
                     setattr(saved, key, languages.AUTO), setattr(self.cfg, key, languages.AUTO)
+            saved.speech_chosen = self.cfg.speech_chosen = True
             if kind == engines.APPLE:
                 saved.detect_among = self.cfg.detect_among = [
                     c for c in self.cfg.detect_among if c in engines.APPLE_LANGUAGES][:engines.AT_ONCE]
@@ -645,7 +650,7 @@ class Daemon:
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
                  "agents": agents.installed(self.cfg), "speech_model": engines.name(self.cfg),
-                 "apple_speech": engines.apple_available(),
+                 "apple_speech": engines.apple_available(), "ask_model": self._ask_model(),
                  "auto_notes": providers.automatic(self.cfg), "ask_notes": self._ask_notes()}
             if self.rec:
                 s.update(self.rec.status())

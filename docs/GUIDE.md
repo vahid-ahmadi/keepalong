@@ -60,6 +60,10 @@ recording by itself. **Folder** shows its files in Finder. Pictures are there wh
 There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
 macOS may not show it (see [what is tested](TECHNICAL.md#what-is-tested)). `keepalong menubar off` hides the icon.
 
+**No icon?** macOS hides icons when the menu bar is full, often behind the notch, without saying so. Open Keepalong from
+Applications: its window opens in the top right corner, also when it is already running. To get the icon back, quit
+another app that has one, or look in System Settings under **Menu Bar** (macOS 26) or **Control Center**.
+
 The icon opens when you log in. Nothing records until you start it. *Settings > Open at Login* turns that off.
 
 The same from a terminal: `keepalong ask "What did they decide?"`, `keepalong ask` (by
@@ -242,6 +246,9 @@ Set `"summary"` in the config (`keepalong config`):
 | `openai` | OpenAI API, or any OpenAI-compatible server via `base_url` | `OPENAI_API_KEY` or `keepalong key set openai` |
 | `ollama` | a local model at `http://localhost:11434/v1`; nothing leaves the Mac | none |
 | `none` | nothing automatic: the AI you chat with writes notes via `save_notes` | none |
+
+Answers and notes use the best Claude model your plan has: Fable, else Opus, else Sonnet. The best ones use up a plan's
+limit sooner. For another one, set it: `"summary": {"provider": "claude-cli", "model": "sonnet"}`.
 
 Example: `"summary": {"provider": "ollama", "model": "llama3.1"}`. Keys are read from the
 environment first, then the macOS Keychain. Keys are never stored in `config.json`. The

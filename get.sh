@@ -36,4 +36,4 @@ osascript -e 'tell application id "local.keepalong.menubar" to quit' >/dev/null 
 if [ -d "$APPS/Keepalong.app" ]; then mv "$APPS/Keepalong.app" "$TMP/old.app"; fi
 mv "$TMP/new/Keepalong.app" "$APPS/Keepalong.app"
 [ -n "${KEEPALONG_NO_OPEN:-}" ] || open "$APPS/Keepalong.app"
-say "Done. Look for the Keepalong icon in the menu bar."
+say "Done. Keepalong opens its window. No icon in the menu bar? It may be full: open Keepalong from Applications."

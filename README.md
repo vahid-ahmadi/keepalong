@@ -47,7 +47,7 @@ Privacy & Security** and click **Open Anyway**.
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/vahid-ahmadi/keepalong/main/get.sh)"
 ```
 
-Then click the Keepalong icon in the menu bar. On macOS 14 and 15, choose a [speech model](docs/GUIDE.md#speech-models) first.
+Keepalong opens its window and puts an icon in the menu bar. The first time, choose a [speech model](docs/GUIDE.md#speech-models). [No icon?](docs/GUIDE.md#menu-bar)
 To update, use **Settings > Check for Updates**.
 
 ## Private by design

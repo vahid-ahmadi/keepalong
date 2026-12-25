@@ -358,18 +358,46 @@ struct Panel: View {
     }
 
     @ViewBuilder var notices: some View {
-        if r.running, r.speechModel == "none", r.job == nil {
-            HStack(spacing: 10) {
-                Text("Choose a speech model to start:")
-                Button("190 MB") { Task { await r.send("/speech-model", ["model": "small"], "Saving…") } }
-                Button("574 MB, best") { Task { await r.send("/speech-model", ["model": "large"], "Saving…") } }
-            }.font(.system(size: 11)).buttonStyle(.link).padding(.horizontal, 9).padding(.top, 6)
+        if r.iconHidden {
+            Label("macOS is not showing the Keepalong icon. The menu bar may be full: quit another app that has an icon there, or look in System Settings under Menu Bar or Control Center. To get this window back, open Keepalong from Applications again.",
+                  systemImage: "menubar.rectangle").font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 9).padding(.top, 6)
         }
+        if r.running, !r.recording, r.job == nil, r.askModel || r.speechModel == "none" { modelCard }
         ForEach([r.message, r.job].compactMap { $0 } + r.problems, id: \.self) { text in
             Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .padding(.horizontal, 9).padding(.top, 6)
         }
+    }
+
+    /// Asked once, before the first recording: the model decides how good every transcript is.
+    var modelCard: some View {
+        func pick(_ model: String, _ name: String, _ note: String, main: Bool = false) -> some View {
+            Button { Task { await r.send("/speech-model", ["model": model], "Saving…") } } label: {
+                VStack(spacing: 1) {
+                    Text(name).font(.system(size: 12, weight: .semibold))
+                    Text(note).font(.system(size: 11, weight: .regular)).opacity(0.85)
+                }.padding(.vertical, 6)
+            }.buttonStyle(Tile(main: main)).accessibilityElement(children: .combine)
+        }
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "waveform.badge.plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
+                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Choose a speech model").font(.system(size: 12.5, weight: .semibold))
+                    Text("For better transcripts, download Large. It knows 100 languages\(r.appleSpeech ? ", Apple's 33" : ""). All run on this Mac.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(.horizontal, 4).accessibilityElement(children: .combine)
+            HStack(spacing: 5) {
+                if r.appleSpeech { pick("apple", "Apple's", "No download") }
+                pick("small", "Small", "190 MB")
+                pick("large", "Large, best", "574 MB", main: true)
+            }
+            Text("You can change this in Settings.").font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 4)
+        }.disabled(r.busy != nil).modifier(Card()).padding(.top, 6)
     }
 
     var transcript: some View {
