@@ -5,9 +5,8 @@ import Combine
 import SwiftUI
 
 enum Brand {
-    static func glyph(recording: Bool, size: CGFloat) -> NSImage {
-        let name = recording ? "glyph-rec" : "glyph"
-        let image = Bundle.main.url(forResource: name, withExtension: "svg").flatMap(NSImage.init(contentsOf:))
+    static func glyph(size: CGFloat) -> NSImage {
+        let image = Bundle.main.url(forResource: "glyph", withExtension: "svg").flatMap(NSImage.init(contentsOf:))
             ?? NSImage(systemSymbolName: "text.alignleft", accessibilityDescription: nil)!
         image.size = NSSize(width: size, height: size)
         image.isTemplate = true
@@ -54,7 +53,7 @@ enum Brand {
     func draw() {
         guard let button = item.button else { return }
         let on = recorder.recording
-        button.image = Brand.glyph(recording: on, size: 18)
+        button.image = Brand.glyph(size: 18)
         button.contentTintColor = on ? .systemRed : nil
         button.appearsDisabled = !recorder.running
         button.imagePosition = .imageLeading

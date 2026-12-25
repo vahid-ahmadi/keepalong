@@ -91,7 +91,7 @@ struct Panel: View {
 
     var header: some View {
         HStack(spacing: 10) {
-            Image(nsImage: Brand.glyph(recording: r.recording, size: 22)).renderingMode(.template)
+            Image(nsImage: Brand.glyph(size: 22)).renderingMode(.template)
                 .foregroundStyle(r.recording ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
             VStack(alignment: .leading, spacing: 1) {
                 Text(r.recording ? r.title : "Keepalong").fontWeight(.semibold).lineLimit(1)

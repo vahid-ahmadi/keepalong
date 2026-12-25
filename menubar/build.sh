@@ -5,7 +5,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$1"
 TARGET="$(uname -m)-apple-macos14.4"
 W="$APP/Contents/PlugIns/KeepalongWidget.appex/Contents"
-rm -rf "$APP/Contents/PlugIns"
+rm -rf "$APP/Contents/PlugIns" "$APP/Contents/Resources"  # nothing left over from an older version
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$W/MacOS"
 swiftc -O -parse-as-library -target "$TARGET" -o "$APP/Contents/MacOS/Keepalong" "$HERE"/*.swift &
 swiftc -O -parse-as-library -application-extension -target "$TARGET" -Xlinker -e -Xlinker _NSExtensionMain \

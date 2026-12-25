@@ -12,7 +12,7 @@ struct Corner: View {
         HStack(spacing: 4) {
             Button(action: open) {
                 HStack(spacing: 8) {
-                    Image(nsImage: Brand.glyph(recording: r.recording, size: 18)).renderingMode(.template)
+                    Image(nsImage: Brand.glyph(size: 18)).renderingMode(.template)
                         .foregroundStyle(r.recording ? Color.red : .primary)
                     if r.recording {
                         TimelineView(.periodic(from: .now, by: 1)) { t in Text(clock(r.started, t.date)).monospacedDigit() }
