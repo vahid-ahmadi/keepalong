@@ -9,7 +9,8 @@ keepalong records the room microphone ("Mic") and call audio ("Call") on this Ma
 transcribes locally with Whisper, and keeps plain-text folders in ~/Meetings.
 
 **Meetings/calls** (context "meeting"): `start_recording(title)`, `stop_recording()`.
-For an in-room talk without a call use `sources=["mic"]`.
+For an in-room talk without a call use `sources=["mic"]`. If the user names the language, pass
+`language="Persian"` (any of Whisper's 100); otherwise it is detected.
 
 **Conferences/workshops** (context "conference"):
 1. `create_conference(name, start_date)`.

@@ -28,8 +28,9 @@ def _which(name: str, *extra: str) -> str:
 @dataclass
 class Config:
     meetings_dir: str = str(Path.home() / "Meetings")
-    model: str = str(Path.home() / ".cache/whisper-models/ggml-base.en.bin")
-    language: str = "en"  # "auto" for multilingual models
+    model: str = str(Path.home() / ".cache/whisper-models/ggml-large-v3-turbo-q5_0.bin")
+    language: str = "auto"  # or a code/name: "fa", "French"; English-only (.en) models need "en"
+    notes_language: str = "English"  # any language name, or "same" as the recording
     threads: int = 4
     daemon_port: int = 8791  # local control API (127.0.0.1 only)
     whisper_server: str = _which("whisper-server", "/opt/homebrew/bin", "/usr/local/bin")

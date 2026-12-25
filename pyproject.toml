@@ -1,6 +1,6 @@
 [project]
 name = "keepalong"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local meeting and conference recorder: mic + call audio, on-device Whisper transcripts, notes per meeting or talk, MCP server for any AI client."
 readme = "README.md"
 license = "MIT"

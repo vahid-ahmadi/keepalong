@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # keepalong installer (macOS). Run from the repo:  ./install.sh
 #
-#   --model NAME     Whisper model: base.en (default), small.en, medium.en,
-#                    large-v3-turbo (multilingual; set language "auto" in config)
+#   --model NAME     Whisper model. Default large-v3-turbo-q5_0: 100 languages, 574 MB.
+#                    Smaller: small or base (100 languages), small.en or base.en (English only)
 #   --no-service     don't install the launchd background agent
 #   --no-claude      don't register the MCP server with Claude Code
+#   --no-menubar     don't add the menu bar icon
+#   --siri           add "Start Keepalong" and "Stop Keepalong" apps for Siri and Spotlight
 #   --dev            install the CLI in editable mode (code runs from this folder)
 #
 # Installs: whisper.cpp (Homebrew), uv, the keepalong CLI (~/.local/bin, a copy, so
@@ -15,17 +17,21 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
 HOME_DIR="${KEEPALONG_HOME:-$HOME/Library/Application Support/keepalong}"
-MODEL_NAME="base.en"
+MODEL_NAME="large-v3-turbo-q5_0"
 SERVICE=1
 CLAUDE=1
+MENUBAR=1
+SIRI=0
 EDITABLE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) MODEL_NAME="$2"; shift ;;
     --no-service) SERVICE=0 ;;
     --no-claude) CLAUDE=0 ;;
+    --no-menubar) MENUBAR=0 ;;
+    --siri) SIRI=1 ;;
     --dev) EDITABLE="--editable" ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "Unknown option $1"; exit 64 ;;
   esac
   shift
@@ -51,11 +57,16 @@ if ! command -v uv >/dev/null; then
   if command -v brew >/dev/null; then brew install uv; else die "Install uv (https://docs.astral.sh/uv/), then rerun."; fi
 fi
 
-say "Building the audio capture helper"
 mkdir -p "$HOME_DIR/bin"
-swiftc -O -o "$HOME_DIR/bin/capture" "$REPO/capture/capture.swift" \
-  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$REPO/capture/Info.plist"
-codesign -s - -f --identifier local.keepalong.capture "$HOME_DIR/bin/capture" 2>/dev/null
+# Rebuild only when the source changed: a new binary can make macOS ask for permission again.
+CAPTURE_SUM="$(cat "$REPO/capture/capture.swift" "$REPO/capture/Info.plist" | shasum -a 256 | cut -d' ' -f1)"
+if [ ! -x "$HOME_DIR/bin/capture" ] || [ "$(cat "$HOME_DIR/bin/capture.sha256" 2>/dev/null)" != "$CAPTURE_SUM" ]; then
+  say "Building the audio capture helper"
+  swiftc -O -o "$HOME_DIR/bin/capture" "$REPO/capture/capture.swift" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$REPO/capture/Info.plist"
+  codesign -s - -f --identifier local.keepalong.capture "$HOME_DIR/bin/capture" 2>/dev/null
+  echo "$CAPTURE_SUM" > "$HOME_DIR/bin/capture.sha256"
+fi
 
 MODEL_DIR="$HOME/.cache/whisper-models"
 MODEL="$MODEL_DIR/ggml-$MODEL_NAME.bin"
@@ -76,6 +87,19 @@ if [ "$SERVICE" = 1 ]; then
   "$BIN/keepalong" service install
 fi
 
+if [ "$MENUBAR" = 1 ] && [ "$SERVICE" = 1 ]; then
+  say "Building the menu bar app"
+  APP="$HOME/Applications/Keepalong.app"
+  mkdir -p "$APP/Contents/MacOS"
+  swiftc -O -o "$APP/Contents/MacOS/Keepalong" "$REPO/menubar/main.swift"
+  cp "$REPO/menubar/Info.plist" "$APP/Contents/Info.plist"
+  codesign -s - -f "$APP" 2>/dev/null
+  "$BIN/keepalong" menubar on
+fi
+if [ "$SIRI" = 1 ]; then
+  "$BIN/keepalong" siri on
+fi
+
 if [ "$CLAUDE" = 1 ] && command -v claude >/dev/null; then
   say "Registering the MCP server with Claude Code (user scope)"
   claude mcp remove -s user keepalong >/dev/null 2>&1 || true
@@ -84,16 +108,17 @@ fi
 
 cat <<EOF
 
-Done. Try:
+Done. Click the waveform icon in the menu bar to record, or try:
   keepalong start "Weekly sync"     # mic + call audio
   keepalong tail                    # watch the transcript
-  keepalong stop                    # writes summary.md with Claude
+  keepalong stop                    # finishes the transcript and writes notes.md
+  keepalong language Persian        # or "auto" (default); --list shows all 100
 Meetings are saved in ~/Meetings (change in: keepalong config).
 
 On the first recording macOS asks for permission for "capture":
   - Microphone
   - System Audio Recording (Privacy & Security > Screen & System Audio Recording)
-Rebuilding the helper (rerunning this script) can make macOS ask again.
+An update that changes the helper can make macOS ask again.
 
 Notes: by default headless Claude Code writes them (if installed). To use the
 Anthropic or OpenAI API or a local Ollama model, set "summary" in the config;

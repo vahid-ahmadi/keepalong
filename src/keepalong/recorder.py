@@ -11,7 +11,7 @@ import wave
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import storage
+from . import languages, storage
 from .config import SUPPORT, Config
 from .transcribe import RATE, Cleaner, Segmenter, Whisper
 
@@ -57,13 +57,15 @@ class ConferenceRouter:
 
 
 class Recording:
-    def __init__(self, cfg: Config, whisper: Whisper, router, sources: list[str], log=print):
+    def __init__(self, cfg: Config, whisper: Whisper, router, sources: list[str], log=print, language=None):
         self.cfg = cfg
         self.whisper = whisper
         self.router = router
         self.folder = router.folder
         self.sources = sources
         self.log = log
+        self.language = languages.normalize(language or cfg.language)
+        self.tracker = languages.Tracker()
         self.started = datetime.now()
         self.jobs: queue.Queue = queue.Queue()
         self.cleaner = Cleaner()
@@ -78,6 +80,7 @@ class Recording:
     # ------------------------------------------------------------ lifecycle
 
     def start(self):
+        languages.check(self.cfg.model, self.language)
         self.whisper.ensure()
         worker = threading.Thread(target=self._worker, daemon=True)
         worker.start()
@@ -212,7 +215,7 @@ class Recording:
                 return
             when, label, pcm = job
             try:
-                text = self.whisper.transcribe(pcm)
+                text = self.whisper.transcribe(pcm, self.language, self.tracker)
             except Exception as e:  # keep recording even if one chunk fails
                 self.log(f"transcribe error: {e}")
                 continue
@@ -240,5 +243,7 @@ class Recording:
             **self.router.info(self.cfg.meetings),
             "started": self.started.isoformat(timespec="seconds"),
             "sources": {s: self._source_state(s) for s in self.sources},
+            "language": self.language,
+            "detected_language": self.tracker.current,
             "queued_utterances": self.jobs.qsize(),
         }
