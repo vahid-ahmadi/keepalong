@@ -36,6 +36,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var appleSpeech = false
     @Published var missing: String?  // an agent that was clicked but is not on this Mac
     @Published var keepAudio = false
+    @Published var autoNotes = false
+    @Published var askNotes: String?  // the AI that could write notes, until someone says whether it may
     @Published var screenOn = false
     @Published var screenCount = 0
     @Published var video = false
@@ -55,9 +57,6 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var listening = false
     @Published var voice = false
     @Published var copied = false
-    @Published var corner = UserDefaults.standard.bool(forKey: "corner") {
-        didSet { UserDefaults.standard.set(corner, forKey: "corner") }
-    }
     var folder: String?, meetings = NSHomeDirectory() + "/Meetings"
     var visible = false                        // the window is open: poll the live lines too
     let key = (0..<4).map { _ in String(UInt32.random(in: .min ... .max), radix: 16) }.joined()
@@ -110,6 +109,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         if model != speechModel { speechModel = model; languages = [:] }  // each model knows its own languages
         appleSpeech = s?["apple_speech"] as? Bool ?? false
         keepAudio = s?["keep_audio"] as? Bool ?? false
+        autoNotes = s?["auto_notes"] as? Bool ?? false
+        askNotes = s?["ask_notes"] as? String
         let screen = s?["screen"] as? [String: Any]
         screenOn = recording ? screen?["on"] as? Bool ?? false : s?["capture_screen"] as? Bool ?? false
         screenCount = screen?["count"] as? Int ?? 0
@@ -184,6 +185,12 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
             message = reply?["warning"] as? String
         }
         await refresh()
+    }
+
+    /// The answer to the one question about notes. A yes also writes them for the recording in the window.
+    func setNotes(_ on: Bool) async {
+        await send("/auto-notes", ["on": on], "Saving…")
+        if on, message == nil, let id = (about ?? recent.first)?.id { await send("/notes", ["target": id], "Writing notes…") }
     }
 
     func startCall() async { await send("/start", ["title": "Call"], "Starting…") }

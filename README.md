@@ -20,7 +20,7 @@ A recorder that comes along to your seminars, meetings and calls, and keeps your
   text on it, next to what was being said. Off by default.
 - **Voice, or voice and video.** Choose *Voice + Video* at the top of the menu to film your screen too, with the
   sound. Off by default.
-- **One click to start**, from the menu bar, a small corner widget, Siri or Spotlight.
+- **One click to start**, from the menu bar, Siri or Spotlight.
 - **Two contexts.**
   - *Meeting*: one folder per meeting or call.
   - *Conference*: load the programme, and every line is filed under the talk on now. A folder
@@ -128,23 +128,22 @@ Every recording gets its own folder, named by date and time, with its transcript
 recording by itself. **Folder** shows its files in Finder. Pictures are there when Screen Notes saved some.
 
 - **Settings** has everything else: the language, **Screen Notes** and **Save Audio** (both off at first), and your
-  recordings folder, which you can open or change. A new folder is used for new recordings; earlier ones stay where
+  recordings folder, which you can change. A new folder is used for new recordings; earlier ones stay where
   they are. Language and saved audio apply to the next recording.
 - **Ask** answers from the live recording. When nothing is being recorded, it answers from the recording named above the
   box: the latest one, unless you choose another. Each answer says which recording it came from. Click the microphone to ask out loud, and
   carry on until you stop talking. Answers are read out only when nothing is being recorded.
-  **Settings** chooses whether Claude or Codex answers.
+  **Settings > AI** chooses whether Claude or Codex answers.
 - **Claude** and **Codex** open a new session in their desktop apps, or in Terminal if you only have the command, with a prompt that points to the
   recording. You read it and send it. The session opens in your meetings folder, so the app asks whether you
   trust that folder only once, and it can read your other recordings too. **Copy** puts
   the transcript on the clipboard, with a short introduction, to paste anywhere.
-- **Settings > Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
 
 There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
 macOS may not show it (see [Status](#status)). `keepalong menubar off` hides the icon.
 
 The same from a terminal: `keepalong ask "What did they decide?"`, `keepalong ask` (by
-voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong video on`, `keepalong folder ~/Talks`, `keepalong panel --corner`.
+voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong video on`, `keepalong folder ~/Talks`.
 
 ### Video
 
@@ -341,6 +340,8 @@ capture system ┘            └────────────┘        
 
 - Audio and transcription stay on your Mac, and audio is not saved unless you turn on
   **Settings > Save Audio** in the menu bar menu (or `keepalong audio on`), at about 15 MB per hour and source. Video is off too, until you choose **Voice + Video**.
+- **Automatic notes are your choice.** After the first recording the window asks once whether your AI may write notes when a
+  recording stops. Until you say yes, nothing is sent by itself. Change it in **Settings > AI**.
 - Notes, talk boundaries and programme parsing send transcript or programme text to the notes
   provider you choose. Choose `ollama` to keep everything local, or `none` and
   `"auto_summarize": false` to send nothing unless you ask your AI.
@@ -363,7 +364,7 @@ capture system ┘            └────────────┘        
 | `detect_among` | `[]` | limit `auto` to these language codes |
 | `notes_language` | `English` | language of the notes, or `same` as the recording |
 | `default_sources` | `["mic", "system"]` | e.g. `["mic", "device:BlackHole 2ch"]` |
-| `summary`, `auto_summarize` | auto, true | notes provider (see above) |
+| `summary`, `auto_summarize` | auto, ask once | notes provider (see above) |
 | `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 2.0, 60 | utterance cutting |
 | `keep_audio` | false | also save audio-*.m4a |
 | `record_video` | false | also film the main display into video.mov |
@@ -387,7 +388,7 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | MCP stdio (23 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
 | Speech model built into macOS | detection was right on nine short synthetic clips in English, German, Spanish and Arabic. Not yet compared with Whisper on long real recordings |
 | Languages (Whisper) | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech, from a cold start and when switching from one to the next. The other languages rely on Whisper and are untested here |
-| Menu bar menu and corner widget | built and drawn in every state; the menu opens, and links without its key cannot start a recording. Not yet used day to day |
+| Menu bar menu | built and drawn in every state; the menu opens, and links without its key cannot start a recording. Not yet used day to day |
 | Questions | Claude and Codex both answered correctly from a live recording of synthetic speech, in 4 to 7 seconds. A spoken question was tested from a sound file, not yet from a microphone |
 | Screen notes | building, reading text from a picture and filing it are tested. Not yet tested during a real recording, which needs the macOS permission |
 | Claude and Codex session links | follow their documented formats; not yet confirmed by hand in the apps |

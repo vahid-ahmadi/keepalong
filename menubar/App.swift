@@ -35,8 +35,6 @@ enum Brand {
     let recorder = Recorder()
     var box: Box!
     var closed = Date.distantPast
-    let corner = CornerWindow()
-    var watching: AnyCancellable?
     var item: NSStatusItem!
 
     func applicationWillFinishLaunching(_ n: Notification) {
@@ -54,10 +52,6 @@ enum Brand {
         box.delegate = self
         // Another app's menu does not take the focus, so also close on any click elsewhere.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.box.close() }
-        watching = recorder.$corner.sink { [weak self] on in
-            guard let self else { return }
-            corner.set(on, recorder, open: { self.show() }, ask: { self.show(); Task { await self.recorder.converse() } })
-        }
         Task {
             guard await Installer.prepare() else { return NSApp.terminate(nil) }
             while true {
@@ -117,7 +111,6 @@ enum Brand {
             case "call": await recorder.startCall()
             case "room": await recorder.startRoom()
             case "stop": await recorder.stop()
-            case "corner": recorder.corner.toggle(); return
             case "claude", "codex": await recorder.openSession(action); return
             default: break
             }
@@ -130,7 +123,7 @@ enum Brand {
 
 @MainActor func snapshots(to dir: String) {
     MenuBackground.plain = true
-    func shot(_ name: String, dark: Bool = false, corner: Bool = false, reading: Bool = false, view other: AnyView? = nil, _ setup: (Recorder) -> Void) {
+    func shot(_ name: String, dark: Bool = false, reading: Bool = false, view other: AnyView? = nil, _ setup: (Recorder) -> Void) {
         let r = Recorder()
         r.running = true
         r.current = "/"
@@ -138,7 +131,7 @@ enum Brand {
         r.recent = [Past(id: "1", title: "Talk: working from home", start: Recorder.stamp.string(from: .now).prefix(10) + "T10:11")]
         r.languages = ["en": "English", "fr": "French", "de": "German"]
         setup(r)
-        let view = NSHostingView(rootView: other ?? (corner ? AnyView(Corner(r: r)) : AnyView(Panel(r: r, reading: reading).environment(\.controlActiveState, .key))))
+        let view = NSHostingView(rootView: other ?? AnyView(Panel(r: r, reading: reading).environment(\.controlActiveState, .key)))
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         view.frame = CGRect(origin: .zero, size: view.fittingSize)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -172,9 +165,6 @@ enum Brand {
     shot("ready-dark", dark: true) { _ in }
     shot("recording", seminar)
     shot("recording-dark", dark: true, seminar)
-    shot("corner-ready", corner: true) { _ in }
-    shot("corner-recording", corner: true, seminar)
-    shot("corner-dark", dark: true, corner: true, seminar)
     // What a user must be able to read and act on.
     shot("off") { r in
         r.running = false
@@ -243,6 +233,7 @@ enum Brand {
         whole.part = part
         shot(part == .notes ? "notes" : "pictures", view: AnyView(TranscriptView(t: whole).frame(width: 520, height: 470).background(.background))) { _ in }
     }
+    shot("ask-notes") { r in r.askNotes = "Claude"; r.hasNotes = false }
     shot("with-pictures") { r in r.pictures = 3 }
     shot("answer") { r in
         seminar(r)

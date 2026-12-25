@@ -3,12 +3,17 @@
 Keepalong is under the MIT licence (see LICENSE). The app also contains:
 
 - **whisper.cpp and ggml**, MIT licence, Copyright (c) 2023-2026 The ggml authors. https://github.com/ggml-org/whisper.cpp
+- **cpp-httplib**, MIT licence, Copyright (c) 2025 Yuji Hirose, inside whisper.cpp's server. https://github.com/yhirose/cpp-httplib
+- **JSON for Modern C++**, MIT licence, Copyright (c) 2013-2022 Niels Lohmann and others, inside whisper.cpp's server. https://github.com/nlohmann/json
+- **miniaudio** (David Reid) and **stb_vorbis** (Sean Barrett), public domain, inside whisper.cpp's server.
 - **Python**, Python Software Foundation licence. https://docs.python.org/3/license.html
+- **Libraries inside Python**: OpenSSL, expat, libffi, zlib, libmpdec, bzip2, xz (liblzma), ncurses, libedit and SQLite. Their licences are in
+  the `licences` folder next to this file. SQLite and liblzma need no notice.
 - **Python packages**, each with its licence in its `.dist-info` folder under `runtime/python/lib`.
 
 Speech models are not included. Apple's come from macOS. The Whisper models (MIT, OpenAI) are downloaded only when you choose one.
 
-## MIT licence of whisper.cpp and ggml
+## MIT licence of whisper.cpp, ggml, cpp-httplib and JSON for Modern C++
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the

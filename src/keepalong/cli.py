@@ -246,7 +246,6 @@ def main(argv=None):
     s.add_argument("--terminal", action="store_true", help="use the command-line version, not the app")
     s = sub.add_parser("panel", help="open the menu bar menu (--ask: start listening)")
     s.add_argument("--ask", action="store_true")
-    s.add_argument("--corner", action="store_true", help="show or hide the small widget in the corner of the screen")
     sub.add_parser("doctor", help="check the installation")
     sub.add_parser("desktop-config", help="print the Claude Desktop MCP config snippet")
     sub.add_parser("config", help="print config path and values")
@@ -440,7 +439,7 @@ def main(argv=None):
         if "file" in r:
             subprocess.run(["open", r["file"]], check=True)
     elif a.cmd == "panel":
-        macapps.panel("ask" if a.ask else "corner" if a.corner else "show")
+        macapps.panel("ask" if a.ask else "show")
     elif a.cmd == "menubar":
         print(macapps.menubar(a.action, a.app))
     elif a.cmd == "siri":

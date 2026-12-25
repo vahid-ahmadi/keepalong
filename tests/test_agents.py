@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from keepalong import agents, conference, macapps, providers, storage
-from keepalong.config import Config
+from keepalong.config import Config, load
 from keepalong.daemon import Daemon
 from keepalong.recorder import MeetingRouter, Recording
 
@@ -225,3 +225,19 @@ def test_prompt_for_a_chat_has_the_words_not_the_path(cfg):
     chat, agent = (Daemon(cfg).session(text=t)["prompt"] for t in (True, False))
     assert "four percent" in chat and str(m) not in chat
     assert "four percent" not in agent and str(m) in agent
+
+
+def test_nothing_is_sent_for_notes_until_someone_says_yes(cfg, monkeypatch):
+    cfg.auto_summarize, cfg.summary = None, {"provider": "claude-cli"}
+    cfg.save()
+    d = Daemon(cfg)
+    assert (d.status()["auto_notes"], d.status()["ask_notes"]) == (False, "Claude")
+    d.set_auto_notes(False)
+    assert (d.status()["auto_notes"], d.status()["ask_notes"]) == (False, None)  # it asks once
+    assert load().auto_summarize is False
+    d.set_auto_notes(True)
+    assert (d.status()["auto_notes"], d.status()["ask_notes"]) == (True, None)
+    cfg.auto_summarize, cfg.summary = None, {"provider": "ollama"}  # stays on this Mac: no need to ask
+    assert (d.status()["auto_notes"], d.status()["ask_notes"]) == (True, None)
+    cfg.summary = {"provider": "none"}
+    assert (d.status()["auto_notes"], d.status()["ask_notes"]) == (False, None)

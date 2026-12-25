@@ -49,7 +49,8 @@ class Config:
     agent: str = "auto"  # who answers questions: "claude", "codex", or "auto" (the notes provider)
     # Who writes notes, digests and talk boundaries: see providers.py.
     summary: dict = field(default_factory=lambda: {"provider": "auto", "model": None, "base_url": None})
-    auto_summarize: bool = True
+    # Write notes when a recording stops. None: not decided yet, so nothing is sent and the window asks once.
+    auto_summarize: bool | None = None
     # Sources: "mic" (default input), "system" (all Mac output via Core Audio tap),
     # or "device:<input name>", e.g. "device:BlackHole 2ch" for the BlackHole fallback.
     default_sources: list = field(default_factory=lambda: ["mic", "system"])

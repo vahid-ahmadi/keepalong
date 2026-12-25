@@ -70,6 +70,11 @@ def resolve(cfg: Config) -> tuple[str, str | None, str | None]:
     return name, s.get("model") or DEFAULT_MODELS.get(name), s.get("base_url")
 
 
+def automatic(cfg: Config) -> bool:
+    """Whether notes are written without being asked for. A model on this Mac sends nothing, so it needs no yes."""
+    return resolve(cfg)[0] == "ollama" if cfg.auto_summarize is None else cfg.auto_summarize
+
+
 def available(cfg: Config) -> bool:
     return resolve(cfg)[0] != "none"
 

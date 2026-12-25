@@ -190,6 +190,18 @@ class Daemon:
         saved.save()
         return {"ok": True, "keep_audio": saved.keep_audio}
 
+    def set_auto_notes(self, on: bool) -> dict:
+        """Write notes when a recording stops, which sends its text to the chosen AI."""
+        saved = load()
+        saved.auto_summarize = self.cfg.auto_summarize = bool(on)
+        saved.save()
+        return {"ok": True, "auto_notes": saved.auto_summarize}
+
+    def _ask_notes(self) -> str | None:
+        """The AI that could write notes, while nobody has said yet whether it may."""
+        name = providers.resolve(self.cfg)[0]
+        return agents.NAMES.get(name, name) if self.cfg.auto_summarize is None and name not in ("none", "ollama") else None
+
     def set_screen(self, on: bool) -> dict:
         """Screen notes, now and from the next recording on."""
         saved = load()
@@ -291,7 +303,7 @@ class Daemon:
         return {"ok": True, "prompt": (agents.chat_prompt if text else agents.session_prompt)(folder, live),
                 **({"url": agents.link(agent, folder, live, self.cfg.meetings)} if agent else {})}
 
-    def recent(self, count=12) -> dict:
+    def recent(self, count=10) -> dict:
         """The latest recordings with something in them, to choose what a question is about."""
         out = []
         for p in storage.meetings(self.cfg.meetings):
@@ -400,7 +412,7 @@ class Daemon:
             rec, self.rec = self.rec, None
         if not rec:
             return {"ok": False, "error": "Not recording."}
-        want = do_summary if do_summary is not None else self.cfg.auto_summarize
+        want = do_summary if do_summary is not None else providers.automatic(self.cfg)
         info = rec.router.info(self.cfg.meetings)
         name = info["meeting"]
 
@@ -496,7 +508,7 @@ class Daemon:
 
     def _conference_work(self, c, force=False, notes_on=None):
         """Settle due talk boundaries, write talk notes, write day digests."""
-        notes_on = self.cfg.auto_summarize if notes_on is None else notes_on
+        notes_on = providers.automatic(self.cfg) if notes_on is None else notes_on
         now = datetime.now()
         for kind, e, nxt in c.pending_settlements(now, force=force):
             due = c.is_due(kind, e, nxt, now)
@@ -557,7 +569,7 @@ class Daemon:
         """A recorded file into a new meeting folder, or into a conference at its start time
         (lines are then filed by the programme like a live recording)."""
         if do_summary is None:
-            do_summary = self.cfg.auto_summarize
+            do_summary = providers.automatic(self.cfg)
         language, error = self._language(language)
         if error:
             return {"ok": False, "error": error}
@@ -633,7 +645,8 @@ class Daemon:
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
                  "agents": agents.installed(self.cfg), "speech_model": engines.name(self.cfg),
-                 "apple_speech": engines.apple_available()}
+                 "apple_speech": engines.apple_available(),
+                 "auto_notes": providers.automatic(self.cfg), "ask_notes": self._ask_notes()}
             if self.rec:
                 s.update(self.rec.status())
             return s
@@ -655,6 +668,7 @@ def serve(cfg: Config | None = None):
         ("POST", "/language"): lambda b: d.set_language(b["language"]),
         ("POST", "/among"): lambda b: d.set_among(b["languages"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
+        ("POST", "/auto-notes"): lambda b: d.set_auto_notes(b["on"]),
         ("POST", "/screen"): lambda b: d.set_screen(b["on"]),
         ("POST", "/folder"): lambda b: d.set_folder(b["path"]),
         ("POST", "/video"): lambda b: d.set_video(b["on"]),

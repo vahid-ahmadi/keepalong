@@ -68,7 +68,7 @@ script keepalong-mcp mcp_server
 "$PY" -m compileall -q "$RT/python/lib" >/dev/null || true  # so nothing is written into the app later
 
 cp "$REPO/packaging/setup.sh" "$APP/Contents/Resources/setup.sh"
-cp "$REPO/LICENSE" "$REPO/packaging/THIRD-PARTY.md" "$APP/Contents/Resources/"
+cp -R "$REPO/LICENSE" "$REPO/packaging/THIRD-PARTY.md" "$REPO/packaging/licences" "$APP/Contents/Resources/"
 BUILD="$VERSION-$(date -u +%Y%m%d%H%M%S)"
 for KV in "KeepalongBuild $BUILD" "CFBundleShortVersionString $VERSION" "CFBundleVersion $VERSION"; do
   plutil -replace "${KV% *}" -string "${KV#* }" "$APP/Contents/Info.plist"

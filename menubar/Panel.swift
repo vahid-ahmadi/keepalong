@@ -186,6 +186,15 @@ struct Panel: View {
                 }
                 if notes, pictures { HStack(spacing: 5) { pictureTile; folderTile } }
             }.buttonStyle(Tile()).padding(.top, 4)
+            if !r.recording, !r.hasNotes, let name = r.askNotes {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Let \(name) write notes when a recording stops? The text is sent to \(name).").fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 12) {
+                        Button("Always") { Task { await r.setNotes(true) } }
+                        Button("Not Now") { Task { await r.setNotes(false) } }
+                    }.buttonStyle(.plain).foregroundStyle(Color.brand).fontWeight(.semibold)
+                }.font(.system(size: 11)).foregroundStyle(.secondary).disabled(r.busy != nil).padding(.horizontal, 5).padding(.top, 7)
+            }
         }.modifier(Card())
     }
 
@@ -260,15 +269,15 @@ struct Panel: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { reading.toggle() } label: {
                 HStack(spacing: 5) {
-                    Text("Tell people you're recording")
+                    Text("Ask before you record")
                     Image(systemName: reading ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold))
                 }.frame(maxWidth: .infinity, minHeight: 20).contentShape(.rect)
             }.buttonStyle(.plain).accessibilityHint("Shows how to record responsibly")
             if reading {
                 Group {
                     Text("Keepalong is free, open-source software, provided as is. You choose what to record, and you are responsible for having the right to do so.")
-                    Text("Tell people before you record them, and get their agreement where the law requires it. Don't record films, music, courses or online videos without permission.")
-                    Text("Your recordings stay on your Mac. Keepalong's contributors never receive them and, as far as the law allows, accept no liability for how the software is used.")
+                    Text("Ask people before you record them. In some places everyone must agree, and work or an event can have stricter rules. Don't record films, music, courses or online videos without permission.")
+                    Text("Recordings are saved on your Mac. If you use an AI such as Claude or Codex, the text is sent to it. Keepalong's contributors never receive anything and, as far as the law allows, accept no liability for how the software is used.")
                 }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8)
             }
         }
@@ -365,6 +374,8 @@ struct Panel: View {
                     if p.id == (r.about ?? r.recent.first)?.id { Label(p.label, systemImage: "checkmark") } else { Text(p.label) }
                 }
             }
+            Divider()
+            Button("All Recordings in Finder…") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
         } label: { submenu((r.about ?? r.recent.first)?.label ?? "", "clock.arrow.circlepath") }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).help("Choose which recording to ask about or open")
     }
@@ -426,6 +437,8 @@ struct Panel: View {
     var handoff: some View {
         let verb = r.recording ? "Follow" : "Open"
         return VStack(alignment: .leading, spacing: 5) {
+            Text(r.recording ? "Chat with AI live, while you record" : "Chat with AI about this recording")
+                .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 2)
             HStack(spacing: 5) {
                 ForEach([("claude", "Claude", "asterisk"), ("codex", "Codex", "chevron.left.forwardslash.chevron.right")], id: \.0) { id, name, icon in
                     Button {
@@ -471,16 +484,18 @@ struct Panel: View {
                 }.disabled(r.recording || r.busy != nil)
                 toggle("Screen Notes", r.screenOn, "/screen")
                 toggle("Save Audio", r.keepAudio, "/keep-audio")
+                Menu("AI") {
                 Picker("Answers From", selection: Binding(get: { r.agent }, set: { a in
                     Task { await r.send("/agent", ["agent": a], "Saving…") }
                 })) {
                     Text("Automatic").tag("auto")
                     Text("Claude").tag("claude")
                     Text("Codex").tag("codex")
-                }
-                Toggle("Corner Widget", isOn: $r.corner)
+                }.pickerStyle(.inline)
                 Divider()
-                Button("Open Recordings Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
+                toggle("Write Notes Automatically", r.autoNotes, "/auto-notes")
+                }
+                Divider()
                 Button("Change Recordings Folder…") { close(); Task { await r.chooseFolder() } }.disabled(r.recording)
                 Divider()
             }
