@@ -228,7 +228,7 @@ class Daemon:
         folder, live = self._current(ref)
         said = [m.groups() for l in (storage.lines(folder) if folder else []) if (m := storage.LINE.match(l))]
         return {"ok": True, "recording": live, "title": storage.read_meta(folder).get("title") if folder else None,
-                "path": str(folder) if folder else None,
+                "path": str(folder) if folder else None, "notes": bool(folder and (folder / "notes.md").exists()),
                 "lines": [{"time": t, "who": w, "text": x} for t, w, x in said[-count:]]}
 
     def listen(self, wait=8.0) -> dict:

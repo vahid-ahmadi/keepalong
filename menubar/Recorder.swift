@@ -39,6 +39,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var current: String?  // folder of the recording below
     @Published var recent: [Past] = []
     @Published var commands: [String: Bool] = [:]  // agents installed for the terminal
+    @Published var hasNotes = false  // the recording below has written notes
     @Published var about: Past?  // the recording to ask about; nil is the live or latest one
     @Published var agent = "auto"
     @Published var agents: [String: Bool] = [:]
@@ -123,6 +124,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         }
         if visible, running, let live = await call("/live", about.map { ["meeting": $0.id] } ?? [:]) {
             current = live["path"] as? String
+            hasNotes = live["notes"] as? Bool ?? false
             lines = (live["lines"] as? [[String: String]] ?? []).map {
                 Line(time: $0["time"] ?? "", who: $0["who"] ?? "", text: $0["text"] ?? "")
             }.filter { $0.time > cleared ?? "" }
@@ -307,6 +309,14 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     func openTranscript() {
         let file = URL(fileURLWithPath: current ?? meetings).appendingPathComponent("transcript.txt")
         NSWorkspace.shared.open(FileManager.default.fileExists(atPath: file.path) ? file : URL(fileURLWithPath: meetings))
+    }
+
+    func openNotes() {
+        let file = URL(fileURLWithPath: current ?? meetings).appendingPathComponent("notes.md")
+        if NSWorkspace.shared.open(file) { return }
+        // No app on this Mac opens Markdown files, so use TextEdit.
+        NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
+                                configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// Shows the video if there is one, else the transcript, selected in its folder.

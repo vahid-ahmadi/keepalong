@@ -128,13 +128,14 @@ There is also a widget for the macOS widget gallery. It is built without an Appl
 macOS may not show it (see [Status](#status)). `keepalong menubar off` hides the icon.
 
 The same from a terminal: `keepalong ask "What did they mean by pass-through?"`, `keepalong ask` (by
-voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong panel --corner`.
+voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong video on`, `keepalong folder ~/Talks`, `keepalong panel --corner`.
 
 ### Video
 
 With **Voice + Video** chosen, a recording also films the main display into `video.mov`, with what your Mac plays and, in
 a call or a room, your microphone. macOS asks for Screen Recording permission for **screen** the first time. A video is at most about
-1 GB an hour, and much less when little moves on screen.
+1 GB an hour, and much less when little moves on screen. If the video fails, your
+voice is kept as a sound file.
 
 Record only what you have the right to record. Films, music, courses and most online videos belong to someone, and
 sites such as YouTube don't allow copies without permission. Keepalong says so once, before the first video or

@@ -103,8 +103,15 @@ func isProtected(app: String, title: String) -> Bool {
     guard browsers.contains(where: { app.lowercased().hasPrefix($0) }) else { return false }
     var parts = [title.lowercased()]
     for mark in [" - ", " | ", " – ", " — ", ": ", " • "] { parts = parts.flatMap { $0.components(separatedBy: mark) } }
-    return parts.contains { protectedSites.contains($0.trimmingCharacters(in: .whitespaces)) }
+    parts = parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    if let end = parts.firstIndex(where: { browserNames.contains($0) }), end > 0 { parts = Array(parts[..<end]) }
+    // Players put their name last ("A film | Disney+") or lead with it in a few known ways. A page about one,
+    // such as "Netflix - Wikipedia", ends with another name.
+    guard let first = parts.first, let last = parts.last else { return false }
+    return protectedSites.contains(last) || first.hasSuffix("prime video")
+        || protectedSites.contains(first) && (parts.contains("web player") || last.hasPrefix("watch") || last == "home")
 }
+let browserNames: Set<String> = ["google chrome", "microsoft edge", "microsoft​ edge", "mozilla firefox", "brave", "safari", "opera", "vivaldi", "arc"]
 let browsers = ["com.apple.safari", "com.google.chrome", "org.mozilla.", "com.microsoft.edgemac", "com.brave.", "company.thebrowser.",
                 "com.operasoftware.", "com.vivaldi.", "org.chromium."]
 

@@ -78,6 +78,7 @@ struct Panel: View {
             }
             if r.running, r.current != nil {
                 line
+                if r.hasNotes, !r.recording { Button("Open Notes") { r.openNotes(); close() }.buttonStyle(Row()) }
                 Button("Open Transcript") { r.openTranscript(); close() }.buttonStyle(Row())
                 Button("Show in Finder") { r.showInFinder(); close() }.buttonStyle(Row())
             }

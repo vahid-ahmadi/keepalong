@@ -130,6 +130,7 @@ enum Brand {
         let r = Recorder()
         r.running = true
         r.current = "/"
+        r.hasNotes = true
         r.recent = [Past(id: "1", title: "Seminar: rents", start: Recorder.stamp.string(from: .now).prefix(10) + "T10:11")]
         r.languages = ["en": "English", "fr": "French", "de": "German"]
         setup(r)
