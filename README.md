@@ -50,6 +50,18 @@ Privacy & Security** and click **Open Anyway**.
 Keepalong opens its window and puts an icon in the menu bar. The first time, choose a [speech model](docs/GUIDE.md#speech-models). [No icon?](docs/GUIDE.md#menu-bar)
 To update, use **Settings > Check for Updates**.
 
+## Use it with Claude
+
+Keepalong is in [Claude's plugin directory](https://claude.ai/customize/plugins/id/fee3d1b2-a2c1-4a49-a52f-c943e2d4154a%40anthropic-plugin-directory?via=directory). The plugin teaches Claude Code to follow a talk live,
+search past recordings and write notes. Install the app first, then run this in Claude Code:
+
+```
+/plugin install keepalong@anthropic-plugin-directory
+```
+
+The plugin is optional. The app already adds its own tools to Claude Code and Codex, which can also start and stop recordings.
+For other AI apps, see [Connect your AI](docs/GUIDE.md#connect-your-ai).
+
 ## Private by design
 
 - **Sound stays on your Mac.** It becomes text there and is never sent.
