@@ -2,8 +2,6 @@
 
 <img src="docs/cover.jpg" alt="Keepalong: your AI follows the meeting while you work. The menu shows a talk being written down, and Claude answers a question from it." width="840">
 
-<br><br>
-
 **Keepalong records a call, a room or a webinar, writes down what is said on your Mac,
 and lets Claude, Codex or another AI answer from it while it happens.**
 
@@ -20,14 +18,12 @@ and lets Claude, Codex or another AI answer from it while it happens.**
 
 ## What it does
 
-| | |
-|---|---|
-| 🎙️ **Call, room or webinar** | One click in the menu bar. It hears the microphone and the sound of the call. |
-| 🌍 **Up to 100 languages** | It works out which one is spoken, by itself. |
-| ✨ **Ask while it happens** | Type a question, or open Claude or Codex on the live recording. |
-| 📝 **Notes when you stop** | Summary, key points, action items and open questions. |
-| 🎬 **Voice, or voice and video** | Video films your screen too. Off until you choose it. |
-| 🎓 **Conferences** | Load the programme and each talk gets its own transcript and notes. |
+- 🎙️&ensp;**Call, room or webinar.** One click in the menu bar. It hears the microphone and the sound of the call.
+- 🌍&ensp;**Up to 100 languages.** It works out which one is spoken, by itself.
+- ✨&ensp;**Ask while it happens.** Type a question, or open Claude or Codex on the live recording.
+- 📝&ensp;**Notes when you stop.** Summary, key points, action items and open questions.
+- 🎬&ensp;**Voice, or voice and video.** Video films your screen too. Off until you choose it.
+- 🎓&ensp;**Conferences.** Load the programme and each talk gets its own transcript and notes.
 
 <div align="center">
 <table>
@@ -65,12 +61,10 @@ To update, use **Settings > Check for Updates**.
 
 ## Learn more
 
-| | |
-|---|---|
-| [Guide](docs/GUIDE.md) | Languages, video, Siri, conferences, terminal commands, uninstalling |
-| [Connect your AI](docs/GUIDE.md#connect-your-ai) | Claude Code, Codex, Claude Desktop, Cursor, Gemini CLI and other MCP clients |
-| [Technical notes](docs/TECHNICAL.md) | How it works, building it, MCP tools, settings, [what is tested](docs/TECHNICAL.md#what-is-tested) |
-| [Report a problem](https://github.com/vahid-ahmadi/keepalong/issues) | Questions, bugs and ideas |
+- **[Guide](docs/GUIDE.md)**: languages, video, Siri, conferences, terminal commands, uninstalling.
+- **[Connect your AI](docs/GUIDE.md#connect-your-ai)**: Claude Code, Codex, Claude Desktop, Cursor, Gemini CLI and other MCP clients.
+- **[Technical notes](docs/TECHNICAL.md)**: how it works, building it, MCP tools, settings, [what is tested](docs/TECHNICAL.md#what-is-tested).
+- **[Report a problem](https://github.com/vahid-ahmadi/keepalong/issues)**: questions, bugs and ideas.
 
 Keepalong is an early release: free and open source under the [MIT licence](LICENSE), without warranty. It includes
 [other open-source software](packaging/THIRD-PARTY.md).
