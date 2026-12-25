@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import providers
+from . import providers, storage
 from .config import Config
 
 MEETING_SECTIONS = ["Summary", "Key points", "Action items", "Open questions"]
@@ -94,10 +94,10 @@ def save(folder: Path, markdown: str, owned: list[str]) -> Path:
     p = folder / "notes.md"
     current = p.read_text() if p.exists() else ""
     new = sections(markdown)
-    if new and current:
-        p.write_text(replace_sections(current, new, list(new)))
+    if new and current:  # written whole or not at all: your own sections are in this file too
+        storage.write_atomic(p, replace_sections(current, new, list(new)))
     else:
-        p.write_text(markdown.strip() + "\n")
+        storage.write_atomic(p, markdown.strip() + "\n")
     return p
 
 
@@ -127,5 +127,5 @@ def _write(folder: Path, reply: str, owned: list[str], header: str = "") -> Path
         raise ValueError("Model reply had none of the expected sections.")
     p = folder / "notes.md"
     current = p.read_text() if p.exists() else header
-    p.write_text(replace_sections(current, got, owned))
+    storage.write_atomic(p, replace_sections(current, got, owned))
     return p

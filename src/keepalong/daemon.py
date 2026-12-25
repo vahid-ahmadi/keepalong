@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import secrets
+import shutil
 import signal
+import subprocess
 import sys
 import threading
 import traceback
@@ -19,10 +21,10 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from . import conference, languages, notes, providers, storage
+from . import agents, conference, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import ConferenceRouter, MeetingRouter, Recording
-from .transcribe import Whisper
+from .transcribe import RATE, Segmenter
 
 TOKEN_FILE = SUPPORT / "token"
 
@@ -44,17 +46,20 @@ class Daemon:
         self.cfg = cfg
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self.whisper_log = (LOG_DIR / "whisper-server.log").open("ab")
-        self.whisper = Whisper(cfg.whisper_server, cfg.model, cfg.whisper_socket, cfg.threads,
-                               cfg.language, log=self.whisper_log)
+        self.whisper = engines.make(cfg, self.whisper_log)
         self.rec: Recording | None = None
         self.lock = threading.RLock()
         self.jobs: dict[str, str] = {}  # background jobs: target -> state
+        self.finishing: list[threading.Thread] = []  # recordings still being transcribed and filed
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
         self.work_lock = threading.Lock()  # one conference_work at a time (scheduler vs stop)
         # After a restart/reboot, pick up conferences that still have work pending.
         for c in conference.all_conferences(cfg):
-            if c.meta().get("recorded_days"):
-                self.watch.add(c.root)
+            try:
+                if c.meta().get("recorded_days"):
+                    self.watch.add(c.root)
+            except (OSError, ValueError) as e:  # one unreadable conference must not keep the recorder from starting
+                log(f"skipped {c.root}: {e}")
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     # ------------------------------------------------------------ language
@@ -63,7 +68,7 @@ class Daemon:
         """(code, error) for a new recording. Checked before a folder is made."""
         try:
             code = languages.normalize(asked or self.cfg.language)
-            languages.check(self.cfg.model, code)
+            engines.check(self.cfg, code)
             return code, None
         except ValueError as e:
             return "", str(e)
@@ -76,7 +81,107 @@ class Daemon:
         saved = load()
         saved.language = self.cfg.language = code
         saved.save()
+        self._prepare()
         return {"ok": True, "language": code, "name": languages.name(code)}
+
+    def set_among(self, values: list) -> dict:
+        """Limit automatic detection to a few languages (none = all 100)."""
+        try:
+            codes = [languages.normalize(v) for v in values]
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        saved = load()
+        codes = [c for c in dict.fromkeys(codes) if c != languages.AUTO]
+        if self.cfg.engine == engines.APPLE:
+            try:
+                for c in codes:
+                    engines.check(self.cfg, c)
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+            if len(codes) > engines.AT_ONCE:
+                return {"ok": False, "error": f"The speech model built into macOS can listen for {engines.AT_ONCE} languages at a time."}
+        saved.detect_among = self.cfg.detect_among = codes
+        saved.save()
+        self._prepare()
+        return {"ok": True, "detect_among": saved.detect_among}
+
+    def _prepare(self):
+        """Fetch the languages Apple's model will need now, so the next recording can start at once."""
+        engine = self.whisper
+        if not isinstance(engine, engines.Apple):
+            return
+
+        def run():
+            try:
+                engine.ensure(self.cfg.language)
+            except Exception as e:
+                log(f"languages: {e}")
+        threading.Thread(target=run, daemon=True).start()
+
+    def set_model(self, kind: str) -> dict:
+        """Which speech model to use: the one built into macOS, or Whisper, downloaded first if it is not here."""
+        job = "Speech model"
+        if kind != engines.APPLE and kind not in engines.WHISPER:
+            return {"ok": False, "error": f"Use {engines.APPLE}, {' or '.join(engines.WHISPER)}."}
+        if kind == engines.APPLE and not engines.apple_available():
+            return {"ok": False, "error": "The speech model built into macOS needs macOS 26 and Apple silicon."}
+        with self.lock:
+            if self.rec or any(self._busy(v) for v in self.jobs.values()):
+                return {"ok": False, "error": "Wait until the recording is finished."}
+            if self.jobs.get(job, "").startswith("downloading"):
+                return {"ok": False, "error": "A speech model is already being downloaded."}
+            self.jobs.pop(job, None)
+            if kind != engines.APPLE:
+                file, size, _ = engines.WHISPER[kind]
+                if not (engines.FOLDER / file).exists():
+                    self.jobs[job] = "downloading, 0%"
+        if job not in self.jobs:
+            return self._use_model(kind)
+
+        def run():
+            def progress(percent):
+                self.jobs[job] = f"downloading, {percent}%"
+            try:
+                engines.fetch(kind, progress)
+            except Exception as e:
+                log(f"model download: {e}")
+                self.jobs[job] = "download failed. Check the internet connection and try again."
+                return
+            while self.rec:  # one started meanwhile: change over when it is finished
+                self.jobs[job] = "downloaded, used from the next recording"
+                time.sleep(2)
+            self._use_model(kind)
+            self.jobs.pop(job, None)
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "speech_model": kind, "downloading": True}
+
+    def _use_model(self, kind: str) -> dict:
+        with self.lock:
+            self.whisper.stop()
+            saved = load()
+            saved.engine = self.cfg.engine = engines.APPLE if kind == engines.APPLE else "whisper"
+            if kind != engines.APPLE:
+                saved.model = self.cfg.model = str(engines.FOLDER / engines.WHISPER[kind][0])
+            for key, code in (("language", self.cfg.language),):  # one the new model does not know
+                try:
+                    engines.check(self.cfg, code)
+                except ValueError:
+                    setattr(saved, key, languages.AUTO), setattr(self.cfg, key, languages.AUTO)
+            if kind == engines.APPLE:
+                saved.detect_among = self.cfg.detect_among = [
+                    c for c in self.cfg.detect_among if c in engines.APPLE_LANGUAGES][:engines.AT_ONCE]
+            saved.save()
+            self.whisper = engines.make(self.cfg, self.whisper_log)
+        self._prepare()
+        return {"ok": True, "speech_model": kind}
+
+    def _learn(self, rec: Recording):
+        """Remember the languages of this recording, latest first, so they are recognised sooner."""
+        known = list(dict.fromkeys([*sorted(rec.heard), *self.cfg.usual_languages]))[:4]
+        if rec.heard and known != self.cfg.usual_languages:
+            saved = load()
+            saved.usual_languages = self.cfg.usual_languages = known
+            saved.save()
 
     def set_keep_audio(self, on: bool) -> dict:
         """Save audio next to the transcript, from the next recording on."""
@@ -85,7 +190,176 @@ class Daemon:
         saved.save()
         return {"ok": True, "keep_audio": saved.keep_audio}
 
+    def set_auto_notes(self, on: bool) -> dict:
+        """Write notes when a recording stops, which sends its text to the chosen AI."""
+        saved = load()
+        saved.auto_summarize = self.cfg.auto_summarize = bool(on)
+        saved.save()
+        return {"ok": True, "auto_notes": saved.auto_summarize}
+
+    def _ask_notes(self) -> str | None:
+        """The AI that could write notes, while nobody has said yet whether it may."""
+        name = providers.resolve(self.cfg)[0]
+        return agents.NAMES.get(name, name) if self.cfg.auto_summarize is None and name not in ("none", "ollama") else None
+
+    def set_screen(self, on: bool) -> dict:
+        """Screen notes, now and from the next recording on."""
+        saved = load()
+        saved.capture_screen = self.cfg.capture_screen = bool(on)
+        saved.save()
+        if on and subprocess.run([self.cfg.screen_bin, "permission"], capture_output=True).returncode != 0:
+            return {"ok": True, "capture_screen": True, "warning": "Allow Screen Recording for \"screen\" in System "
+                    "Settings > Privacy & Security, then switch this off and on."}
+        with self.lock:
+            if self.rec:
+                self.rec.set_screen(bool(on))
+        return {"ok": True, "capture_screen": saved.capture_screen}
+
+    def set_folder(self, path: str) -> dict:
+        """Where new recordings are saved. Earlier ones are not moved."""
+        folder = Path(path).expanduser()
+        if not folder.is_absolute():
+            return {"ok": False, "error": "Give the full path of a folder."}
+        with self.lock:
+            if self.rec:
+                return {"ok": False, "error": "Stop the recording first."}
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                probe = folder / f".keepalong-{secrets.token_hex(4)}"
+                probe.write_text("")
+                probe.unlink()
+            except OSError as e:
+                return {"ok": False, "error": f"Keepalong can't save in {folder}: {e.strerror}. Choose another folder."}
+            saved = load()
+            saved.meetings_dir = self.cfg.meetings_dir = str(folder)
+            saved.save()
+        return {"ok": True, "meetings_dir": str(folder)}
+
+    def set_video(self, on: bool) -> dict:
+        """Film the screen too, from the next recording on."""
+        saved = load()
+        saved.record_video = self.cfg.record_video = bool(on)
+        saved.save()
+        if on and subprocess.run([self.cfg.screen_bin, "permission"], capture_output=True).returncode != 0:
+            return {"ok": True, "record_video": True, "warning": "To film the screen, allow \"screen\" in System Settings > "
+                    "Privacy & Security > Screen & System Audio Recording. Until then only the voice is recorded."}
+        return {"ok": True, "record_video": saved.record_video}
+
+    # ------------------------------------------------------------ your AI
+
+    def set_agent(self, value: str) -> dict:
+        if value not in ("auto", *agents.AGENTS):
+            return {"ok": False, "error": "Use claude, codex or auto."}
+        saved = load()
+        saved.agent = self.cfg.agent = value
+        saved.save()
+        return {"ok": True, "agent": value}
+
+    def _current(self, ref=None) -> tuple[Path | None, bool]:
+        """(folder, live): the recording under way, or the one asked for, or the latest."""
+        with self.lock:
+            live = self.rec.router.info(self.cfg.meetings)["meeting"] if self.rec and not ref else None
+        return storage.find(self.cfg.meetings, live or ref), bool(live)
+
+    def ask(self, question: str, agent=None, history=None, ref=None) -> dict:
+        question = question.strip()
+        if not question:
+            return {"ok": False, "error": "Ask a question."}
+        folder, live = self._current(ref)
+        if not folder:
+            return {"ok": False, "error": "Nothing recorded yet. Start a recording, then ask about it."}
+        self.cfg.find_agents()
+        by = agents.choose(self.cfg, agent)
+        if by in (None, "none"):
+            return {"ok": False, "error": agents.NO_AI}
+        if by in agents.AGENTS.values() and not agents.installed(self.cfg)[by.split("-")[0]]:
+            return {"ok": False, "error": agents.missing(by)}
+        if not agents.spoken(folder) and not agents.screen_lines(folder):
+            return {"ok": False, "error": "Nothing has been written down yet. Ask again in a moment." if live else
+                    "Nothing was said in this recording."}
+        try:
+            answer = agents.ask(self.cfg, folder, question, live, agent, history)
+        except Exception as e:
+            log(f"ask failed: {e}")
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "answer": answer, "about": storage.ident(self.cfg.meetings, folder),
+                "by": agents.NAMES.get(by, by), "title": storage.read_meta(folder).get("title") or folder.name,
+                "partial": agents.too_long(folder)}
+
+    def session(self, agent=None, ref=None, terminal=False, text=False) -> dict:
+        """The link that opens a new agent session on this recording, and its prompt for pasting anywhere."""
+        folder, live = self._current(ref)
+        if not folder:
+            return {"ok": False, "error": "Nothing recorded yet. Start a recording first."}
+        if text and not agents.spoken(folder):
+            return {"ok": False, "error": "Nothing has been written down yet, so there is no transcript to copy." if live
+                    else "Nothing was said in this recording, so there is no transcript to copy."}
+        if terminal:
+            self.cfg.find_agents()
+            try:
+                return {"ok": True, "file": str(agents.terminal(self.cfg, agent, folder, live))}
+            except (ValueError, OSError) as e:
+                return {"ok": False, "error": str(e)}
+        return {"ok": True, "prompt": (agents.chat_prompt if text else agents.session_prompt)(folder, live),
+                **({"url": agents.link(agent, folder, live, self.cfg.meetings)} if agent else {})}
+
+    def recent(self, count=10) -> dict:
+        """The latest recordings with something in them, to choose what a question is about."""
+        out = []
+        for p in storage.meetings(self.cfg.meetings):
+            first = next((m for l in storage.lines(p) if (m := storage.LINE.match(l))), None)
+            if first:
+                start = storage.read_meta(p).get("start") or datetime.fromtimestamp((p / "transcript.txt").stat().st_mtime).isoformat()
+                out.append({"id": storage.ident(self.cfg.meetings, p), "title": storage.read_meta(p).get("title") or p.name,
+                            "start": start[:16]})
+            if len(out) == count:
+                break
+        return {"ok": True, "recordings": out}
+
+    def live(self, count=6, ref=None) -> dict:
+        folder, live = self._current(ref)
+        said = [m.groups() for l in (storage.lines(folder) if folder else []) if (m := storage.LINE.match(l))]
+        return {"ok": True, "recording": live, "title": storage.read_meta(folder).get("title") if folder else None,
+                "path": str(folder) if folder else None, "notes": bool(folder and (folder / "notes.md").exists()),
+                "lines": [{"time": t, "who": w, "text": x} for t, w, x in said[-count:]]}
+
+    def listen(self, wait=8.0) -> dict:
+        """One spoken question from the microphone, as text. Nothing is saved."""
+        seg = Segmenter(1100, 20.0, 300, self.cfg.vad_ratio, self.cfg.vad_min_level)
+        try:
+            self.whisper.ensure(self.cfg.language)
+            proc = subprocess.Popen([self.cfg.capture_bin, "mic"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
+            return {"ok": False, "error": str(e)}
+        spoken, heard = None, 0
+        try:
+            while spoken is None and (seg.cur or heard < wait * RATE * 2):
+                data = proc.stdout.read(3200)
+                if not data:
+                    break
+                heard += len(data)
+                spoken = next((pcm for _, pcm in seg.feed(data)), None)
+        finally:
+            proc.terminate()
+            proc.wait()
+        try:
+            text = self.whisper.transcribe(spoken, self.cfg.language) if spoken else ""
+        finally:
+            with self.lock:
+                busy = any(s.startswith(("transcribing", "finishing")) for s in self.jobs.values())
+                if not self.rec and not busy:
+                    self.whisper.stop()
+        return {"ok": True, "text": text}
+
     # ------------------------------------------------------------ recording
+
+    def _streaming(self) -> str | None:
+        """The app showing a paid streaming service, if one is on screen."""
+        try:
+            r = subprocess.run([self.cfg.screen_bin, "protected"], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
 
     def start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
         language, error = self._language(language)
@@ -95,6 +369,10 @@ class Daemon:
             if self.rec:
                 return {"ok": False, "error": "Already recording.", **self.rec.status()}
             sources = sources or self.cfg.default_sources
+            self.jobs = {k: v for k, v in self.jobs.items() if self._busy(v)}  # earlier results are old news now
+            if sources == ["system"] and (app := self._streaming()):
+                return {"ok": False, "error": f"A paid streaming service is open in {app}, and those can't be recorded. "
+                                              "Close it, then try again."}
             if context == "conference" or conf_ref:
                 c = conference.find(self.cfg, conf_ref)
                 if not c:
@@ -107,13 +385,23 @@ class Daemon:
                 meta = {"sources": sources, "language": language}
                 if event:
                     meta["calendar_event"] = event
-                router = MeetingRouter(storage.new_meeting(self.cfg.meetings, title, **meta))
+                try:
+                    router = MeetingRouter(storage.new_meeting(self.cfg.meetings, title, **meta))
+                except OSError as e:
+                    return {"ok": False, "error": f"Keepalong can't save in {self.cfg.meetings}: {e.strerror or e}. If it is on "
+                                                  "a drive, connect it. Or choose another folder in Settings > Change "
+                                                  "Recordings Folder."}
             rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
             try:
                 rec.start()
             except Exception as e:
                 log(f"start failed: {e}")
-                return {"ok": False, "error": str(e), "path": str(router.folder)}
+                if isinstance(router, MeetingRouter) and not rec.threads:  # nothing was recorded: leave no empty folder
+                    shutil.rmtree(router.folder, ignore_errors=True)
+                elif rec.threads:  # the helpers already run: never leave them recording with nothing to stop them
+                    rec.stop()
+                return {"ok": False, "error": f"The recording could not start: {e}. Run keepalong doctor in Terminal to "
+                                              "see what is missing."}
             self.rec = rec
             log(f"recording ({router.context}) -> {router.folder}")
             return {"ok": True, **rec.status()}
@@ -124,25 +412,30 @@ class Daemon:
             rec, self.rec = self.rec, None
         if not rec:
             return {"ok": False, "error": "Not recording."}
-        want = do_summary if do_summary is not None else self.cfg.auto_summarize
+        want = do_summary if do_summary is not None else providers.automatic(self.cfg)
         info = rec.router.info(self.cfg.meetings)
         name = info["meeting"]
 
         def finish():
-            self.jobs[name] = "finishing transcription"
-            rec.stop()
-            with self.lock:
-                if not self.rec:
-                    self.whisper.stop()
+            try:
+                rec.stop()
+            except Exception:
+                log(traceback.format_exc())
+            finally:
+                self.jobs[name] = "transcribed"  # whatever happened, it is no longer being finished
+                with self.lock:
+                    if not self.rec and not any(v.startswith(("transcribing", "finishing")) for v in self.jobs.values()):
+                        self.whisper.stop()
             log(f"stopped {name}")
-            self.jobs[name] = "transcribed"
+            self._learn(rec)
             if isinstance(rec.router, ConferenceRouter):
                 self.conference_work(rec.router.conf, force=True, notes_on=want)
-            elif want:
+            elif want and agents.spoken(rec.router.folder):  # nothing said: nothing to write notes about
                 self._meeting_notes(rec.router.folder)
 
         self.jobs[name] = "finishing transcription"
         t = threading.Thread(target=finish, daemon=True)
+        self.finishing = [x for x in self.finishing if x.is_alive()] + [t]
         t.start()
         if wait:
             t.join()
@@ -215,7 +508,7 @@ class Daemon:
 
     def _conference_work(self, c, force=False, notes_on=None):
         """Settle due talk boundaries, write talk notes, write day digests."""
-        notes_on = self.cfg.auto_summarize if notes_on is None else notes_on
+        notes_on = providers.automatic(self.cfg) if notes_on is None else notes_on
         now = datetime.now()
         for kind, e, nxt in c.pending_settlements(now, force=force):
             due = c.is_due(kind, e, nxt, now)
@@ -276,7 +569,7 @@ class Daemon:
         """A recorded file into a new meeting folder, or into a conference at its start time
         (lines are then filed by the programme like a live recording)."""
         if do_summary is None:
-            do_summary = self.cfg.auto_summarize
+            do_summary = providers.automatic(self.cfg)
         language, error = self._language(language)
         if error:
             return {"ok": False, "error": error}
@@ -329,14 +622,31 @@ class Daemon:
                 if p:
                     return {"ok": True, "added_to": str(p), "section": "My questions"}
             now = datetime.now()
-            r.write(now, f"[{now:%H:%M:%S}] Note: {text}\n")
+            self.rec._write(now, f"[{now:%H:%M:%S}] Note: {text}\n")
+            if self.rec.error:
+                return {"ok": False, "error": self.rec.error}
             return {"ok": True, "added_to": "transcript"}
 
+    @staticmethod
+    def _busy(state: str) -> bool:
+        return state.startswith(("finishing", "writing", "transcribing"))
+
+    def _job(self) -> str | None:
+        """The one line about background work worth showing: what is being done, else what failed last."""
+        latest = list(self.jobs.items())[::-1]
+        return next((f"{k}: {v}" for k, v in latest if self._busy(v)),
+                    next((f"{k}: {v}" for k, v in latest if "failed" in v or "download" in v), None))
+
     def status(self) -> dict:
+        self.cfg.find_agents()
         with self.lock:
-            s = {"recording": bool(self.rec), "meetings_dir": str(self.cfg.meetings),
+            s = {"recording": bool(self.rec), "job": self._job(), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
-                 "default_language": self.cfg.language, "keep_audio": self.cfg.keep_audio}
+                 "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
+                 "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
+                 "agents": agents.installed(self.cfg), "speech_model": engines.name(self.cfg),
+                 "apple_speech": engines.apple_available(),
+                 "auto_notes": providers.automatic(self.cfg), "ask_notes": self._ask_notes()}
             if self.rec:
                 s.update(self.rec.status())
             return s
@@ -351,10 +661,24 @@ def serve(cfg: Config | None = None):
         ("POST", "/start"): lambda b: d.start(b.get("title"), b.get("sources"), b.get("event"),
                                               b.get("context", "meeting"), b.get("conference"),
                                               b.get("language")),
-        ("GET", "/languages"): lambda b: {"languages": languages.LANGUAGES,
-                                          "english_only_model": languages.english_only(cfg.model)},
+        ("GET", "/languages"): lambda b: {
+            "languages": {c: n for c, n in languages.LANGUAGES.items() if cfg.engine != engines.APPLE or c in engines.APPLE_LANGUAGES},
+            "english_only_model": cfg.engine != engines.APPLE and languages.english_only(cfg.model)},
+        ("POST", "/speech-model"): lambda b: d.set_model(b["model"]),
         ("POST", "/language"): lambda b: d.set_language(b["language"]),
+        ("POST", "/among"): lambda b: d.set_among(b["languages"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
+        ("POST", "/auto-notes"): lambda b: d.set_auto_notes(b["on"]),
+        ("POST", "/screen"): lambda b: d.set_screen(b["on"]),
+        ("POST", "/folder"): lambda b: d.set_folder(b["path"]),
+        ("POST", "/video"): lambda b: d.set_video(b["on"]),
+        ("POST", "/agent"): lambda b: d.set_agent(b["agent"]),
+        ("POST", "/ask"): lambda b: d.ask(b.get("question", ""), b.get("agent"), b.get("history"), b.get("meeting")),
+        ("POST", "/session"): lambda b: d.session(b.get("agent"), b.get("meeting"), b.get("terminal", False), b.get("text", False)),
+        ("POST", "/listen"): lambda b: d.listen(),
+        ("GET", "/live"): lambda b: d.live(),
+        ("POST", "/live"): lambda b: d.live(ref=b.get("meeting")),
+        ("GET", "/recent"): lambda b: d.recent(),
         ("POST", "/stop"): lambda b: d.stop(b.get("summarize"), b.get("wait", False)),
         ("POST", "/note"): lambda b: d.note(b.get("text", "")),
         ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize"),
@@ -418,6 +742,8 @@ def serve(cfg: Config | None = None):
     finally:
         if d.rec:
             d.stop(False, wait=True)
+        for t in d.finishing:  # a recording stopped a moment ago still has lines to write and files to close
+            t.join(110)
         d.whisper.stop()
 
 

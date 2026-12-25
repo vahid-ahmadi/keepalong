@@ -54,6 +54,8 @@ LOCK = threading.RLock()
 
 
 def _atomic_write(path: Path, text: str):
+    if path.exists() and path.read_text() == text:
+        return  # leave its date alone: the newest transcript is the latest recording
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text)
     os.replace(tmp, path)
@@ -84,8 +86,10 @@ def register(conf_root: Path, name: str):
 def all_conferences(cfg: Config) -> list["Conference"]:
     seen, out = set(), []
     paths = [Path(p) for p in registry().values()]
-    if cfg.meetings.exists():
+    try:
         paths += [p for p in cfg.meetings.iterdir() if (p / "conference.json").exists()]
+    except OSError:  # the folder is gone (a drive that is not connected) or may not be read
+        pass
     for p in paths:
         if p.exists() and p.resolve() not in seen:
             seen.add(p.resolve())
@@ -382,6 +386,14 @@ class Conference:
                 self._breaks_marker(day)
             with path.open("a") as f:
                 f.write(line)
+
+    def correct(self, when: datetime, old: str, new: str):
+        """Fix one line in the raw log, then rebuild the talks from it."""
+        day = when.date().isoformat()
+        with LOCK:
+            log = self.raw_log(day)
+            _atomic_write(log, storage.corrected(log.read_text(), old, new))
+            self.refile(day)
 
     def _breaks_marker(self, day: str):
         p = self.root / BREAKS / "transcript.txt"

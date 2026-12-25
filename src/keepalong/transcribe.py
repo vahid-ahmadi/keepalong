@@ -163,12 +163,12 @@ class Whisper:
         self.log = log
         self.lock = threading.Lock()
 
-    def ensure(self, wait=60):
+    def ensure(self, language: str | None = None, wait=60):
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 return
             if not Path(self.cmd[2]).exists():
-                raise FileNotFoundError(f"Whisper model not found: {self.cmd[2]}")
+                raise FileNotFoundError("there is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again")
             self.sock.unlink(missing_ok=True)
             self.proc = subprocess.Popen(self.cmd, stdout=self.log or subprocess.DEVNULL,
                                          stderr=self.log or subprocess.DEVNULL)
@@ -200,15 +200,26 @@ class Whisper:
 
     def transcribe(self, pcm: bytes, language: str = "en", tracker: Tracker | None = None) -> str:
         """Text of one utterance. With "auto", an unsure detection is redone in the recording's language."""
+        return self.identify(pcm, language, tracker)[0]
+
+    def identify(self, pcm: bytes, language: str = "en", tracker: Tracker | None = None) -> tuple[str, str | None, bool]:
+        """(text, language used, whether the language was clear from this utterance alone)."""
         if language != AUTO:
-            return self._infer(pcm, language)["text"].strip()
+            return self._infer(pcm, language)["text"].strip(), language, True
         r = self._infer(pcm, AUTO)
+        text = r["text"].strip()
         detected = CODES.get(str(r.get("detected_language", "")).lower())
-        if tracker and detected:
-            use = tracker.resolve(detected, float(r.get("detected_language_probability") or 0))
-            if use != detected:
-                r = self._infer(pcm, use)
-        return r["text"].strip()
+        if not tracker or not detected:
+            return text, detected, False
+        key = sentence_key(text)
+        letters = 0 if key in GHOSTS or NOISE.match(text) else len(key.replace(" ", ""))
+        if any(ch >= "\u2e80" for ch in key):  # Chinese, Japanese, Korean: a character says about as much as 3 letters
+            letters *= 3
+        probabilities = r.get("language_probabilities") or {detected: float(r.get("detected_language_probability") or 0)}
+        use, clear = tracker.resolve(probabilities, letters, len(pcm) / 2 / RATE)
+        if use and use != detected:
+            text = self._infer(pcm, use)["text"].strip()
+        return text, use or detected, clear
 
     def _infer(self, pcm: bytes, language: str) -> dict:
         self.ensure()

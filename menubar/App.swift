@@ -1,0 +1,287 @@
+// Keepalong in the menu bar. It only talks to the recorder on 127.0.0.1, so it needs no permissions.
+//   Keepalong --snapshot DIR    draws the window in its main states to PNG files (docs and tests)
+import AppKit
+import Combine
+import SwiftUI
+
+enum Brand {
+    /// While recording the menu bar needs a really red picture: a tinted template turns black there on some screens.
+    static func red(size: CGFloat) -> NSImage {
+        let mark = glyph(size: size)
+        let image = NSImage(size: mark.size, flipped: false) { rect in
+            mark.draw(in: rect)
+            live.set()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+    static let live = NSColor(srgbRed: 1, green: 0.27, blue: 0.23, alpha: 1)  // clear on black and on white
+
+    /// The app's own icon, in colour, with its orange dot.
+    static let logo = Bundle.main.url(forResource: "Keepalong", withExtension: "icns").flatMap(NSImage.init(contentsOf:)) ?? glyph(size: 34)
+
+    static func glyph(size: CGFloat) -> NSImage {
+        let image = Bundle.main.url(forResource: "glyph", withExtension: "svg").flatMap(NSImage.init(contentsOf:))
+            ?? NSImage(systemSymbolName: "text.alignleft", accessibilityDescription: nil)!
+        image.size = NSSize(width: size, height: size)
+        image.isTemplate = true
+        return image
+    }
+}
+
+@MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let recorder = Recorder()
+    var box: Box!
+    var closed = Date.distantPast
+    var item: NSStatusItem!
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(link(_:_:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+        let host = NSHostingController(rootView: Panel(r: recorder, close: { [weak self] in self?.box.close() }))
+        host.sizingOptions = .preferredContentSize
+        box = Box(contentViewController: host)
+        box.delegate = self
+        // Another app's menu does not take the focus, so also close on any click elsewhere.
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.box.close() }
+        Task {
+            guard await Installer.prepare() else { return NSApp.terminate(nil) }
+            while true {
+                await recorder.refresh()
+                draw()
+                try? await Task.sleep(for: .seconds(recorder.visible || recorder.recording ? 1 : 3))
+            }
+        }
+    }
+
+    func draw() {
+        guard let button = item.button else { return }
+        let on = recorder.recording
+        button.image = on ? Brand.red(size: 18) : Brand.glyph(size: 18)
+        button.appearsDisabled = !recorder.running
+        button.imagePosition = .imageLeading
+        button.attributedTitle = NSAttributedString(string: on ? " " + clock(recorder.started) : "", attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: Brand.live])
+        button.toolTip = on ? "Keepalong is recording" : recorder.running ? "Keepalong" : "Keepalong: recorder is off"
+        button.setAccessibilityLabel(button.toolTip)
+    }
+
+    /// The click on the icon can itself close the box first; then it should stay closed.
+    @objc func toggle() { box.isVisible ? box.close() : closed.timeIntervalSinceNow < -0.3 ? show() : () }
+
+    func show() {
+        guard let button = item.button else { return }
+        recorder.visible = true
+        Task { await recorder.refresh(); await recorder.loadRecent() }
+        NSApp.activate(ignoringOtherApps: true)
+        if let icon = button.window {
+            box.drop(from: icon.frame, on: icon.screen)
+            button.highlight(true)
+        }
+        box.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidResize(_ n: Notification) { box.pin() }
+    func windowDidResignKey(_ n: Notification) { box.close() }
+
+    func windowWillClose(_ n: Notification) {
+        closed = .now
+        item.button?.highlight(false)
+        recorder.visible = false
+        recorder.endVoice()
+    }
+
+    /// keepalong://call, room, stop, ask, claude, codex or show. Any web page can open such a link, so
+    /// without this launch's key (shared with the widget and the CLI) it only opens the window.
+    @objc func link(_ event: NSAppleEventDescriptor, _ reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URLComponents(string: text) else { return }
+        let trusted = url.queryItems?.first { $0.name == "key" }?.value == recorder.key
+        let action = trusted ? url.host ?? "" : ""
+        Task {
+            switch action {
+            case "call": await recorder.startCall()
+            case "room": await recorder.startRoom()
+            case "stop": await recorder.stop()
+            case "claude", "codex": await recorder.openSession(action); return
+            default: break
+            }
+            draw()
+            show()
+            if action == "ask", !recorder.voice { await recorder.converse() }
+        }
+    }
+}
+
+@MainActor func snapshots(to dir: String) {
+    MenuBackground.plain = true
+    func shot(_ name: String, dark: Bool = false, view other: AnyView? = nil, _ setup: (Recorder) -> Void) {
+        let r = Recorder()
+        r.running = true
+        r.current = "/"
+        r.hasNotes = true
+        r.recent = [Past(id: "1", title: "Talk: working from home", start: Recorder.stamp.string(from: .now).prefix(10) + "T10:11")]
+        r.languages = ["en": "English", "fr": "French", "de": "German"]
+        setup(r)
+        let view = NSHostingView(rootView: other ?? AnyView(Panel(r: r).environment(\.controlActiveState, .key)))
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        view.frame = CGRect(origin: .zero, size: view.fittingSize)
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = view
+        RunLoop.main.run(until: .now + 0.4)
+        let px = 2, w = Int(view.bounds.width) * px, h = Int(view.bounds.height) * px
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+    for (name, image) in [("bar-idle", Brand.glyph(size: 18)), ("bar-recording", Brand.red(size: 18))] {
+        try? image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])?
+            .write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+    // An invented talk.
+    func seminar(_ r: Recorder) {
+        r.recording = true
+        r.title = "Talk: working from home"
+        r.started = .now - 754
+        r.heard = "en"
+        r.screenOn = true
+        r.screenCount = 6
+        r.lines = [Line(time: "10:12:08", who: "Mic", text: "About forty percent say they get more done at home."),
+                   Line(time: "10:12:19", who: "Mic", text: "Most of them still like two days in the office."),
+                   Line(time: "10:12:27", who: "Call", text: "Is that also true for new staff?"),
+                   Line(time: "10:12:34", who: "Mic", text: "Less so. New staff do better with others around.")]
+    }
+    shot("ready") { _ in }
+    shot("ready-dark", dark: true) { _ in }
+    shot("recording", seminar)
+    shot("recording-dark", dark: true, seminar)
+    // What a user must be able to read and act on.
+    shot("off") { r in
+        r.running = false
+        r.message = "The recorder did not start. Install Keepalong again (your recordings and settings are kept), or run keepalong doctor in Terminal."
+    }
+    shot("long") { r in
+        let long = "Quarterly review of the travel programme with the finance and planning teams"
+        r.recent = [Past(id: "1", title: long, start: "2026-01-05T10:11"), Past(id: "2", title: "Call", start: "2026-01-04T09:00")]
+        r.message = "A paid streaming service is open in Safari (“Netflix - Wikipedia”), and those can't be recorded. Close it, then try again."
+        r.job = "2026-01-05 1011 Call: notes failed: Claude Code could not answer. If you are signed out, open Terminal, run claude and sign in, then try again."
+    }
+    shot("problems") { r in
+        seminar(r)
+        r.title = "Quarterly review of the travel programme with the finance and planning teams"
+        r.video = true
+        r.problems = ["The transcript can't be saved in /Volumes/Talks/2026-01-05 1011 Call: No space left on device. Stop, then check the folder and the disk.",
+                      "Call audio: no signal for 45 s (check System Audio Recording / Microphone permission)",
+                      "A paid streaming service is open. Its window and the sound the Mac plays are left out of the video."]
+        r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > Answers From, or use the buttons below.", failed: true)]
+    }
+    shot("responsibly") { r in r.reading = true; precondition(r.reading); r.visible = true; r.visible = false; precondition(!r.reading, "the note must fold when the window closes"); r.reading = true }
+    shot("missing") { r in r.missing = "codex" }
+    // The window keeps up with a file that is still being written.
+    let file = URL(fileURLWithPath: dir).appendingPathComponent("transcript.txt"), said = """
+        === Started (Mic + Call) 2026-12-11 10:11:46 ===
+        [10:12:08] Mic: About forty percent say they get more done at home.
+        [10:12:19] Mic: Most of them still like two days in the office.
+        [10:12:27] Call: Is that also true for new staff?
+        [10:12:34] Mic: Less so. New staff do better with others around.
+        """
+    let words = Transcript(URL(fileURLWithPath: dir), nil)
+    words.live = true
+    try? said.split(separator: "\n").prefix(3).joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+    words.read()
+    precondition(words.entries.count == 3, "the first lines were not read")
+    try? said.write(to: file, atomically: true, encoding: .utf8)
+    words.read()
+    precondition(words.entries.count == 5, "the new lines did not appear")
+    shot("transcript", view: AnyView(TranscriptView(t: words).frame(width: 460, height: 330).background(.background))) { _ in }
+    // Notes as they are meant to look, and the pictures: here the app's own icons stand in for a screen.
+    let whole = Transcript(URL(fileURLWithPath: dir), nil)
+    whole.notes = """
+        # Talk: working from home
+        *2026-12-11 10:11*
+
+        ## Summary
+        A survey of staff: **about 40%** say they get more done at home, but new staff do better with others around.
+
+        ## Key points
+        - [10:12] About forty percent say they get more done at home.
+          - Most of them still like two days in the office.
+        1. New staff do better with others around.
+
+        ## Action items
+        - [ ] Send the survey results on Friday
+        """
+    whole.entries = words.entries
+    whole.shots = ["10.12.20", "10.13.05"].map { name in
+        let u = URL(fileURLWithPath: dir).appendingPathComponent("\(name).jpg")
+        try? NSBitmapImageRep(data: Brand.logo.tiffRepresentation!)!.representation(using: .jpeg, properties: [:])!.write(to: u)
+        return u
+    }
+    let kinds = NotesView.blocks(whole.notes).map { "\($0.level)\($0.mark)\($0.indent)" }
+    precondition(kinds == ["10", "00", "20", "00", "20", "0•0", "0•1", "01.0", "20", "0☐0"], "the notes were read wrongly: \(kinds)")
+    for part in [Transcript.Part.notes, .pictures] {
+        whole.part = part
+        shot(part == .notes ? "notes" : "pictures", view: AnyView(TranscriptView(t: whole).frame(width: 520, height: 470).background(.background))) { _ in }
+    }
+    shot("ask-notes") { r in r.askNotes = "Claude"; r.hasNotes = false }
+    shot("with-pictures") { r in r.pictures = 3 }
+    shot("answer") { r in
+        seminar(r)
+        r.turns = [Turn(q: "Does it hold for everyone?", a: "No. **About 40%** say they get more done at home [10:12], but new staff do better with others around [10:12].", source: "Claude, from “Talk: working from home”")]
+    }
+}
+
+/// The box under the menu bar icon: a borderless window placed like a menu.
+final class Box: NSPanel {
+    private var corner = NSPoint.zero
+
+    convenience init(contentViewController host: NSViewController) {
+        self.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        self.contentViewController = host
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = true
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        animationBehavior = .utilityWindow
+    }
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { close() }
+    override func close() { if isVisible { super.close() } }
+
+    func drop(from icon: NSRect, on screen: NSScreen?) {
+        let right = (screen ?? .main)?.visibleFrame.maxX ?? icon.maxX
+        corner = NSPoint(x: min(icon.minX, right - frame.width - 8), y: icon.minY - 5)
+        pin()
+    }
+    /// Keeps the top edge in place when the content grows.
+    func pin() {
+        if frame.origin != NSPoint(x: corner.x, y: corner.y - frame.height) { setFrameTopLeftPoint(corner) }
+        invalidateShadow()
+    }
+}
+
+@main enum Main {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
+            return snapshots(to: CommandLine.arguments[i + 1])
+        }
+        let delegate = App()
+        app.delegate = delegate
+        app.run()
+    }
+}

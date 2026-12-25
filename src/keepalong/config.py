@@ -25,20 +25,32 @@ def _which(name: str, *extra: str) -> str:
     return name
 
 
+def agent_bin(name: str) -> str:
+    """Where an agent's command-line program is, or its bare name if this Mac has none."""
+    return _which(name, str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+
+
 @dataclass
 class Config:
     meetings_dir: str = str(Path.home() / "Meetings")
+    engine: str = "whisper"  # "apple": the speech models built into macOS 26; "whisper": the model below
     model: str = str(Path.home() / ".cache/whisper-models/ggml-large-v3-turbo-q5_0.bin")
     language: str = "auto"  # or a code/name: "fa", "French"; English-only (.en) models need "en"
+    detect_among: list = field(default_factory=list)  # limit "auto" to these codes, e.g. ["en", "fr"]; empty = all
+    usual_languages: list = field(default_factory=list)  # learned: heard in your recordings, so detected sooner
     notes_language: str = "English"  # any language name, or "same" as the recording
     threads: int = 4
     daemon_port: int = 8791  # local control API (127.0.0.1 only)
     whisper_server: str = _which("whisper-server", "/opt/homebrew/bin", "/usr/local/bin")
     capture_bin: str = str(SUPPORT / "bin/capture")
-    claude_bin: str = _which("claude", str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+    speech_bin: str = str(SUPPORT / "bin/speech")
+    claude_bin: str = agent_bin("claude")
+    codex_bin: str = agent_bin("codex")
+    agent: str = "auto"  # who answers questions: "claude", "codex", or "auto" (the notes provider)
     # Who writes notes, digests and talk boundaries: see providers.py.
     summary: dict = field(default_factory=lambda: {"provider": "auto", "model": None, "base_url": None})
-    auto_summarize: bool = True
+    # Write notes when a recording stops. None: not decided yet, so nothing is sent and the window asks once.
+    auto_summarize: bool | None = None
     # Sources: "mic" (default input), "system" (all Mac output via Core Audio tap),
     # or "device:<input name>", e.g. "device:BlackHole 2ch" for the BlackHole fallback.
     default_sources: list = field(default_factory=lambda: ["mic", "system"])
@@ -50,6 +62,14 @@ class Config:
     vad_ratio: float = 2.0  # speech = louder than noise floor x this
     vad_min_level: float = 60.0  # ... and louder than this RMS (16-bit)
     keep_audio: bool = False  # also save audio.wav per meeting
+    # Screen notes: a picture and its text, each time the screen changes during a recording.
+    record_video: bool = False  # also film the main display into video.mov
+    capture_screen: bool = False
+    screen_bin: str = str(SUPPORT / "bin/screen")
+    screen_every_s: float = 4.0
+    screen_exclude: list = field(default_factory=lambda: [  # apps whose windows are never captured
+        "local.keepalong.menubar", "com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7",
+        "com.bitwarden.desktop", "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal"])
     # Optional HTTP MCP endpoint (keepalong-mcp --http), off unless enabled.
     http_port: int = 8792
     http_allow_control: bool = False  # allow start/stop over HTTP
@@ -64,9 +84,17 @@ class Config:
     def whisper_socket(self) -> Path:
         return SUPPORT / "whisper.sock"
 
+    def find_agents(self) -> None:
+        """Look again for an agent that was installed, or moved, after its path was saved."""
+        for name in ("claude", "codex"):
+            if not Path(getattr(self, f"{name}_bin")).exists():
+                setattr(self, f"{name}_bin", agent_bin(name))
+
     def save(self) -> None:
         SUPPORT.mkdir(parents=True, exist_ok=True)
-        CONFIG_FILE.write_text(json.dumps(asdict(self), indent=2) + "\n")
+        tmp = CONFIG_FILE.with_name(f".{CONFIG_FILE.name}.tmp")  # never a half-written file: the recorder could not start
+        tmp.write_text(json.dumps(asdict(self), indent=2) + "\n")
+        tmp.replace(CONFIG_FILE)
 
 
 def load() -> Config:
@@ -82,4 +110,5 @@ def load() -> Config:
         cfg.meetings_dir = os.environ["KEEPALONG_MEETINGS"]
     if os.environ.get("KEEPALONG_PORT"):
         cfg.daemon_port = int(os.environ["KEEPALONG_PORT"])
+    cfg.find_agents()
     return cfg

@@ -1,0 +1,525 @@
+// The window under the menu bar icon.
+import SwiftUI
+
+/// The background of a Mac menu. Pictures for the docs are drawn off screen, where it needs a plain colour.
+struct MenuBackground: NSViewRepresentable {
+    static var plain = false
+    var radius: CGFloat = 13
+
+    func makeNSView(context: Context) -> NSView {
+        if Self.plain {
+            let box = NSBox()
+            box.boxType = .custom
+            box.cornerRadius = radius
+            box.fillColor = .windowBackgroundColor
+            box.borderColor = .separatorColor
+            return box
+        }
+        let v = NSVisualEffectView()
+        v.material = .menu
+        v.state = .active
+        let side = radius * 2 + 1
+        let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        mask.resizingMode = .stretch
+        v.maskImage = mask
+        return v
+    }
+    func updateNSView(_ v: NSView, context: Context) {}
+}
+
+extension Color {
+    /// The green of the logo; lighter on a dark window.
+    static let brand = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.42, green: 0.78, blue: 0.68, alpha: 1)
+            : NSColor(srgbRed: 0.09, green: 0.35, blue: 0.30, alpha: 1)
+    })
+    /// The chosen half of a switch: white, or a lighter grey on a dark window.
+    static let raised = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : .white
+    })
+    /// Under the pointer, behind white text.
+    static let lit = Color(red: 0.12, green: 0.43, blue: 0.37)
+}
+
+/// A menu item: plain text that lights up under the pointer.
+struct Row: ButtonStyle {
+    var badge = false
+    func makeBody(configuration c: Configuration) -> some View { Item(c: c, badge: badge) }
+
+    struct Item: View {
+        let c: Configuration
+        let badge: Bool
+        @State private var over = false
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            let lit = enabled && (over || c.isPressed)
+            c.label.lineLimit(1).labelStyle(Icon(badge: badge, lit: lit, enabled: enabled))
+                .foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .frame(maxWidth: .infinity, minHeight: badge ? 34 : 27, alignment: .leading)
+                .padding(.horizontal, 9)
+                .background(lit ? Color.lit : .clear, in: .rect(cornerRadius: 8))
+                .contentShape(.rect).onHover { over = $0 }
+        }
+    }
+}
+
+/// An icon in a column of its own, so the names of all rows line up. The ways to record have theirs on a disc.
+struct Icon: LabelStyle {
+    var badge = false, lit = false, enabled = true
+    func makeBody(configuration c: Configuration) -> some View {
+        HStack(spacing: badge ? 10 : 8) {
+            if badge {
+                c.icon.font(.system(size: 12, weight: .medium)).foregroundStyle(lit ? .white : .brand)
+                    .frame(width: 26, height: 26)
+                    .background(lit ? Color.white.opacity(0.18) : Color.brand.opacity(0.13), in: .circle)
+                    .opacity(enabled ? 1 : 0.5)
+                c.title.fontWeight(.medium)
+            } else {
+                c.icon.font(.system(size: 12.5)).foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary)).frame(width: 18)
+                c.title
+            }
+        }
+    }
+}
+
+/// One of the small buttons that share a line.
+struct Tile: ButtonStyle {
+    func makeBody(configuration c: Configuration) -> some View { Item(c: c) }
+    struct Item: View {
+        let c: Configuration
+        @State private var over = false
+        var body: some View {
+            let lit = over || c.isPressed
+            HStack(spacing: 5) { c.label }.lineLimit(1).labelStyle(Close()).font(.system(size: 12))
+                .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .frame(maxWidth: .infinity, minHeight: 27)
+                .background(lit ? AnyShapeStyle(Color.lit) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .rect(cornerRadius: 8))
+                .contentShape(.rect).onHover { over = $0 }
+        }
+    }
+}
+
+/// Icon and name close together.
+struct Close: LabelStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        HStack(spacing: 5) { c.icon.font(.system(size: 11)).opacity(0.75); c.title }
+    }
+}
+
+/// A group of its own.
+struct Card: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(6)
+            .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 11))
+            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.07)) }
+            .padding(.top, 8)
+    }
+}
+
+/// Settings, in the corner of the window.
+struct Gear: ButtonStyle {
+    func makeBody(configuration c: Configuration) -> some View { Item(c: c) }
+    struct Item: View {
+        let c: Configuration
+        @State private var over = false
+        var body: some View {
+            c.label.font(.system(size: 14)).foregroundStyle(over ? .primary : .secondary).frame(width: 30, height: 30)
+                .background(.quaternary.opacity(over || c.isPressed ? 0.8 : 0), in: .circle).contentShape(.circle).onHover { over = $0 }
+        }
+    }
+}
+
+/// The one button that matters while recording.
+struct Stop: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.labelStyle(Close()).fontWeight(.semibold).foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .background(Color(red: 0.82, green: 0.18, blue: 0.16).opacity(!enabled ? 0.5 : c.isPressed ? 0.8 : 1), in: .rect(cornerRadius: 9))
+            .contentShape(.rect)
+    }
+}
+
+struct Panel: View {
+    @ObservedObject var r: Recorder
+    var close: () -> Void = {}
+    @State private var question = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if !r.running {
+                Button { Task { await r.startService() } } label: { Label("Start the Recorder", systemImage: "power") }.buttonStyle(Row(badge: true)).disabled(r.busy != nil)
+                notices
+            } else {
+                actions
+                notices
+                if r.current != nil { recording }
+                ai
+                if !r.recording { responsibly }
+            }
+        }
+        .padding(8)
+        .frame(width: 312)
+        .background(MenuBackground())
+        .font(.system(size: 13))
+    }
+
+    /// What was recorded: the live recording, or the one chosen here, and its files.
+    var recording: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if r.recording { if !r.lines.isEmpty { transcript } } else if !r.recent.isEmpty { choosing }
+            let notes = r.hasNotes && !r.recording, pictures = r.pictures > 0
+            VStack(spacing: 5) {  // four of them need two lines
+                HStack(spacing: 5) {
+                    if notes { Button { r.read(.notes); close() } label: { Label("Notes", systemImage: "note.text") }.help("Read the written notes") }
+                    Button { r.read(.transcript); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
+                        .help(r.recording ? "Watch the words appear" : "Read what was said")
+                    if pictures, !notes { pictureTile }
+                    if !(notes && pictures) { folderTile }
+                }
+                if notes, pictures { HStack(spacing: 5) { pictureTile; folderTile } }
+            }.buttonStyle(Tile()).padding(.top, 4)
+            if !r.recording, !r.hasNotes, let name = r.askNotes {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Let \(name) write notes when a recording stops? The text is sent to \(name).").fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 12) {
+                        Button("Always") { Task { await r.setNotes(true) } }
+                        Button("Not Now") { Task { await r.setNotes(false) } }
+                    }.buttonStyle(.plain).foregroundStyle(Color.brand).fontWeight(.semibold)
+                }.font(.system(size: 11)).foregroundStyle(.secondary).disabled(r.busy != nil).padding(.horizontal, 5).padding(.top, 7)
+            }
+        }.modifier(Card())
+    }
+
+    var pictureTile: some View {
+        Button { r.read(.pictures); close() } label: { Label("Pictures", systemImage: "photo") }.help("See the screen notes: what was on your screen")
+    }
+    var folderTile: some View {
+        Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
+    }
+
+    static let legal = "https://github.com/vahid-ahmadi/keepalong/blob/main/LEGAL.md"
+
+    func point(_ icon: String, _ name: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Color.brand).frame(width: 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).fontWeight(.semibold).foregroundStyle(.primary)
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+
+    /// Everything an AI can do with it.
+    var ai: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Label(r.recording ? "Ask AI, live" : "Ask AI about this recording", systemImage: "sparkles")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.brand)
+                .padding(.leading, 4).padding(.top, 3).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+            asking
+            handoff
+        }.modifier(Card())
+    }
+
+    // MARK: parts
+
+    var header: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: Brand.logo).resizable().interpolation(.high).frame(width: 34, height: 34).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(r.recording ? r.title : "Keepalong").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Group {
+                    if r.recording {
+                        TimelineView(.periodic(from: .now, by: 1)) { t in
+                            Text("\(Text("●").foregroundStyle(.red)) Recording \(clock(r.started, t.date))\(r.video ? ", with video" : r.screenOn ? ", screen notes" : "")").monospacedDigit()
+                        }
+                    } else {
+                        Text(r.busy ?? (r.running ? "Ready" : "The recorder is off"))
+                    }
+                }.font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            more
+        }.padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 9)
+    }
+
+    var actions: some View {
+        VStack(spacing: 0) {
+            if r.recording {
+                Button { Task { await r.stop() } } label: { Label("Stop Recording", systemImage: "stop.fill") }.buttonStyle(Stop())
+            } else {
+                HStack(spacing: 2) {
+                    mode("Voice", "waveform", false)
+                    mode("Voice + Video", "video", true)
+                }.padding(2).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 9)).padding(.bottom, 5)
+                Group {
+                    Button { Task { await r.startCall() } } label: { Label("Record a Call", systemImage: "phone") }
+                    Button { Task { await r.startRoom() } } label: { Label("Record the Room", systemImage: "person.2") }
+                    Button { Task { await r.startWebinar() } } label: { Label("Record a Webinar", systemImage: "play.rectangle") }
+                }.buttonStyle(Row(badge: true))
+            }
+        }.disabled(r.busy != nil)
+    }
+
+    func mode(_ name: String, _ icon: String, _ video: Bool) -> some View {
+        let on = r.video == video
+        return Button { if !on { Task { await r.setVideo(video) } } } label: {
+            Label(name, systemImage: icon).labelStyle(Close()).font(.system(size: 12, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? AnyShapeStyle(Color.brand) : AnyShapeStyle(.secondary))
+                .frame(maxWidth: .infinity, minHeight: 25)
+                .background { if on { RoundedRectangle(cornerRadius: 7).fill(Color.raised).shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5) } }
+                .contentShape(.rect)
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Never in the way: a quiet last line that opens when it is clicked.
+    var responsibly: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { r.reading.toggle() } label: {
+                HStack(spacing: 5) {
+                    Text("Ask before you record")
+                    Image(systemName: r.reading ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold))
+                }.frame(maxWidth: .infinity, minHeight: 20).contentShape(.rect)
+            }.buttonStyle(.plain).accessibilityHint("Shows how to record responsibly")
+            if r.reading {
+                VStack(alignment: .leading, spacing: 9) {
+                    point("person.2", "Ask everyone first", "In some places, everyone must agree.")
+                    point("film", "Respect copyright", "No films, music, courses or online videos without permission.")
+                    point("lock", "Saved on your Mac", "Text goes to an AI only if you use one. Keepalong's contributors never receive anything.")
+                    point("person.badge.shield.checkmark", "You are responsible", "This is free software, provided as is. As far as the law allows, its contributors accept no liability.")
+                    Button("Legal and Privacy") { open(Self.legal) }.buttonStyle(.plain).foregroundStyle(Color.brand).fontWeight(.semibold).padding(.leading, 28)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(6).modifier(Card())
+            }
+        }
+        .font(.system(size: 11)).foregroundStyle(.secondary)
+        .padding(.top, 6).padding(.bottom, r.reading ? 6 : 0)
+    }
+
+    func toggle(_ name: String, _ on: Bool, _ path: String) -> some View {
+        Toggle(name, isOn: Binding(get: { on }, set: { new in Task { await r.send(path, ["on": new], "Saving…") } }))
+            .disabled(r.busy != nil)
+    }
+
+    /// A row that opens a submenu.
+    func submenu(_ name: String, _ icon: String) -> some View {
+        HStack(spacing: 6) {
+            Label(name, systemImage: icon).labelStyle(Icon()).truncationMode(.middle)  // a long title keeps its time at the end
+            Spacer()
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).opacity(0.6)
+        }
+    }
+
+    var languageMenu: some View {
+        let code = r.language == "auto" ? r.heard ?? "auto" : r.language
+        return Menu {
+            choice("auto", r.among.isEmpty ? "Detect Automatically"
+                : "Detect: " + r.among.map { r.languages[$0] ?? $0 }.joined(separator: ", "))
+            Menu("Only Detect These") {
+                if !r.among.isEmpty {
+                    Button("All Languages") { Task { await r.send("/among", ["languages": [String]()], "Saving…") } }
+                    Divider()
+                }
+                ForEach(r.languages.sorted { $0.value < $1.value }, id: \.key) { code, name in
+                    Toggle(name, isOn: Binding(get: { r.among.contains(code) }, set: { on in
+                        let new = on ? r.among + [code] : r.among.filter { $0 != code }
+                        Task { await r.send("/among", ["languages": new], "Saving…") }
+                    }))
+                }
+            }.disabled(r.englishOnly)
+            Divider()
+            ForEach(r.languages.sorted { $0.value < $1.value }, id: \.key) { choice($0.key, $0.value) }
+        } label: { Text("Language: \(code == "auto" ? "Automatic" : r.languages[code] ?? code)") }
+        .disabled(r.recording || r.busy != nil)
+    }
+
+    func choice(_ code: String, _ name: String) -> some View {
+        Button { Task { await r.send("/language", ["language": code], "Saving…") } } label: {
+            if code == r.language { Label(name, systemImage: "checkmark") } else { Text(name) }
+        }.disabled(r.englishOnly && code != "en")
+    }
+
+    @ViewBuilder var notices: some View {
+        if r.running, r.speechModel == "none", r.job == nil {
+            HStack(spacing: 10) {
+                Text("Choose a speech model to start:")
+                Button("190 MB") { Task { await r.send("/speech-model", ["model": "small"], "Saving…") } }
+                Button("574 MB, best") { Task { await r.send("/speech-model", ["model": "large"], "Saving…") } }
+            }.font(.system(size: 11)).buttonStyle(.link).padding(.horizontal, 9).padding(.top, 6)
+        }
+        ForEach([r.message, r.job].compactMap { $0 } + r.problems, id: \.self) { text in
+            Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .padding(.horizontal, 9).padding(.top, 6)
+        }
+    }
+
+    var transcript: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(r.lines.suffix(r.turns.isEmpty ? 4 : 2)) { l in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(l.time.prefix(5)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(Text(l.who).fontWeight(.semibold).foregroundStyle(l.who == "Mic" ? Color.primary : .brand))  \(l.text)")
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .padding(.leading, 9).padding(.trailing, 26).padding(.top, 4).padding(.bottom, 8)
+        .overlay(alignment: .topTrailing) { cross("Clear these lines. The transcript is kept.") { r.clearLines() } }
+    }
+
+    func cross(_ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.tertiary)
+                .frame(width: 24, height: 24).contentShape(.rect)
+        }.buttonStyle(.plain).padding(.trailing, 4).help(help).accessibilityLabel("Clear").accessibilityHint(help)
+    }
+
+    /// Which recording the question, the transcript and the agents are about.
+    var choosing: some View {
+        Menu {
+            ForEach(r.recent) { p in
+                Button { r.choose(p == r.recent.first ? nil : p) } label: {
+                    if p.id == (r.about ?? r.recent.first)?.id { Label(p.label, systemImage: "checkmark") } else { Text(p.label) }
+                }
+            }
+            Divider()
+            Button("All Recordings in Finder…") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
+        } label: { submenu((r.about ?? r.recent.first)?.label ?? "", "clock.arrow.circlepath") }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).help("Choose which recording to ask about or open")
+    }
+
+    var asking: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !r.turns.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(r.turns) { t in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(t.q).fontWeight(.semibold)
+                                    if let a = t.a {
+                                        Text((try? AttributedString(markdown: a, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(a))
+                                            .foregroundStyle(t.failed ? Color.red : .primary).lineSpacing(2)
+                                        if let s = t.source { Text(s).font(.system(size: 11)).foregroundStyle(.secondary) }
+                                    } else {
+                                        Text("Reading the transcript…").foregroundStyle(.secondary)
+                                    }
+                                }.id(t.id).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4).padding(.trailing, 22)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 210).fixedSize(horizontal: false, vertical: true)
+                    .overlay(alignment: .topTrailing) {
+                        cross("Clear the answers") { r.turns = [] }.offset(x: 5, y: -4)
+                    }
+                    .onChange(of: r.turns) { if let id = r.turns.last?.id { proxy.scrollTo(id, anchor: .top) } }
+                }
+            }
+            HStack(spacing: 2) {
+                TextField(r.listening ? "Listening…" : r.recording ? "Ask what they mean, or anything" : "Type a question",
+                          text: $question)
+                    .textFieldStyle(.plain).focused($typing).onSubmit(submit)
+                Button { Task { await r.converse() } } label: {
+                    Image(systemName: r.voice ? "stop.circle.fill" : "mic").font(.system(size: 13))
+                        .foregroundStyle(r.voice ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).frame(width: 24, height: 24).contentShape(.rect)
+                }.buttonStyle(.plain).help("Ask out loud").accessibilityLabel(r.voice ? "Stop listening" : "Ask out loud")
+                Button(action: submit) {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 17)).foregroundStyle(Color.brand)
+                        .frame(width: 24, height: 24).contentShape(.rect)
+                }.buttonStyle(.plain).disabled(question.isEmpty).opacity(question.isEmpty ? 0.35 : 1).accessibilityLabel("Ask")
+            }
+            .padding(.leading, 9).padding(.trailing, 3).frame(height: 30)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.75), in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(typing ? AnyShapeStyle(Color.brand.opacity(0.55)) : AnyShapeStyle(Color.primary.opacity(0.1))) }
+        }.padding(.bottom, 5)
+    }
+
+    func submit() {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        question = ""
+        Task { await r.ask(q) }
+    }
+
+    /// The same three ways for everyone. An agent this Mac does not have says where to get it.
+    var handoff: some View {
+        let verb = r.recording ? "Follow" : "Open"
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(r.recording ? "Or chat live in" : "Or open a full chat in")
+                .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 2)
+            HStack(spacing: 5) {
+                ForEach([("claude", "Claude", "asterisk"), ("codex", "Codex", "chevron.left.forwardslash.chevron.right")], id: \.0) { id, name, icon in
+                    Button {
+                        if r.hasApp(id) || r.commands[id] == true {
+                            Task { await r.openSession(id); if r.message == nil { close() } }
+                        } else { r.missing = r.missing == id ? nil : id }
+                    } label: { Label(name, systemImage: icon) }
+                        .help("\(verb) this recording in \(name)").accessibilityLabel("\(verb) in \(name)")
+                }
+                Button { Task { await r.copyPrompt(text: true) } } label: {
+                    Label(r.copied ? "Copied" : "Copy", systemImage: r.copied ? "checkmark" : "doc.on.doc")
+                }.help("Copy the transcript, to paste into any AI chat").accessibilityLabel(r.copied ? "Copied" : "Copy transcript for any AI chat")
+            }.buttonStyle(Tile())
+            if r.copied { Text("Now paste it into any AI chat.").font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 4) }
+            if let id = r.missing {
+                let name = id == "claude" ? "Claude" : "Codex"
+                HStack(spacing: 8) {
+                    Text("\(name) is not on this Mac yet.")
+                    Button("Get \(name)") { open(id == "claude" ? "https://claude.ai/download" : "https://openai.com/codex/") }.buttonStyle(.link)
+                }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 4)
+            }
+        }
+    }
+
+    func open(_ page: String) {
+        if let url = URL(string: page) { NSWorkspace.shared.open(url) }
+        close()
+    }
+
+    /// Everything that is not needed at a glance.
+    var more: some View {
+        Menu {
+            if r.running {
+                languageMenu
+                Picker("Speech Model", selection: Binding(get: { r.speechModel }, set: { m in
+                    Task { await r.send("/speech-model", ["model": m], "Saving…"); r.languages = [:]; await r.refresh() }
+                })) {
+                    if r.appleSpeech { Text("Built into macOS (33 languages)").tag("apple") }
+                    Text("Whisper Small, 190 MB (100 languages)").tag("small")
+                    Text("Whisper Large, 574 MB (100 languages, best accuracy)").tag("large")
+                    if r.speechModel == "none" { Text("None yet").tag("none") }
+                    if r.speechModel == "other" { Text("Your own Whisper model").tag("other") }
+                }.disabled(r.recording || r.busy != nil)
+                toggle("Screen Notes", r.screenOn, "/screen")
+                toggle("Save Audio", r.keepAudio, "/keep-audio")
+                Menu("AI") {
+                Picker("Answers From", selection: Binding(get: { r.agent }, set: { a in
+                    Task { await r.send("/agent", ["agent": a], "Saving…") }
+                })) {
+                    Text("Automatic").tag("auto")
+                    Text("Claude").tag("claude")
+                    Text("Codex").tag("codex")
+                }.pickerStyle(.inline)
+                Divider()
+                toggle("Write Notes Automatically", r.autoNotes, "/auto-notes")
+                }
+                Divider()
+                Button("Change Recordings Folder…") { close(); Task { await r.chooseFolder() } }.disabled(r.recording)
+                Divider()
+            }
+            if Installer.shipped { Button("Check for Updates…") { close(); Task { await Installer.update(r) } }.disabled(r.recording) }
+            Button("Legal and Privacy") { open(Self.legal) }
+            Divider()
+            Button("Quit Keepalong") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        } label: { Image(systemName: "gearshape").accessibilityLabel("Settings") }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Gear()).fixedSize().help("Settings")
+    }
+}

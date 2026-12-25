@@ -3,6 +3,7 @@
 config.json:  "summary": {"provider": "auto", "model": null, "base_url": null}
 
   claude-cli  headless Claude Code (`claude -p`), uses your Claude login, no key needed
+  codex-cli   headless Codex (`codex exec`), uses your ChatGPT login, no key needed
   anthropic   Anthropic API      key: ANTHROPIC_API_KEY or `keepalong key set anthropic`
   openai      OpenAI API, or any OpenAI-compatible server via base_url
                                  key: OPENAI_API_KEY or `keepalong key set openai`
@@ -24,6 +25,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -68,13 +70,36 @@ def resolve(cfg: Config) -> tuple[str, str | None, str | None]:
     return name, s.get("model") or DEFAULT_MODELS.get(name), s.get("base_url")
 
 
+def automatic(cfg: Config) -> bool:
+    """Whether notes are written without being asked for. A model on this Mac sends nothing, so it needs no yes."""
+    return resolve(cfg)[0] == "ollama" if cfg.auto_summarize is None else cfg.auto_summarize
+
+
 def available(cfg: Config) -> bool:
     return resolve(cfg)[0] != "none"
 
 
-def complete(cfg: Config, prompt: str, timeout: int = 600) -> str:
-    """Run one prompt through the configured provider and return the text."""
+def _run(who: str, cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    except FileNotFoundError:
+        raise NoProvider(f"{who} is not installed for the terminal on this Mac. Install it, or choose another AI in "
+                         "Settings > Answers From.") from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{who} took too long to answer. Try again.") from None
+
+
+def _failed(who: str, program: str, r: subprocess.CompletedProcess) -> RuntimeError:
+    said = (r.stderr.strip() or r.stdout.strip())[-300:]
+    return RuntimeError(f"{who} could not answer. If you are signed out, open Terminal, run {Path(program).name} and "
+                        f"sign in, then try again." + (f" It said: {said}" if said else ""))
+
+
+def complete(cfg: Config, prompt: str, timeout: int = 600, provider: str | None = None) -> str:
+    """Run one prompt through the configured provider (or the given one) and return the text."""
     name, model, base_url = resolve(cfg)
+    if provider and provider != name:
+        name, model, base_url = provider, DEFAULT_MODELS.get(provider), None
     if name == "none":
         raise NoProvider("No summary provider configured (summary.provider is 'none').")
     if name == "claude-cli":
@@ -82,10 +107,22 @@ def complete(cfg: Config, prompt: str, timeout: int = 600) -> str:
                "--tools", "", "--strict-mcp-config", "--no-session-persistence",
                "--setting-sources", "project", "--system-prompt", SYSTEM]
         SUPPORT.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=SUPPORT)
+        r = _run("Claude Code", cmd, input=prompt, timeout=timeout, cwd=SUPPORT)
         if r.returncode != 0 or not r.stdout.strip():
-            raise RuntimeError(f"claude -p failed ({r.returncode}): {r.stderr.strip()[:400]}")
+            raise _failed("Claude Code", cfg.claude_bin, r)
         return r.stdout.strip()
+    if name == "codex-cli":
+        SUPPORT.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as tmp:  # an empty folder: nothing to read but the prompt
+            reply = Path(tmp) / "reply.txt"
+            cmd = [cfg.codex_bin, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
+                   "--ignore-user-config", "--disable", "shell_tool", "-c", 'web_search="disabled"',
+                   *(["-m", model] if model else []), "-C", tmp, "-o", str(reply), "-"]
+            r = _run("Codex", cmd, input=f"{SYSTEM}\n\n{prompt}", timeout=timeout)
+            text = reply.read_text().strip() if reply.exists() else ""
+        if r.returncode != 0 or not text:
+            raise _failed("Codex", cfg.codex_bin, r)
+        return text
     if name == "anthropic":
         body = {"model": model, "max_tokens": 8000, "system": SYSTEM,
                 "messages": [{"role": "user", "content": prompt}]}

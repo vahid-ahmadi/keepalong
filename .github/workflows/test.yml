@@ -7,11 +7,30 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest -q
-      - run: swiftc -O -o /tmp/capture capture/capture.swift
-      - run: swiftc -O -o /tmp/menubar menubar/main.swift
-      - run: bash -n install.sh
+      - run: bash -n install.sh get.sh packaging/build.sh packaging/setup.sh packaging/check.sh
+      - run: packaging/build.sh "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keepalong
+          path: ${{ runner.temp }}/release/Keepalong.zip
+          retention-days: 7
+  # The same finished app on each macOS that GitHub has.
+  runs-on-macos:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]  # the last one is macOS 27
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Keepalong
+      - run: packaging/check.sh Keepalong.zip

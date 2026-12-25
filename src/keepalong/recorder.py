@@ -3,17 +3,23 @@ in time order by one shared whisper-server, and handed to a Router that files
 each line: MeetingRouter (one folder) or ConferenceRouter (by programme)."""
 from __future__ import annotations
 
+import json
 import queue
 import subprocess
 import threading
 import time
 import wave
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import languages, storage
 from .config import SUPPORT, Config
-from .transcribe import RATE, Cleaner, Segmenter, Whisper
+from .transcribe import FRAME, RATE, Cleaner, Segmenter, Whisper
+
+PROBE_S = (2.5, 5.0, 9.0)  # until the language is known, listen in on a long utterance after this much speech
+MAC_LANGUAGES = languages.of_this_mac()
+CORRECT_S = 120  # lines this recent are rewritten if they turn out to be in another language
 
 
 class MeetingRouter:
@@ -24,8 +30,20 @@ class MeetingRouter:
         self.lock = threading.Lock()
 
     def write(self, when: datetime, line: str):
-        with self.lock, (self.folder / "transcript.txt").open("a") as f:
-            f.write(line)
+        with self.lock:
+            try:
+                f = (self.folder / "transcript.txt").open("a")
+            except FileNotFoundError:  # the folder was renamed or moved meanwhile: carry on under its first name
+                self.folder.mkdir(parents=True, exist_ok=True)
+                f = (self.folder / "transcript.txt").open("a")
+            with f:
+                f.write(line)
+
+    def correct(self, when: datetime, old: str, new: str):
+        """Replace a line; an empty old one is inserted, an empty new one removed."""
+        with self.lock:
+            p = self.folder / "transcript.txt"
+            storage.write_atomic(p, storage.corrected(p.read_text(), old, new))
 
     def finish(self):
         storage.update_meta(self.folder, end=datetime.now().isoformat(timespec="seconds"))
@@ -44,6 +62,9 @@ class ConferenceRouter:
 
     def write(self, when: datetime, line: str):
         self.conf.append(when, line)
+
+    def correct(self, when: datetime, old: str, new: str):
+        self.conf.correct(when, old, new)
 
     def finish(self):
         pass
@@ -65,23 +86,37 @@ class Recording:
         self.sources = sources
         self.log = log
         self.language = languages.normalize(language or cfg.language)
-        self.tracker = languages.Tracker()
+        self.tracker = languages.Tracker([*cfg.usual_languages, *MAC_LANGUAGES], cfg.detect_among)
+        self.recent: deque = deque()  # (when, label, pcm, line, language) that may still need correcting
+        self.heard: set[str] = set()  # languages with a clear sentence
         self.started = datetime.now()
         self.jobs: queue.Queue = queue.Queue()
         self.cleaner = Cleaner()
         self.procs: dict[str, subprocess.Popen] = {}
         self.errors: dict[str, str] = {}
+        self.error: str | None = None  # the files can't be written
+        self.audio_lost = False
         self.threads: list[threading.Thread] = []
         self.write_lock = threading.Lock()
         self.stopping = False
         self.wavs: dict[str, wave.Wave_write] = {}
         self.signal: dict[str, dict] = {}
+        self.screen: subprocess.Popen | None = None
+        self.screen_error: str | None = None
+        self.screen_count = 0
+        self.film: subprocess.Popen | None = None
+        self.film_path: Path | None = None
+        self.film_reader: threading.Thread | None = None
+        self.film_start: float | None = None  # epoch seconds of its first picture
+        self.film_error: str | None = None
+        self.film_hides = False  # a paid streaming service is on screen
+        self.mic_start: float | None = None
 
     # ------------------------------------------------------------ lifecycle
 
     def start(self):
         languages.check(self.cfg.model, self.language)
-        self.whisper.ensure()
+        self.whisper.ensure(self.language)
         worker = threading.Thread(target=self._worker, daemon=True)
         worker.start()
         self.worker = worker
@@ -89,10 +124,17 @@ class Recording:
             t = threading.Thread(target=self._capture, args=(src,), daemon=True)
             t.start()
             self.threads.append(t)
+        if self.cfg.capture_screen and not any(s.startswith("file:") for s in self.sources):
+            self.set_screen(True)
+        if self.filming:
+            self._start_film()
         self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})")
 
     def stop(self):
         self.stopping = True
+        self.set_screen(False)
+        if self.film and self.film.poll() is None:
+            self.film.terminate()  # it closes its file by itself
         for p in self.procs.values():
             if p.poll() is None:
                 p.terminate()
@@ -100,14 +142,31 @@ class Recording:
             t.join(10)
         self.jobs.put(None)
         self.worker.join(600)  # let queued utterances finish
-        for w in self.wavs.values():
-            w.close()
-        self.marker("Stopped")
-        self.router.finish()
+        # Each step on its own: a full disk or a missing folder must not leave the rest undone.
+        for step in (*(w.close for w in self.wavs.values()), self._finish_film, self._shrink_audio,
+                     lambda: self.marker("Stopped"), self.router.finish):
+            try:
+                step()
+            except Exception as e:
+                self.log(f"stop: {e}")
+
+    def _audio(self, src: str) -> Path:
+        """The sound file of a source. A conference is recorded in parts, so there each part has its own."""
+        part = f"-{self.started:%Y-%m-%d-%H%M%S}" if isinstance(self.router, ConferenceRouter) else ""
+        return self.folder / f"audio-{src.split(':')[0]}{part}.wav"
+
+    def _write(self, when: datetime, line: str):
+        try:
+            self.router.write(when, line)
+            if self.error and not self.audio_lost:
+                self.error = None  # it works again
+        except OSError as e:
+            self.error = f"The transcript can't be saved in {self.folder}: {e.strerror or e}. Stop, then check the folder and the disk."
+            self.log(f"lost a line: {e}")
 
     def label(self, src: str) -> str:
         kind = src.split(":")[0]
-        if kind == "file":
+        if kind == "file" or self.sources == ["system"]:  # a video or podcast, not a call
             return "Audio"
         return self.cfg.labels.get(kind, kind.capitalize())
 
@@ -115,7 +174,7 @@ class Recording:
         if getattr(self, "file_start", None) and isinstance(self.router, ConferenceRouter):
             return  # an imported file: the programme times, not "now", matter
         now = datetime.now()
-        self.router.write(now, f"=== {text} {now:%Y-%m-%d %H:%M:%S} ===\n")
+        self._write(now, f"=== {text} {now:%Y-%m-%d %H:%M:%S} ===\n")
 
     # ------------------------------------------------------------ capture
 
@@ -133,10 +192,13 @@ class Recording:
             return self._capture_file(src[5:])
         label = self.label(src)
         self.signal[src] = {"bytes": 0, "last_sound": None, "restarts": 0}
-        if self.cfg.keep_audio:
-            w = wave.open(str(self.folder / f"audio-{src.split(':')[0]}.wav"), "wb")
-            w.setnchannels(1), w.setsampwidth(2), w.setframerate(RATE)
-            self.wavs[src] = w
+        if self.cfg.keep_audio or (self.filming and src != "system"):  # the film needs the microphone too
+            try:
+                w = wave.open(str(self._audio(src)), "wb")
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(RATE)
+                self.wavs[src] = w
+            except OSError as e:
+                self.error = f"The audio can't be saved in {self.folder}: {e.strerror or e}."
         while not self.stopping:
             try:
                 proc = subprocess.Popen(self._cmd(src), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -183,18 +245,31 @@ class Recording:
         seg = self._segmenter()
         t0 = t0 or datetime.now()
         info = self.signal.get(src)
+        probes = 0
         while True:
             data = stream.read(3200)  # 100 ms
             if not data:
                 break
+            if realtime and src != "system" and self.mic_start is None:
+                self.mic_start = time.time() - 0.1
             if info is not None:
                 info["bytes"] += len(data)
                 if any(data):  # denied permission gives pure zeros
                     info["last_sound"] = time.time()
-            if src in self.wavs:
-                self.wavs[src].writeframes(data)
+            if src in self.wavs and not self.audio_lost:
+                try:
+                    self.wavs[src].writeframes(data)
+                except OSError as e:
+                    self.audio_lost = True
+                    self.error = f"The audio can't be saved in {self.folder}: {e.strerror or e}."
+                    self.log(f"[{src}] {self.error}")
             for offset, pcm in seg.feed(data):
                 self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
+                probes = 0
+            if realtime and self.language == languages.AUTO and not self.tracker.sure and probes < len(PROBE_S) \
+                    and seg.speech * FRAME / RATE >= PROBE_S[probes]:
+                probes += 1
+                self.jobs.put((None, label, b"".join(seg.cur)))
         for offset, pcm in seg.flush():
             self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
 
@@ -206,6 +281,134 @@ class Recording:
                 if not line.startswith("capture:"):
                     self.errors[src] = line
 
+    # ------------------------------------------------------------ screen
+
+    def screen_dir(self) -> Path:
+        if isinstance(self.router, ConferenceRouter):
+            return self.folder / "Screen" / f"{datetime.now():%Y-%m-%d}"
+        return self.folder
+
+    def set_screen(self, on: bool):
+        """Start or stop screen notes; can be switched during a recording."""
+        if self.screen and self.screen.poll() is None:
+            if on:
+                return
+            self.screen.terminate()
+        self.screen = self.screen_error = None
+        if not on:
+            return
+        folder = self.screen_dir()
+        (folder / "screens").mkdir(parents=True, exist_ok=True)
+        cmd = [self.cfg.screen_bin, "watch", "--dir", str(folder / "screens"), "--every", str(self.cfg.screen_every_s)]
+        for app in self.cfg.screen_exclude:
+            cmd += ["--exclude", app]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError as e:
+            self.screen_error = f"could not start: {e}"
+            return
+        self.screen = proc
+        threading.Thread(target=self._screen, args=(proc, folder), daemon=True).start()
+
+    def _screen(self, proc, folder: Path):
+        for raw in proc.stdout:
+            try:
+                self.add_screen(folder, json.loads(raw))
+            except (ValueError, KeyError, OSError) as e:
+                self.log(f"[screen] {e}")
+        error = proc.stderr.read().strip()
+        if error and self.screen is proc:
+            self.screen_error = error.splitlines()[-1]
+            self.log(f"[screen] {self.screen_error}")
+
+    def add_screen(self, folder: Path, shot: dict):
+        where = " - ".join(x for x in (shot["app"], shot["window"]) if x)
+        line = f"[{shot['time'][11:19]}] {where} (screens/{shot['file']}): {shot['text'][:3000]}"
+        with (folder / "screen.txt").open("a") as f:
+            f.write(" ".join(line.split()) + "\n")
+        self.screen_count += 1
+
+    # ------------------------------------------------------------ video
+
+    @property
+    def filming(self) -> bool:
+        return self.cfg.record_video and not any(s.startswith("file:") for s in self.sources)
+
+    def _start_film(self):
+        """Film the main display into video.mov. If that fails, the recording goes on without a picture."""
+        name = "video.mov"
+        if isinstance(self.router, ConferenceRouter):
+            name = f"video-{self.started:%Y-%m-%d-%H%M%S}.mov"
+        self.film_path = self.folder / name
+        cmd = [self.cfg.screen_bin, "video", "--out", str(self.film_path)]
+        if "system" in self.sources:
+            cmd.append("--audio")
+        for app in self.cfg.screen_exclude:
+            cmd += ["--exclude", app]
+        try:
+            self.film = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError as e:
+            self.film_error = f"could not start: {e}"
+            return
+        self.film_reader = threading.Thread(target=self._film_output, args=(self.film,), daemon=True)
+        self.film_reader.start()
+
+    def _film_output(self, proc):
+        for line in proc.stdout:
+            if line.startswith("started "):
+                self.film_start = float(line.split()[1])
+            elif line.startswith("protected "):
+                self.film_hides = line.split()[1] == "on"
+                self.log(f"[video] {line.strip()}")
+        if error := proc.stderr.read().strip():
+            self.film_error = error.splitlines()[-1]
+            self.log(f"[video] {self.film_error}")
+
+    def _finish_film(self):
+        """Wait for the film and add the microphone to it. The microphone file is dropped only when audio is
+        not saved and the whole film has it: if the film failed or ended early, the voice is kept."""
+        if not self.film:
+            return
+        try:
+            self.film.wait(60)
+        except subprocess.TimeoutExpired:
+            self.film.kill()
+            self.film.wait()
+            self.film_error = "the video did not close properly"
+        self.film_reader.join(5)  # so its first-picture time and its last message are known
+        if self.film_start is None and not self.film_reader.is_alive():
+            self.film_path.unlink(missing_ok=True)  # stopped before the first picture: there is nothing in it
+        mic = next((s for s in self.wavs if s != "system"), None)
+        if not (mic and self.film_start and self.mic_start and self.film_path.exists()):
+            return
+        joined = self.film_path.with_name(f".{self.film_path.name}")
+        joined.unlink(missing_ok=True)
+        r = subprocess.run([self.cfg.screen_bin, "join", "--video", str(self.film_path), "--mic", str(self._audio(mic)),
+                            "--offset", f"{self.mic_start - self.film_start:.3f}", "--out", str(joined)],
+                           capture_output=True, text=True)
+        if r.returncode or not joined.exists() or not joined.stat().st_size:  # keep both files, so nothing is lost
+            self.log(f"[video] {r.stderr.strip()}")
+            joined.unlink(missing_ok=True)
+            return
+        joined.replace(self.film_path)
+        if not self.cfg.keep_audio and self.film.returncode == 0 and not self.film_error:
+            self._audio(mic).unlink(missing_ok=True)
+
+    def _shrink_audio(self):
+        """Saved audio is written as WAV, which survives a crash, then kept as M4A: about an eighth of the size."""
+        for src in self.wavs:
+            wav = self._audio(src)
+            if not wav.exists():
+                continue
+            small = wav.with_suffix(".m4a")
+            r = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "32000", str(wav), str(small)],
+                               capture_output=True, text=True)
+            if r.returncode == 0 and small.exists() and small.stat().st_size:
+                wav.unlink()
+            else:
+                small.unlink(missing_ok=True)
+                self.log(f"[audio] kept {wav.name}: {r.stderr.strip()}")
+
     # ------------------------------------------------------------ transcription
 
     def _worker(self):
@@ -214,15 +417,50 @@ class Recording:
             if job is None:
                 return
             when, label, pcm = job
+            before = self.tracker.current
             try:
-                text = self.whisper.transcribe(pcm, self.language, self.tracker)
+                if when is None:  # a probe: only its language counts
+                    if not self.tracker.sure:
+                        self.whisper.identify(pcm, self.language, self.tracker)
+                    self._correct(before)
+                    continue
+                text, used, clear = self.whisper.identify(pcm, self.language, self.tracker)
             except Exception as e:  # keep recording even if one chunk fails
                 self.log(f"transcribe error: {e}")
                 continue
             kept = self.cleaner.sentences(text)
             if kept:
                 line = f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n"
-                self.router.write(when, line)
+                self._write(when, line)
+            if self.language == languages.AUTO:
+                if clear:
+                    self.heard.add(used)
+                else:
+                    self.recent.append((when, label, pcm, line if kept else "", used))
+                while self.recent and (when - self.recent[0][0]).total_seconds() > CORRECT_S:
+                    self.recent.popleft()
+                try:
+                    self._correct(before)
+                except Exception as e:
+                    self.log(f"correction error: {e}")
+
+    def _correct(self, before: str | None):
+        """The language just became clear: redo the recent unclear lines that were written in another one."""
+        now = self.tracker.current
+        if now == before or not now:
+            return
+        redo, self.recent = [r for r in self.recent if r[4] != now], deque(r for r in self.recent if r[4] == now)
+        cleaner = Cleaner()
+        for when, label, pcm, old, _ in redo:
+            kept = cleaner.sentences(self.whisper.transcribe(pcm, now))
+            new = f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n" if kept else ""
+            if new != old:
+                try:
+                    self.router.correct(when, old, new)
+                except OSError as e:
+                    self.log(f"correction not saved: {e}")
+        if redo:
+            self.log(f"language is {languages.name(now)}: checked {len(redo)} earlier lines again")
 
     def _source_state(self, src: str) -> str:
         if src in self.errors:
@@ -233,16 +471,25 @@ class Recording:
         if not info["bytes"]:
             return "starting (no audio yet)"
         quiet = time.time() - (info["last_sound"] or self.started.timestamp())
-        if quiet > 30:
-            hint = " (check System Audio Recording / Microphone permission)" if info["last_sound"] is None else ""
-            return f"no signal for {int(quiet)} s{hint}"
-        return "ok"
+        if quiet <= 30:
+            return "ok"
+        if info["last_sound"] is not None:  # the Mac playing nothing is no fault; a microphone gone silent is
+            return "ok" if src == "system" else f"no signal for {int(quiet)} s"
+        if src == "system":
+            return (f'no signal for {int(quiet)} s. If something is playing, allow "capture" in System Settings > '
+                    "Privacy & Security > Screen & System Audio Recording")
+        return f'no signal for {int(quiet)} s. Allow "capture" in System Settings > Privacy & Security > Microphone'
 
     def status(self) -> dict:
         return {
             **self.router.info(self.cfg.meetings),
             "started": self.started.isoformat(timespec="seconds"),
+            "error": self.error,
             "sources": {s: self._source_state(s) for s in self.sources},
+            "screen": {"on": bool(self.screen and self.screen.poll() is None), "count": self.screen_count,
+                       "error": self.screen_error},
+            "video": {"on": bool(self.film and self.film.poll() is None), "error": self.film_error,
+                      "protected": self.film_hides},
             "language": self.language,
             "detected_language": self.tracker.current,
             "queued_utterances": self.jobs.qsize(),

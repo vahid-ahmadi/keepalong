@@ -38,12 +38,14 @@ def new_meeting(root: Path, title: str | None, when: datetime | None = None, **m
 
 
 def read_meta(folder: Path) -> dict:
-    p = folder / "meta.json"
-    return json.loads(p.read_text()) if p.exists() else {"title": folder.name}
+    try:
+        return json.loads((folder / "meta.json").read_text())
+    except (OSError, ValueError):  # none, or one damaged by a crash: the folder still lists and opens
+        return {"title": folder.name}
 
 
 def write_meta(folder: Path, meta: dict) -> None:
-    (folder / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
+    write_atomic(folder / "meta.json", json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
 
 
 def update_meta(folder: Path, **changes) -> dict:
@@ -100,13 +102,33 @@ def find(root: Path, ref: str | None) -> Path | None:
     items = meetings(root)
     if not items:
         return None
-    if not ref:
-        return items[0]
+    if not ref:  # an empty one only if there is nothing else
+        return next((p for p in items if any(LINE.match(l) for l in lines(p))), items[0])
     for p in items:
         if ident(root, p) == ref or p.name == ref:
             return p
     hits = [p for p in items if ref.lower() in ident(root, p).lower()]
     return hits[0] if hits else None
+
+
+def write_atomic(p: Path, text: str) -> None:
+    tmp = p.with_name(f".{p.name}.tmp")
+    tmp.write_text(text)
+    tmp.replace(p)
+
+
+def corrected(text: str, old: str, new: str) -> str:
+    """text with line `old` replaced by `new` (either can be empty: insert by its time, or remove)."""
+    if old:
+        i = text.rfind(old)
+        return text if i < 0 else text[:i] + new + text[i + len(old):]
+    if not new:
+        return text
+    rows, stamp = text.splitlines(keepends=True), new[:10]
+    i = len(rows)
+    while i and LINE.match(rows[i - 1].rstrip("\n")) and rows[i - 1][:10] > stamp:
+        i -= 1
+    return "".join([*rows[:i], new, *rows[i:]])
 
 
 def lines(folder: Path) -> list[str]:

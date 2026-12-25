@@ -1,0 +1,287 @@
+"""What a user can run into: a missing agent, a folder that goes away, a film that fails, an old config.
+Nothing here records: the microphone and the screen are shell scripts, and Whisper is a stub."""
+import json
+import os
+import time
+
+import pytest
+
+from keepalong import agents, conference, providers, storage
+from keepalong import config as settings
+from keepalong.config import Config
+from keepalong.daemon import Daemon
+from keepalong.recorder import ConferenceRouter, MeetingRouter, Recording
+
+WORDS = ["Rents rose in the north.", "The budget has eight lines.", "Trains run late on Monday.",
+         "Nobody answered the survey.", "Paint the fence green first.", "Whales sing below the ice."]
+
+
+class Whisper:
+    """Says the next invented sentence for each piece of sound."""
+    def __init__(self):
+        self.said = 0
+
+    def ensure(self, language=None):
+        pass
+
+    def stop(self):
+        pass
+
+    def identify(self, pcm, language, tracker=None):
+        self.said += 1
+        return WORDS[(self.said - 1) % len(WORDS)], "en", True
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.config.SUPPORT", tmp_path / "s")
+    monkeypatch.setattr("keepalong.config.CONFIG_FILE", tmp_path / "s/config.json")
+    monkeypatch.setattr("keepalong.daemon.LOG_DIR", tmp_path / "log")
+    monkeypatch.setattr(conference, "REGISTRY", tmp_path / "conferences.json")
+    monkeypatch.setattr("keepalong.config.agent_bin", lambda name: name)  # never the agents on this Mac
+
+    def no_ai(*a, **k):
+        raise AssertionError("a test tried to call a real AI")
+    monkeypatch.setattr(providers, "complete", no_ai)
+    mic = tmp_path / "capture"  # two seconds of loud noise, then silence until it is stopped
+    mic.write_text("#!/bin/sh\nhead -c 64000 /dev/urandom\nexec sleep 30\n")
+    mic.chmod(0o755)
+    return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/false", capture_bin=str(mic),
+                  claude_bin=str(tmp_path / "no claude"), codex_bin=str(tmp_path / "no codex"),
+                  language="en", max_utterance_s=0.6, auto_summarize=False, summary={"provider": "none"})
+
+
+def daemon(cfg) -> Daemon:
+    d = Daemon(cfg)
+    d.whisper = Whisper()
+    return d
+
+
+def wait(what, seconds=10):
+    end = time.time() + seconds
+    while not what():
+        assert time.time() < end, "timed out"
+        time.sleep(0.02)
+
+
+def script(path, text):
+    path.write_text("#!/bin/sh\n" + text)
+    path.chmod(0o755)
+    return str(path)
+
+
+# ------------------------------------------------------------------ recording
+
+def test_a_recording_keeps_its_words_when_its_folder_is_renamed(cfg):
+    d = daemon(cfg)
+    folder = d.start("Call", ["mic"])["path"]
+    wait(lambda: agents.spoken(storage.find(cfg.meetings, None)))
+    moved = cfg.meetings / "Renamed by hand"
+    os.rename(folder, moved)
+    d.note("Decision: ship on Friday")
+    assert d.status()["error"] is None
+    assert d.stop(wait=True)["ok"] and d.jobs == {storage.ident(cfg.meetings, d.cfg.meetings / os.path.basename(folder)): "transcribed"}
+    assert "ship on Friday" in (cfg.meetings / os.path.basename(folder) / "transcript.txt").read_text()
+    assert agents.spoken(moved)  # what was written before is where the user put it
+
+
+def test_a_folder_that_cannot_be_written_is_said_and_stopping_still_finishes(cfg):
+    d = daemon(cfg)
+    folder = d.start("Call", ["mic"])["path"]
+    wait(lambda: agents.spoken(storage.find(cfg.meetings, None)))
+    os.rename(folder, folder + " moved")
+    cfg.meetings.chmod(0o500)  # like a drive that was unplugged: the folder can't be made again
+    try:
+        assert "can't be saved" in d.note("lost")["error"]
+        assert "can't be saved" in d.status()["error"] and "Errno" not in d.status()["error"]
+        assert d.stop(wait=True)["ok"]
+        assert list(d.jobs.values()) == ["transcribed"] and d.status()["job"] is None
+    finally:
+        cfg.meetings.chmod(0o700)
+
+
+def test_stopping_at_once_and_two_recordings_in_the_same_minute(cfg):
+    d = daemon(cfg)
+    first = d.start("Call", ["mic"])["path"]
+    assert d.stop(wait=True)["ok"]
+    second = d.start("Call", ["mic"])["path"]
+    assert d.stop(wait=True)["ok"] and first != second
+    for f in (first, second):
+        text = open(f + "/transcript.txt").read()
+        assert "=== Started" in text and "=== Stopped" in text and "end" in storage.read_meta(storage.Path(f))
+
+
+def test_a_drive_that_is_gone_gives_a_message_to_act_on(cfg, tmp_path):
+    (tmp_path / "Volumes").mkdir()
+    (tmp_path / "Volumes").chmod(0o500)
+    cfg.meetings_dir = str(tmp_path / "Volumes/Talks")
+    try:
+        d = daemon(cfg)  # the recorder still starts
+        r = d.start("Call", ["mic"])
+        assert not r["ok"] and "connect it" in r["error"] and "Change Recordings Folder" in r["error"]
+        assert d.status()["recording"] is False and d.recent() == {"ok": True, "recordings": []}
+    finally:
+        (tmp_path / "Volumes").chmod(0o700)
+
+
+def test_a_start_that_fails_leaves_no_empty_folder(cfg):
+    d = daemon(cfg)
+    d.whisper.ensure = lambda *a: (_ for _ in ()).throw(FileNotFoundError("Whisper model not found: /nowhere"))
+    r = d.start("Call", ["mic"])
+    assert not r["ok"] and "keepalong doctor" in r["error"] and not list(cfg.meetings.iterdir())
+
+
+def test_each_part_of_a_conference_keeps_its_own_audio(cfg):
+    c = conference.create(cfg, "Workshop", "2026-01-05")
+    cfg.keep_audio = True
+    names = []
+    for second in (1, 2):
+        r = Recording(cfg, Whisper(), ConferenceRouter(c), ["mic"], log=lambda m: None)
+        r.started = r.started.replace(second=second)
+        names.append(r._audio("mic").name)
+    assert len(set(names)) == 2 and all(n.startswith("audio-mic-") for n in names)
+    m = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"])
+    assert m._audio("mic").name == "audio-mic.wav"
+
+
+def test_silence_from_the_mac_is_no_fault_but_a_silent_start_is(cfg):
+    r = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic", "system"])
+    r.signal = {s: {"bytes": 9, "last_sound": None, "restarts": 0} for s in r.sources}
+    r.started = r.started.replace(year=2020)
+    assert "Privacy & Security > Microphone" in r._source_state("mic")
+    assert "If something is playing" in r._source_state("system")
+    r.signal["system"]["last_sound"] = r.signal["mic"]["last_sound"] = time.time() - 60
+    assert r._source_state("system") == "ok" and r._source_state("mic").startswith("no signal for")
+
+
+# ------------------------------------------------------------------ video
+
+def film(cfg, tmp_path, text, save_audio=False):
+    cfg.screen_bin, cfg.record_video, cfg.keep_audio = script(tmp_path / "screen", text), True, save_audio
+    folder = storage.new_meeting(cfg.meetings, "T")
+    r = Recording(cfg, None, MeetingRouter(folder), ["mic", "system"], log=lambda m: None)
+    (folder / "audio-mic.wav").write_text("sound")
+    r.wavs["mic"], r.mic_start = object(), 101.5
+    r._start_film()
+    r.film.wait()
+    r._finish_film()
+    return folder, r
+
+
+def test_a_film_that_ended_early_keeps_the_voice(cfg, tmp_path):
+    folder, r = film(cfg, tmp_path, """
+if [ "$1" = join ]; then printf mixed > "$9"; exit 0; fi
+printf film > "$3"; echo "started 100.0"; echo "Filming stopped: the display went away" >&2; exit 3
+""")
+    assert (folder / "video.mov").read_text() == "mixed" and (folder / "audio-mic.wav").exists()
+    assert "display went away" in r.status()["video"]["error"]
+
+
+def test_a_film_without_permission_keeps_the_voice(cfg, tmp_path):
+    folder, r = film(cfg, tmp_path, 'echo "No permission: allow it in Privacy & Security" >&2; exit 2\n')
+    assert not (folder / "video.mov").exists() and (folder / "audio-mic.wav").exists()
+
+
+def test_a_film_stopped_before_its_first_picture_leaves_no_empty_file(cfg, tmp_path):
+    folder, r = film(cfg, tmp_path, 'printf "" > "$3"\n')
+    assert not (folder / "video.mov").exists() and (folder / "audio-mic.wav").exists()
+
+
+def test_a_join_that_writes_nothing_keeps_both_files(cfg, tmp_path):
+    folder, r = film(cfg, tmp_path, """
+if [ "$1" = join ]; then printf "" > "$9"; exit 0; fi
+printf film > "$3"; echo "started 100.0"
+""")
+    assert (folder / "video.mov").read_text() == "film" and (folder / "audio-mic.wav").exists()
+    assert not (folder / ".video.mov").exists()
+
+
+# ------------------------------------------------------------------ asking
+
+def recording(cfg, title, text):
+    f = storage.new_meeting(cfg.meetings, title)
+    (f / "transcript.txt").write_text(text)
+    return f
+
+
+def test_an_agent_that_is_not_installed_is_said_in_plain_words(cfg, tmp_path):
+    recording(cfg, "Budget", "[09:00:01] Call: Eight percent less.\n")
+    cfg.claude_bin = cfg.codex_bin = str(tmp_path / "none")
+    d = daemon(cfg)
+    assert "No AI is connected" in d.ask("More or less?")["error"]
+    r = d.ask("More or less?", "claude")  # Answers From is set to Claude, which this Mac has only as an app
+    assert "Claude is not installed for the terminal" in r["error"] and "Errno" not in r["error"]
+
+
+def test_signed_out_and_slow_agents_say_what_to_do(cfg, tmp_path, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(providers, "SUPPORT", tmp_path / "s")
+    cfg.claude_bin = script(tmp_path / "claude", 'cat > /dev/null; echo "Invalid API key · Please run /login"; exit 1\n')
+    with pytest.raises(RuntimeError, match="signed out.*run claude and sign in.*Please run /login"):
+        providers.complete(cfg, "x", provider="claude-cli")
+    cfg.claude_bin = script(tmp_path / "claude", "exec sleep 5\n")
+    with pytest.raises(RuntimeError, match="^Claude Code took too long to answer. Try again.$"):
+        providers.complete(cfg, "x", timeout=0.2, provider="claude-cli")
+    cfg.codex_bin = str(tmp_path / "none")
+    with pytest.raises(providers.NoProvider, match="Codex is not installed"):
+        providers.complete(cfg, "x", provider="codex-cli")
+
+
+def test_an_empty_recording_is_not_sent_to_an_ai(cfg):
+    recording(cfg, "Empty", "=== Started 2026-01-05 09:00:00 ===\n=== Stopped 2026-01-05 09:00:01 ===\n")
+    cfg.claude_bin = "/usr/bin/true"
+    d = daemon(cfg)
+    assert d.ask("What was said?", "claude")["error"] == "Nothing was said in this recording."
+    assert "no transcript to copy" in d.session(text=True)["error"]
+    assert d.session("claude")["ok"]  # an agent can still be opened on it
+
+
+def test_an_answer_names_its_recording_and_says_when_it_saw_only_the_end(cfg, monkeypatch):
+    old = recording(cfg, "Old", "[09:00:01] Mic: First.\n")
+    new = recording(cfg, "New", "".join(f"[10:{i // 60:02}:{i % 60:02}] Mic: Line number {i} of a long day.\n" for i in range(3000)))
+    os.utime(old / "transcript.txt", (1, 1))
+    cfg.claude_bin = "/usr/bin/true"
+    d = daemon(cfg)
+    seen = []
+    monkeypatch.setattr(providers, "complete", lambda c, p, timeout, provider: seen.append(p) or "Answer.")
+    r = d.ask("What?", "claude")
+    assert (r["title"], r["partial"]) == ("New", True) and "[earlier part left out]" in seen[0] and "Line number 2999" in seen[0]
+    r = d.ask("What?", "claude", ref=storage.ident(cfg.meetings, old))
+    assert (r["title"], r["partial"]) == ("Old", False) and "First." in seen[1] and "Line number" not in seen[1]
+
+
+def test_only_the_latest_trouble_is_shown_and_a_new_recording_clears_it(cfg):
+    d = daemon(cfg)
+    d.jobs.update({"A": "notes failed: old", "B": "notes done", "C": "notes failed: new"})
+    assert d.status()["job"] == "C: notes failed: new"
+    d.jobs["D"] = "writing notes"
+    assert d.status()["job"] == "D: writing notes"
+    d.start("Call", ["mic"])
+    assert d.jobs == {"D": "writing notes"}
+    d.stop(wait=True)
+
+
+# ------------------------------------------------------------------ settings
+
+def test_a_config_from_an_earlier_version_and_an_agent_installed_later(cfg, tmp_path, monkeypatch):
+    claude = script(tmp_path / "claude", "exit 0\n")
+    settings.CONFIG_FILE.parent.mkdir(parents=True)
+    settings.CONFIG_FILE.write_text(json.dumps({"meetings_dir": str(tmp_path / "old"), "summary_model": "opus",
+                                                "claude_bin": "claude", "codex_bin": "/gone/codex", "language": "fr"}))
+    monkeypatch.delenv("KEEPALONG_MEETINGS", raising=False)
+    old = settings.load()
+    assert (old.meetings_dir, old.language, old.summary["model"]) == (str(tmp_path / "old"), "fr", "opus")
+    assert (old.record_video, old.capture_screen, old.agent, old.keep_audio) == (False, False, "auto", False)
+    assert agents.installed(old) == {"claude": False, "codex": False}
+    monkeypatch.setattr("keepalong.config.agent_bin", lambda name: claude if name == "claude" else name)
+    assert Daemon(old).status()["agents"] == {"claude": True, "codex": False}  # found without a restart
+    old.save()
+    assert json.loads(settings.CONFIG_FILE.read_text())["claude_bin"] == claude
+    assert [p.name for p in settings.CONFIG_FILE.parent.iterdir() if p.name.startswith(".")] == []
+
+
+def test_a_damaged_meta_file_does_not_hide_the_recordings(cfg):
+    f = recording(cfg, "Budget", "[09:00:01] Call: Eight percent less.\n")
+    (f / "meta.json").write_text("")
+    d = daemon(cfg)
+    assert d.recent()["recordings"][0]["title"] == f.name and d.live()["lines"]

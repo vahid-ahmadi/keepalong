@@ -19,7 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from . import conference as conf_mod
-from . import notes, storage
+from . import agents, notes, storage
 from .client import DaemonDown, call
 from .config import SUPPORT, load
 
@@ -77,7 +77,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
             line under the talk on now, by its programme. sources: any of "mic" (room microphone),
             "system" (call audio: everything the Mac plays), "device:<input name>"; default
             mic + system. For an in-room talk with no call, use ["mic"].
-            language: a name or code ("Persian", "fr"), or "auto"; default is the user's setting."""
+            language: a name or code ("German", "fr"), or "auto"; default is the user's setting."""
             return _daemon("/start", {"title": title, "sources": sources, "context": context,
                                       "conference": conference, "language": language})
 
@@ -165,6 +165,18 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         start = max(0, len(lines) - 40) if next_line <= 0 else next_line - 1
         return {"meeting": storage.ident(_cfg().meetings, m), "next_line": len(lines) + 1,
                 "text": "\n".join(lines[start:]), "recording": bool(live)}
+
+    if not http:  # pictures of your screen stay with AI apps on this Mac
+        @tool()
+        def get_screen(meeting: str | None = None, from_line: int = 1, max_lines: int = 200) -> dict:
+            """What was on the user's own screen during a recording (most recent if omitted), if they
+            turned screen notes on: time, app, window, picture file and the text on it. Use it to link
+            what they looked up to what was being said. Page with from_line, as in get_transcript."""
+            m = _meeting(meeting)
+            lines = agents.screen_lines(m)
+            chunk = lines[max(1, from_line) - 1:][:max_lines]
+            return {"meeting": storage.ident(_cfg().meetings, m), "next_line": max(1, from_line) + len(chunk),
+                    "total_lines": len(lines), "text": "\n".join(chunk)}
 
     @tool()
     def search_transcripts(query: str, limit: int = 30) -> list[dict]:
