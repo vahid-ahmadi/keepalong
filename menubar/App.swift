@@ -36,6 +36,7 @@ enum Brand {
     var box: Box!
     var closed = Date.distantPast
     var item: NSStatusItem!
+    var ready = false  // set up, so the window may open
 
     func applicationWillFinishLaunching(_ n: Notification) {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(link(_:_:)),
@@ -50,16 +51,37 @@ enum Brand {
         host.sizingOptions = .preferredContentSize
         box = Box(contentViewController: host)
         box.delegate = self
+        draw()  // at once: without a picture the icon has no width, and setting up can take a while
         // Another app's menu does not take the focus, so also close on any click elsewhere.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.box.close() }
         Task {
             guard await Installer.prepare() else { return NSApp.terminate(nil) }
+            ready = true
             while true {
                 await recorder.refresh()
                 draw()
+                if greet { greet = false; try? await Task.sleep(for: .milliseconds(400)); show() }
                 try? await Task.sleep(for: .seconds(recorder.visible || recorder.recording ? 1 : 3))
             }
         }
+    }
+
+    /// Someone opened the app, so show the window: the icon alone is easy to miss, and macOS hides it when the menu bar
+    /// is full. Not when launchd starts it at login.
+    var greet = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] != "local.keepalong.menubar"
+
+    /// Opened again from Applications, Spotlight or the Dock while it is running.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if ready, !box.isVisible { show() }
+        return false
+    }
+
+    /// Where the icon is, or nil if macOS does not show it: behind the notch, pushed off the screen, or switched off in
+    /// System Settings. `isVisible` stays true in all of these.
+    static func shown(_ icon: NSRect, screen: NSRect?, rightOfNotch: NSRect?) -> NSRect? {
+        guard let screen, icon.width > 1, icon.minX >= screen.minX, icon.maxX <= screen.maxX + 20,
+              icon.maxY > screen.maxY - 60, icon.minX >= rightOfNotch?.minX ?? screen.minX else { return nil }
+        return icon
     }
 
     func draw() {
@@ -82,9 +104,14 @@ enum Brand {
         recorder.visible = true
         Task { await recorder.refresh(); await recorder.loadRecent() }
         NSApp.activate(ignoringOtherApps: true)
-        if let icon = button.window {
-            box.drop(from: icon.frame, on: icon.screen)
+        let window = button.window, screen = window?.screen
+        if let icon = Self.shown(window?.frame ?? .zero, screen: screen?.frame, rightOfNotch: screen?.auxiliaryTopRightArea) {
+            recorder.iconHidden = false
+            box.drop(from: icon, on: screen)
             button.highlight(true)
+        } else if let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            recorder.iconHidden = true
+            box.drop(from: NSRect(x: area.maxX, y: area.maxY, width: 0, height: 0), on: .main)
         }
         box.makeKeyAndOrderFront(nil)
     }
@@ -194,6 +221,15 @@ enum Brand {
     precondition((NSDictionary(contentsOf: login)?["ProgramArguments"] as? [String])?.first?.hasSuffix("Keepalong") == true, "the login entry has no app")
     try? FileManager.default.removeItem(at: login.deletingLastPathComponent())
     shot("missing") { r in r.missing = "codex" }
+    shot("model-apple") { r in r.askModel = true; r.appleSpeech = true; r.speechModel = "apple" }
+    shot("model-none") { r in r.speechModel = "none"; r.recent = [] }
+    shot("icon-hidden") { r in r.iconHidden = true }
+    let screen = NSRect(x: 0, y: 0, width: 1728, height: 1117), right = NSRect(x: 956, y: 1085, width: 772, height: 32)
+    func seen(_ x: CGFloat, _ y: CGFloat = 1084, _ w: CGFloat = 34, _ s: NSRect? = screen, _ notch: NSRect? = right) -> Bool {
+        App.shown(NSRect(x: x, y: y, width: w, height: 33), screen: s, rightOfNotch: notch) != nil
+    }
+    precondition(seen(1300) && seen(400, 1084, 34, screen, nil), "an icon in the menu bar counts as hidden")
+    precondition(!seen(864) && !seen(-270, 1084, 34, nil) && !seen(1300, 0) && !seen(1300, 1084, 0), "a hidden icon counts as shown")
     // The window keeps up with a file that is still being written.
     let file = URL(fileURLWithPath: dir).appendingPathComponent("transcript.txt"), said = """
         === Started (Mic + Call) 2026-12-11 10:11:46 ===

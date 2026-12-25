@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from keepalong import agents, conference, providers, storage
+from keepalong import agents, conference, engines, providers, storage
 from keepalong import config as settings
 from keepalong.config import Config
 from keepalong.daemon import Daemon
@@ -294,3 +294,31 @@ def test_a_damaged_meta_file_does_not_hide_the_recordings(cfg):
     (f / "meta.json").write_text("")
     d = daemon(cfg)
     assert d.recent()["recordings"][0]["title"] == f.name and d.live()["lines"]
+
+
+def test_the_larger_speech_model_is_offered_until_someone_chooses(cfg, monkeypatch):
+    monkeypatch.setattr(engines, "apple_available", lambda: True)
+    monkeypatch.setattr(Daemon, "_prepare", lambda self: None)
+    cfg.engine = engines.APPLE
+    d = daemon(cfg)
+    assert d.status()["ask_model"] is True
+    assert d.set_model(engines.APPLE)["ok"]
+    assert d.status()["ask_model"] is False and settings.load().speech_chosen is True
+
+
+def test_claude_uses_the_best_model_and_falls_back(cfg, tmp_path, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(providers, "SUPPORT", tmp_path / "s")
+    log = tmp_path / "args"
+    cfg.claude_bin = script(tmp_path / "claude", f'echo "$@" >> "{log}"; cat > /dev/null; echo yes\n')
+    assert providers.complete(cfg, "x", provider="claude-cli") == "yes"
+    assert "--model fable" in log.read_text() and "--fallback-model opus,sonnet" in log.read_text()
+    # An older Claude Code that knows neither.
+    cfg.claude_bin = script(tmp_path / "claude", 'cat > /dev/null; case "$*" in *fallback*) exit 1;; *sonnet*) echo old;; esac\n')
+    assert providers.complete(cfg, "x", provider="claude-cli") == "old"
+    # Your own choice is kept as it is.
+    log.unlink()
+    cfg.summary = {"provider": "claude-cli", "model": "haiku"}
+    cfg.claude_bin = script(tmp_path / "claude", f'echo "$@" >> "{log}"; cat > /dev/null; echo yes\n')
+    providers.complete(cfg, "x")
+    assert "--model haiku" in log.read_text() and "fallback" not in log.read_text()
