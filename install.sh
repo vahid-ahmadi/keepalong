@@ -42,6 +42,13 @@ done
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
+# Installing restarts the recorder, which would cut a recording short.
+not_recording() {
+  if command -v keepalong >/dev/null && keepalong status 2>/dev/null | grep -Eq '"recording": *true'; then
+    die "Keepalong is recording. Stop the recording, then run this again."
+  fi
+}
+not_recording
 
 [ "$(uname)" = "Darwin" ] || die "keepalong currently supports macOS only."
 OSV=$(sw_vers -productVersion)
@@ -95,6 +102,7 @@ BIN="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
 "$BIN/keepalong" init --model "$MODEL" --capture-bin "$HOME_DIR/bin/capture" --screen-bin "$HOME_DIR/bin/screen"
 
 if [ "$SERVICE" = 1 ]; then
+  not_recording  # one may have been started meanwhile
   say "Installing the background agent (launchd)"
   "$BIN/keepalong" service install
 fi

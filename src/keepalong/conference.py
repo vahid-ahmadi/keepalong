@@ -54,6 +54,8 @@ LOCK = threading.RLock()
 
 
 def _atomic_write(path: Path, text: str):
+    if path.exists() and path.read_text() == text:
+        return  # leave its date alone: the newest transcript is the latest recording
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text)
     os.replace(tmp, path)

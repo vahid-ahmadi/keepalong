@@ -14,6 +14,9 @@ from . import providers, storage
 from .config import Config
 
 AGENTS = {"claude": "claude-cli", "codex": "codex-cli"}
+NAMES = {"claude-cli": "Claude", "codex-cli": "Codex", "anthropic": "Claude", "openai": "OpenAI", "ollama": "Ollama on this Mac"}
+NO_AI = ("No AI is connected, so questions can't be answered here. Recording and transcripts still work. "
+         "To ask questions, install Claude Code or Codex and sign in, or use a local model with Ollama (see the README).")
 MAX_TRANSCRIPT, MAX_SCREEN = 60_000, 12_000
 
 ASK_PROMPT = """You are helping someone who is in "{title}" {when}. Below are the transcript so far and,

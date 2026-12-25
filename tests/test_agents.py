@@ -91,7 +91,13 @@ def test_daemon_ask_session_live_and_settings(cfg, monkeypatch):
     assert d.live()["lines"] == [{"time": "09:00:01", "who": "Call", "text": "Eight percent less."}]
     assert not d.ask("  ")["ok"]
     monkeypatch.setattr(agents, "ask", lambda *a: "Less.")
-    assert d.ask("More or less?")["answer"] == "Less."
+    r = d.ask("More or less?", "claude")
+    assert (r["answer"], r["by"], r["title"]) == ("Less.", "Claude", "Budget")
+    monkeypatch.setattr(agents, "choose", lambda *a: "none")
+    assert "No AI is connected" in d.ask("More or less?")["error"]
+    empty = storage.new_meeting(cfg.meetings, "Empty")
+    (empty / "transcript.txt").write_text("=== Started ===\n")
+    assert d.live()["title"] == "Budget"  # the latest one with something in it
     assert "url" not in d.session() and d.session("codex")["url"].startswith("codex://")
     assert d.set_agent("codex")["ok"] and not d.set_agent("other")["ok"]
     assert d.status()["capture_screen"] is False

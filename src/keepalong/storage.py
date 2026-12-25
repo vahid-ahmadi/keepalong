@@ -100,8 +100,8 @@ def find(root: Path, ref: str | None) -> Path | None:
     items = meetings(root)
     if not items:
         return None
-    if not ref:
-        return items[0]
+    if not ref:  # an empty one only if there is nothing else
+        return next((p for p in items if any(LINE.match(l) for l in lines(p))), items[0])
     for p in items:
         if ident(root, p) == ref or p.name == ref:
             return p

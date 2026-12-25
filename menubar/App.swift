@@ -5,6 +5,20 @@ import Combine
 import SwiftUI
 
 enum Brand {
+    /// While recording the menu bar needs a really red picture: a tinted template turns black there on some screens.
+    static func red(size: CGFloat) -> NSImage {
+        let mark = glyph(size: size)
+        let image = NSImage(size: mark.size, flipped: false) { rect in
+            mark.draw(in: rect)
+            live.set()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+    static let live = NSColor(srgbRed: 1, green: 0.27, blue: 0.23, alpha: 1)  // clear on black and on white
+
     static func glyph(size: CGFloat) -> NSImage {
         let image = Bundle.main.url(forResource: "glyph", withExtension: "svg").flatMap(NSImage.init(contentsOf:))
             ?? NSImage(systemSymbolName: "text.alignleft", accessibilityDescription: nil)!
@@ -53,12 +67,11 @@ enum Brand {
     func draw() {
         guard let button = item.button else { return }
         let on = recorder.recording
-        button.image = Brand.glyph(size: 18)
-        button.contentTintColor = on ? .systemRed : nil
+        button.image = on ? Brand.red(size: 18) : Brand.glyph(size: 18)
         button.appearsDisabled = !recorder.running
         button.imagePosition = .imageLeading
-        button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        button.title = on ? " " + clock(recorder.started) : ""
+        button.attributedTitle = NSAttributedString(string: on ? " " + clock(recorder.started) : "", attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: Brand.live])
         button.toolTip = on ? "Keepalong is recording" : recorder.running ? "Keepalong" : "Keepalong: recorder is off"
         button.setAccessibilityLabel(button.toolTip)
     }
@@ -131,6 +144,10 @@ enum Brand {
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
+    for (name, image) in [("bar-idle", Brand.glyph(size: 18)), ("bar-recording", Brand.red(size: 18))] {
+        try? image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])?
+            .write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
     // An invented seminar.
     func seminar(_ r: Recorder) {
         r.recording = true
@@ -153,7 +170,7 @@ enum Brand {
     shot("corner-dark", dark: true, corner: true, seminar)
     shot("answer") { r in
         seminar(r)
-        r.turns = [Turn(q: "What do they mean by pass-through?", a: "How much of a rise in mortgage rates shows up in rents. The speaker puts it at **about 40% in the first year** [10:12], after controlling for region.")]
+        r.turns = [Turn(q: "What do they mean by pass-through?", a: "How much of a rise in mortgage rates shows up in rents. The speaker puts it at **about 40% in the first year** [10:12], after controlling for region.", source: "Claude, from “Seminar: housing and interest rates”")]
     }
 }
 

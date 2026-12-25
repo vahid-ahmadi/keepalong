@@ -196,6 +196,7 @@ struct Panel: View {
                                     if let a = t.a {
                                         Text((try? AttributedString(markdown: a, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(a))
                                             .foregroundStyle(t.failed ? Color.red : .primary).lineSpacing(2)
+                                        if let s = t.source { Text(s).font(.system(size: 11)).foregroundStyle(.secondary) }
                                     } else {
                                         Text("Reading the transcript…").foregroundStyle(.secondary)
                                     }

@@ -7,7 +7,7 @@ import WidgetKit
 let support = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KEEPALONG_HOME"]
     ?? NSHomeDirectory() + "/Library/Application Support/keepalong")
 
-struct Turn: Identifiable, Equatable { let id = UUID(); var q: String; var a: String?; var failed = false }
+struct Turn: Identifiable, Equatable { let id = UUID(); var q: String; var a: String?; var failed = false; var source: String? }
 struct Line: Identifiable, Equatable { let time, who, text: String; var id: String { time + who + text } }
 
 @MainActor final class Recorder: ObservableObject {
@@ -73,7 +73,9 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     func refresh() async {
         let s = await call("/status")
         running = s != nil
+        let was = recording
         recording = s?["recording"] as? Bool ?? false
+        if recording, !was { turns = [] }  // earlier answers were about another recording
         title = s?["title"] as? String ?? ""
         started = (s?["started"] as? String).flatMap(Self.stamp.date(from:))
         folder = s?["path"] as? String
@@ -153,6 +155,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         guard let i = turns.firstIndex(where: { $0.id == id }) else { return }
         turns[i].a = reply?["answer"] as? String ?? reply?["error"] as? String ?? "The recorder did not answer."
         turns[i].failed = reply?["ok"] as? Bool != true
+        if let by = reply?["by"] as? String, let title = reply?["title"] as? String { turns[i].source = "\(by), from “\(title)”" }
     }
 
     /// A spoken conversation: listen, answer, listen again, until you say nothing.

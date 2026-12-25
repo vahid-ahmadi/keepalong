@@ -141,12 +141,16 @@ class Daemon:
         folder, live = self._current(ref)
         if not folder:
             return {"ok": False, "error": "Nothing recorded yet. Start a recording, then ask about it."}
+        by = agents.choose(self.cfg, agent)
+        if by in (None, "none"):
+            return {"ok": False, "error": agents.NO_AI}
         try:
             answer = agents.ask(self.cfg, folder, question, live, agent, history)
         except Exception as e:
             log(f"ask failed: {e}")
             return {"ok": False, "error": str(e)}
-        return {"ok": True, "answer": answer, "about": storage.ident(self.cfg.meetings, folder)}
+        return {"ok": True, "answer": answer, "about": storage.ident(self.cfg.meetings, folder),
+                "by": agents.NAMES.get(by, by), "title": storage.read_meta(folder).get("title") or folder.name}
 
     def session(self, agent=None) -> dict:
         """The link that opens a new agent session on this recording, and its prompt for pasting anywhere."""
