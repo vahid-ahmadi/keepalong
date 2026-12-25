@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import secrets
 import signal
+import subprocess
 import sys
 import threading
 import traceback
@@ -19,10 +20,10 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from . import conference, languages, notes, providers, storage
+from . import agents, conference, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import ConferenceRouter, MeetingRouter, Recording
-from .transcribe import Whisper
+from .transcribe import RATE, Segmenter, Whisper
 
 TOKEN_FILE = SUPPORT / "token"
 
@@ -84,6 +85,91 @@ class Daemon:
         saved.keep_audio = self.cfg.keep_audio = bool(on)
         saved.save()
         return {"ok": True, "keep_audio": saved.keep_audio}
+
+    def set_screen(self, on: bool) -> dict:
+        """Screen notes, now and from the next recording on."""
+        saved = load()
+        saved.capture_screen = self.cfg.capture_screen = bool(on)
+        saved.save()
+        if on and subprocess.run([self.cfg.screen_bin, "permission"], capture_output=True).returncode != 0:
+            return {"ok": True, "capture_screen": True, "warning": "Allow Screen Recording for \"screen\" in System "
+                    "Settings > Privacy & Security, then switch this off and on."}
+        with self.lock:
+            if self.rec:
+                self.rec.set_screen(bool(on))
+        return {"ok": True, "capture_screen": saved.capture_screen}
+
+    # ------------------------------------------------------------ your AI
+
+    def set_agent(self, value: str) -> dict:
+        if value not in ("auto", *agents.AGENTS):
+            return {"ok": False, "error": "Use claude, codex or auto."}
+        saved = load()
+        saved.agent = self.cfg.agent = value
+        saved.save()
+        return {"ok": True, "agent": value}
+
+    def _current(self, ref=None) -> tuple[Path | None, bool]:
+        """(folder, live): the recording under way, or the one asked for, or the latest."""
+        with self.lock:
+            live = self.rec.router.info(self.cfg.meetings)["meeting"] if self.rec and not ref else None
+        return storage.find(self.cfg.meetings, live or ref), bool(live)
+
+    def ask(self, question: str, agent=None, history=None, ref=None) -> dict:
+        question = question.strip()
+        if not question:
+            return {"ok": False, "error": "Ask a question."}
+        folder, live = self._current(ref)
+        if not folder:
+            return {"ok": False, "error": "Nothing recorded yet. Start a recording, then ask about it."}
+        try:
+            answer = agents.ask(self.cfg, folder, question, live, agent, history)
+        except Exception as e:
+            log(f"ask failed: {e}")
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "answer": answer, "about": storage.ident(self.cfg.meetings, folder)}
+
+    def session(self, agent=None) -> dict:
+        """The link that opens a new agent session on this recording, and its prompt for pasting anywhere."""
+        folder, live = self._current()
+        if not folder:
+            return {"ok": False, "error": "Nothing recorded yet. Start a recording first."}
+        return {"ok": True, "prompt": agents.session_prompt(folder, live),
+                **({"url": agents.link(agent, folder, live)} if agent else {})}
+
+    def live(self, count=6) -> dict:
+        folder, live = self._current()
+        said = [m.groups() for l in (storage.lines(folder) if folder else []) if (m := storage.LINE.match(l))]
+        return {"ok": True, "recording": live, "title": storage.read_meta(folder).get("title") if folder else None,
+                "lines": [{"time": t, "who": w, "text": x} for t, w, x in said[-count:]]}
+
+    def listen(self, wait=8.0) -> dict:
+        """One spoken question from the microphone, as text. Nothing is saved."""
+        seg = Segmenter(1100, 20.0, 300, self.cfg.vad_ratio, self.cfg.vad_min_level)
+        try:
+            self.whisper.ensure()
+            proc = subprocess.Popen([self.cfg.capture_bin, "mic"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        spoken, heard = None, 0
+        try:
+            while spoken is None and (seg.cur or heard < wait * RATE * 2):
+                data = proc.stdout.read(3200)
+                if not data:
+                    break
+                heard += len(data)
+                spoken = next((pcm for _, pcm in seg.feed(data)), None)
+        finally:
+            proc.terminate()
+            proc.wait()
+        try:
+            text = self.whisper.transcribe(spoken, self.cfg.language) if spoken else ""
+        finally:
+            with self.lock:
+                busy = any(s.startswith(("transcribing", "finishing")) for s in self.jobs.values())
+                if not self.rec and not busy:
+                    self.whisper.stop()
+        return {"ok": True, "text": text}
 
     # ------------------------------------------------------------ recording
 
@@ -336,7 +422,9 @@ class Daemon:
         with self.lock:
             s = {"recording": bool(self.rec), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
-                 "default_language": self.cfg.language, "keep_audio": self.cfg.keep_audio}
+                 "default_language": self.cfg.language, "keep_audio": self.cfg.keep_audio,
+                 "capture_screen": self.cfg.capture_screen, "agent": self.cfg.agent,
+                 "agents": agents.installed(self.cfg)}
             if self.rec:
                 s.update(self.rec.status())
             return s
@@ -355,6 +443,12 @@ def serve(cfg: Config | None = None):
                                           "english_only_model": languages.english_only(cfg.model)},
         ("POST", "/language"): lambda b: d.set_language(b["language"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
+        ("POST", "/screen"): lambda b: d.set_screen(b["on"]),
+        ("POST", "/agent"): lambda b: d.set_agent(b["agent"]),
+        ("POST", "/ask"): lambda b: d.ask(b.get("question", ""), b.get("agent"), b.get("history"), b.get("meeting")),
+        ("POST", "/session"): lambda b: d.session(b.get("agent")),
+        ("POST", "/listen"): lambda b: d.listen(),
+        ("GET", "/live"): lambda b: d.live(),
         ("POST", "/stop"): lambda b: d.stop(b.get("summarize"), b.get("wait", False)),
         ("POST", "/note"): lambda b: d.note(b.get("text", "")),
         ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize"),

@@ -3,6 +3,7 @@
 config.json:  "summary": {"provider": "auto", "model": null, "base_url": null}
 
   claude-cli  headless Claude Code (`claude -p`), uses your Claude login, no key needed
+  codex-cli   headless Codex (`codex exec`), uses your ChatGPT login, no key needed
   anthropic   Anthropic API      key: ANTHROPIC_API_KEY or `keepalong key set anthropic`
   openai      OpenAI API, or any OpenAI-compatible server via base_url
                                  key: OPENAI_API_KEY or `keepalong key set openai`
@@ -24,6 +25,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -72,9 +74,11 @@ def available(cfg: Config) -> bool:
     return resolve(cfg)[0] != "none"
 
 
-def complete(cfg: Config, prompt: str, timeout: int = 600) -> str:
-    """Run one prompt through the configured provider and return the text."""
+def complete(cfg: Config, prompt: str, timeout: int = 600, provider: str | None = None) -> str:
+    """Run one prompt through the configured provider (or the given one) and return the text."""
     name, model, base_url = resolve(cfg)
+    if provider and provider != name:
+        name, model, base_url = provider, DEFAULT_MODELS.get(provider), None
     if name == "none":
         raise NoProvider("No summary provider configured (summary.provider is 'none').")
     if name == "claude-cli":
@@ -86,6 +90,18 @@ def complete(cfg: Config, prompt: str, timeout: int = 600) -> str:
         if r.returncode != 0 or not r.stdout.strip():
             raise RuntimeError(f"claude -p failed ({r.returncode}): {r.stderr.strip()[:400]}")
         return r.stdout.strip()
+    if name == "codex-cli":
+        SUPPORT.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as tmp:  # an empty folder: nothing to read but the prompt
+            reply = Path(tmp) / "reply.txt"
+            cmd = [cfg.codex_bin, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
+                   "--ignore-user-config", "--disable", "shell_tool", "-c", 'web_search="disabled"',
+                   *(["-m", model] if model else []), "-C", tmp, "-o", str(reply), "-"]
+            r = subprocess.run(cmd, input=f"{SYSTEM}\n\n{prompt}", capture_output=True, text=True, timeout=timeout)
+            text = reply.read_text().strip() if reply.exists() else ""
+        if r.returncode != 0 or not text:
+            raise RuntimeError(f"codex exec failed ({r.returncode}): {r.stderr.strip()[-400:]}")
+        return text
     if name == "anthropic":
         body = {"model": model, "max_tokens": 8000, "system": SYSTEM,
                 "messages": [{"role": "user", "content": prompt}]}

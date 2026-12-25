@@ -1,6 +1,6 @@
 # Keepalong
 
-A recorder that comes along to your meetings, calls and conferences, and keeps your AI in the loop.
+A recorder that comes along to your seminars, meetings and calls, and keeps your AI agent in the loop while you work.
 
 - **Hears the room and the call at once.** It records the microphone (in-room talks, your side) and
   call audio (Zoom, Meet, Teams, anything the Mac plays) through a Core Audio process tap,
@@ -8,8 +8,13 @@ A recorder that comes along to your meetings, calls and conferences, and keeps y
 - **Transcribes locally** with whisper.cpp. Audio never leaves your Mac.
 - **100 languages.** It detects the language by itself, and follows a conversation that switches
   between languages. Notes can be in English or any language you choose.
-- **One click to start.** A menu bar icon starts and stops recording, turns red with a timer while
-  recording, and sets the language. Siri and Spotlight can start it too.
+- **Ask while it happens.** Type or say a question in the menu bar window, and Claude or Codex answers
+  from what has been said so far.
+- **Your agent follows along.** One click opens a new Claude or Codex session on the live recording. A
+  session you already have open can read it too, so you can keep working on your project.
+- **Notes what you look up.** Turn on *Screen*, and when your screen changes it keeps a picture and the
+  text on it, next to what was being said. Off by default.
+- **One click to start**, from the menu bar, a small corner widget, Siri or Spotlight.
 - **Two contexts.**
   - *Meeting*: one folder per meeting or call.
   - *Conference*: load the programme, and every line is filed under the talk on now. A folder
@@ -23,7 +28,7 @@ A recorder that comes along to your meetings, calls and conferences, and keeps y
   OpenAI-compatible server), a local Ollama model, or the AI you chat with.
 - **Runs in the background** as a launchd agent, whether or not a chat is open.
 
-> Status: v0.3, an early release. It has been used for a two-day workshop and an hour-long live
+> Status: v0.4, an early release. It has been used for a two-day workshop and an hour-long live
 > call on the author's Mac. See [Status](#status) for what is and isn't tested.
 
 ## Install
@@ -39,15 +44,15 @@ cd keepalong
 The script installs whisper.cpp and uv when they are missing. It builds the audio helper,
 downloads the Whisper model (`large-v3-turbo-q5_0`, 574 MB, 100 languages), and installs the `keepalong` command (a copy,
 so the background agent never runs code from your Documents folder). It then starts the
-background agent, adds the menu bar icon, and registers the MCP server with Claude Code if Claude Code is installed.
+background agent, adds the menu bar app, and registers the MCP server with Claude Code and Codex if they are installed.
 
 | Option | Effect |
 |---|---|
 | `--model NAME` | A smaller model for older Macs: `small` or `base` (100 languages, less accurate), `small.en` or `base.en` (English only) |
-| `--siri` | Add *Start Keepalong* and *Stop Keepalong* apps for Siri and Spotlight |
-| `--no-menubar` | No menu bar icon |
+| `--siri` | Add *Start*, *Stop* and *Ask Keepalong* apps for Siri and Spotlight |
+| `--no-menubar` | No menu bar app or widget |
 | `--no-service` | No launchd agent: run `keepalong daemon` yourself |
-| `--no-claude` | Don't register with Claude Code |
+| `--no-claude`, `--no-codex` | Don't register with Claude Code, or with Codex |
 | `--dev` | Editable install that runs from the repo |
 
 **Permissions.** The first recording makes macOS ask whether **capture** may use the
@@ -64,9 +69,10 @@ All clients see the same tools (see [MCP tools](#mcp-tools)).
 | Client | How |
 |---|---|
 | Claude Code | `./install.sh` registers it, or `claude mcp add -s user keepalong -- ~/.local/bin/keepalong-mcp`. The plugin also adds a skill: `/plugin marketplace add vahid-ahmadi/keepalong`, then `/plugin install keepalong@keepalong` (use the plugin *or* the `mcp add`, not both) |
+| Codex | `./install.sh` registers it, or `codex mcp add keepalong -- ~/.local/bin/keepalong-mcp` |
 | Claude Desktop, Cursor, Windsurf, Gemini CLI, other stdio MCP clients | Add a stdio server whose command is `~/.local/bin/keepalong-mcp`. `keepalong desktop-config` prints the JSON |
 | Clients that need a URL | `keepalong http enable` starts `http://127.0.0.1:8792/mcp`; `keepalong http url` shows the bearer token |
-| ChatGPT | See [ChatGPT and other cloud clients](#chatgpt-and-other-cloud-clients) |
+| ChatGPT in the browser | See [ChatGPT and other cloud clients](#chatgpt-and-other-cloud-clients) |
 | No MCP | Read `~/Meetings` directly: everything is plain text and Markdown |
 
 ### ChatGPT and other cloud clients
@@ -90,17 +96,43 @@ Keep in mind:
 
 ### Menu bar
 
-Click the waveform icon: **Record a Call** (microphone and call audio) or **Record the Room Only**
-(microphone). While recording, the icon is red with a timer, and the menu shows the live transcript
-and any audio problem. **Language** sets the language for the next recording. Hide the icon with
-`keepalong menubar off`.
+Click the Keepalong icon: **Record a call** (microphone and call audio) or **Record the room**
+(microphone). While recording, the icon is red with a timer, and the window shows the latest lines
+and any problem.
+
+- **Language**, **Screen** and **Audio** set the language, turn on screen notes, and save the sound.
+- **Ask** answers from the live recording, or the latest one. Click the microphone to ask out loud, and
+  carry on until you stop talking. Answers are read out only when nothing is being recorded.
+  The **…** menu chooses whether Claude or Codex answers.
+- **Claude** and **Codex** open a new session in their desktop apps with a prompt that points to the
+  recording. You read it and send it. **Copy prompt** gives the same prompt for a session you already
+  have open.
+- **… > Show Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
+
+There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
+macOS may not show it (see [Status](#status)). `keepalong menubar off` hides the icon.
+
+The same from a terminal: `keepalong ask "What did they mean by pass-through?"`, `keepalong ask` (by
+voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong panel --corner`.
+
+### Screen notes
+
+With **Screen** on, Keepalong looks at the main display every 4 seconds during a recording. When the picture has
+changed and settled, it saves it in `screens/` and adds a line to `screen.txt` with the time, app, window
+title and the text on screen, read on your Mac with Apple's Vision framework. macOS asks for Screen
+Recording permission for **screen** the first time.
+
+Windows of Keepalong and of common password managers are never captured; add others to `screen_exclude`
+in the config by bundle id. Everything else on the main display is, including messages and notifications,
+so turn it on only when you want it.
 
 ### Siri and Spotlight
 
-`keepalong siri on` adds two small apps to `~/Applications`. With Siri turned on, say *"Hey Siri,
-open Start Keepalong"* and *"Hey Siri, open Stop Keepalong"*, or type the names in Spotlight.
-For a shorter phrase, make a shortcut in the Shortcuts app called "Start Keepalong" with one
-**Open App** action that opens the app. Then *"Hey Siri, Start Keepalong"* works.
+`keepalong siri on` adds three small apps to `~/Applications`. With Siri turned on, say *"Hey Siri,
+open Ask Keepalong"* and ask your question out loud, in any of the 100 languages. *Start Keepalong* and
+*Stop Keepalong* work the same way, and so does typing the names in Spotlight. For a shorter phrase, make a
+shortcut in the Shortcuts app called "Ask Keepalong" with one **Open App** action that opens the app.
+Then *"Hey Siri, Ask Keepalong"* should work.
 
 ### Languages
 
@@ -140,6 +172,7 @@ keepalong transcribe recording.m4a --title "Interview"   # any file macOS can re
 ~/Meetings/2026-12-15 1430 Weekly sync/
     transcript.txt   [14:30:05] Mic: ...   /   [14:30:09] Call: ...
     meta.json        context, title, start, end, sources
+    screen.txt       [14:31:10] Safari - page title (screens/14.31.10.jpg): text on screen   (if Screen is on)
     notes.md         Summary · Key points · Action items · Open questions
 ```
 
@@ -204,6 +237,7 @@ Set `"summary"` in the config (`keepalong config`):
 |---|---|---|
 | `auto` (default) | `claude-cli` if Claude Code is installed, else `none` | none |
 | `claude-cli` | headless Claude Code (`claude -p`, no tools, no MCP), your Claude login | none |
+| `codex-cli` | headless Codex (`codex exec`, no shell or web, read-only), your ChatGPT login | none |
 | `anthropic` | Anthropic API | `ANTHROPIC_API_KEY` or `keepalong key set anthropic` |
 | `openai` | OpenAI API, or any OpenAI-compatible server via `base_url` | `OPENAI_API_KEY` or `keepalong key set openai` |
 | `ollama` | a local model at `http://localhost:11434/v1`; nothing leaves the Mac | none |
@@ -224,6 +258,7 @@ provider also settles talk boundaries and parses programmes on the command line.
 | `follow_live(next_line)` | New lines since the last call; during a conference, tagged with their talk |
 | `add_note(text)` | A note line (meeting) or a *My questions* item (talk) |
 | `list_meetings`, `get_transcript`, `search_transcripts` | Read the archive (works when the recorder is down) |
+| `get_screen` | Screen notes of a recording (not over HTTP) |
 | `get_notes`, `save_notes`, `generate_notes` | Read, save (written by your AI) or generate notes.md |
 | `create_conference`, `set_schedule`, `get_schedule`, `list_conferences` | Conferences and programmes |
 | `current_talk`, `set_boundary`, `day_digest`, `add_followup` | Live talk, overrun fixes, digest, follow-ups |
@@ -258,12 +293,16 @@ capture system ┘            └────────────┘        
 ## Privacy
 
 - Audio and transcription stay on your Mac, and audio is not saved unless you turn on
-  **Save Audio of New Recordings** in the menu (or `keepalong audio on`), at about 115 MB per hour and source.
+  **Audio** in the menu bar window (or `keepalong audio on`), at about 115 MB per hour and source.
 - Notes, talk boundaries and programme parsing send transcript or programme text to the notes
   provider you choose. Choose `ollama` to keep everything local, or `none` and
   `"auto_summarize": false` to send nothing unless you ask your AI.
 - Text passed to a model is wrapped as data, no tools are enabled, and replies are
   schema-checked before being written to fixed filenames.
+- A question sends the transcript so far, and screen notes if they are on, to the agent that answers.
+  Links to Claude and Codex hold only a prompt and a folder path, never what was said.
+- Pictures from screen notes stay in the meeting folder. Their text goes only to answers and to AI apps
+  that read the folder.
 - Check local rules, and the event's, before recording people.
 
 ## Configuration
@@ -279,6 +318,8 @@ capture system ┘            └────────────┘        
 | `summary`, `auto_summarize` | auto, true | notes provider (see above) |
 | `silence_ms`, `max_utterance_s`, `vad_ratio`, `vad_min_level` | 800, 20, 2.0, 60 | utterance cutting |
 | `keep_audio` | false | also save audio-*.wav |
+| `capture_screen`, `screen_every_s`, `screen_exclude` | false, 4, password managers | screen notes |
+| `agent` | `auto` | who answers questions: `claude`, `codex`, or the notes provider |
 | `daemon_port`, `http_port`, `http_allow_control`, `http_allowed_hosts` | 8791, 8792, false, [] | local ports, HTTP control, tunnel host names |
 
 After changes, restart the agent: `keepalong service stop && keepalong service start`.
@@ -294,9 +335,14 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 |---|---|
 | File transcription, meeting notes (claude-cli provider) | tested |
 | Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
-| MCP stdio (22 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
+| MCP stdio (23 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
 | Languages | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech in one mixed file. The other languages rely on Whisper and are untested here |
-| Menu bar, Siri and Spotlight | start, stop, timer, language and error messages tested against the live recorder; the *Start* and *Stop Keepalong* apps start and stop a real recording. The spoken Siri step itself is not yet tested |
+| Menu bar window and corner widget | built and drawn in every state; the window opens, and links without its key cannot start a recording. Not yet used day to day |
+| Questions | Claude and Codex both answered correctly from a live recording of synthetic speech, in 4 to 7 seconds. A spoken question was tested from a sound file, not yet from a microphone |
+| Screen notes | building, reading text from a picture and filing it are tested. Not yet tested during a real recording, which needs the macOS permission |
+| Claude and Codex session links | follow their documented formats; not yet confirmed by hand in the apps |
+| Siri and Spotlight | the apps are built; the spoken Siri step is not yet tested |
+| Widget for the macOS gallery | macOS registers it, but it has not been seen in the gallery. It probably needs an Apple developer signature |
 | Mic capture | works in a room and on calls |
 | Anthropic, OpenAI and Ollama providers | implemented, not yet run against the live services |
 | Call audio via Core Audio tap; permission prompts under launchd | works: a live recording under the launchd agent captured mic and system audio together and an hour-long real call was captured on both sides |
@@ -314,7 +360,7 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 ```bash
 keepalong menubar off; keepalong siri off
 keepalong http disable; keepalong service uninstall
-claude mcp remove -s user keepalong
+claude mcp remove -s user keepalong; codex mcp remove keepalong
 uv tool uninstall keepalong
 rm -rf ~/Applications/Keepalong.app ~/Library/Application\ Support/keepalong   # your ~/Meetings are kept
 ```

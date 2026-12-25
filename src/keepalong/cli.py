@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import conference, languages, macapps, providers, storage
+from . import agents, conference, languages, macapps, providers, storage
 from .config import CONFIG_FILE, LOG_DIR, SUPPORT, load
 
 LABEL = "local.keepalong.daemon"
@@ -34,10 +34,12 @@ def finish(reply: dict):
     out(reply)
 
 
-def daemon_call(path, body=None):
+def daemon_call(path, body=None, timeout=30):
     from .client import DaemonDown, call
     try:
-        return call(path, body)
+        return call(path, body, timeout)
+    except TimeoutError:
+        sys.exit("The recorder took too long to answer. Try again, or see: keepalong doctor")
     except DaemonDown as e:
         sys.exit(str(e))
 
@@ -117,6 +119,10 @@ def doctor():
         ("model", Path(cfg.model).exists(), cfg.model),
         ("language", _language_ok(cfg), f"{languages.name(cfg.language)} ({cfg.language})"),
         ("capture helper", Path(cfg.capture_bin).exists(), cfg.capture_bin),
+        ("screen notes helper", Path(cfg.screen_bin).exists(),
+         f"{cfg.screen_bin} ({'on' if cfg.capture_screen else 'off'})"),
+        ("agents", any(agents.installed(cfg).values()),
+         ", ".join(k for k, v in agents.installed(cfg).items() if v) or "none"),
         ("notes provider", providers.available(cfg), providers.resolve(cfg)[0]),
         ("launchd agent", PLIST.exists(), str(PLIST)),
         ("meetings folder", cfg.meetings.exists(), str(cfg.meetings)),
@@ -142,7 +148,7 @@ def main(argv=None):
     s.add_argument("--mic-only", action="store_true")
     s.add_argument("--call-only", action="store_true")
     s.add_argument("--conference", nargs="?", const="", help="record into a conference (latest if no name)")
-    s.add_argument("--language", "-l", help="language of this recording, e.g. Persian, fr, auto")
+    s.add_argument("--language", "-l", help="language of this recording, e.g. German, fr, auto")
     s = sub.add_parser("stop", help="stop recording (and write notes)")
     s.add_argument("--no-summary", action="store_true")
     s.add_argument("--wait", action="store_true", help="wait until transcription finishes")
@@ -153,7 +159,7 @@ def main(argv=None):
     s.add_argument("file")
     s.add_argument("--title")
     s.add_argument("--conference", help="file into this conference by its programme")
-    s.add_argument("--language", "-l", help="language of the file, e.g. Persian, fr, auto")
+    s.add_argument("--language", "-l", help="language of the file, e.g. German, fr, auto")
     s.add_argument("--start", help="when the recording started, YYYY-MM-DDTHH:MM[:SS] (with --conference)")
     s.add_argument("--no-summary", action="store_true")
     s = sub.add_parser("list", help="list meetings")
@@ -206,15 +212,28 @@ def main(argv=None):
     s.add_argument("--model")
     s.add_argument("--meetings-dir")
     s.add_argument("--capture-bin")
-    s = sub.add_parser("language", help="show or set the default language (auto, Persian, fr, ...)")
+    s.add_argument("--screen-bin")
+    s = sub.add_parser("language", help="show or set the default language (auto, German, fr, ...)")
     s.add_argument("value", nargs="*")
     s.add_argument("--list", action="store_true", help="list all languages")
     s = sub.add_parser("audio", help="also save the audio of new recordings: on | off (default off)")
     s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("menubar", help="menu bar icon: on | off")
     s.add_argument("action", choices=["on", "off"])
-    s = sub.add_parser("siri", help="apps that let Siri and Spotlight start and stop recording: on | off")
+    s = sub.add_parser("siri", help="apps that let Siri and Spotlight start, stop and ask: on | off")
     s.add_argument("action", choices=["on", "off"])
+    s = sub.add_parser("screen", help="screen notes: a picture and its text when your screen changes: on | off (default off)")
+    s.add_argument("action", choices=["on", "off"])
+    s = sub.add_parser("agent", help="who answers your questions: claude | codex | auto")
+    s.add_argument("action", choices=["claude", "codex", "auto"])
+    s = sub.add_parser("ask", help="ask your AI about the live (or latest) recording")
+    s.add_argument("question", nargs="*", help="leave out to ask by voice")
+    s.add_argument("--agent", choices=["claude", "codex"])
+    s = sub.add_parser("open", help="open a Claude or Codex session on the live (or latest) recording")
+    s.add_argument("agent", choices=["claude", "codex"])
+    s = sub.add_parser("panel", help="open the menu bar window (--ask: start listening)")
+    s.add_argument("--ask", action="store_true")
+    s.add_argument("--corner", action="store_true", help="show or hide the small widget in the corner of the screen")
     sub.add_parser("doctor", help="check the installation")
     sub.add_parser("desktop-config", help="print the Claude Desktop MCP config snippet")
     sub.add_parser("config", help="print config path and values")
@@ -354,6 +373,8 @@ def main(argv=None):
             cfg.meetings_dir = a.meetings_dir
         if a.capture_bin:
             cfg.capture_bin = a.capture_bin
+        if a.screen_bin:
+            cfg.screen_bin = a.screen_bin
         cfg.meetings.mkdir(parents=True, exist_ok=True)
         cfg.save()
         print(f"Wrote {CONFIG_FILE}")
@@ -369,6 +390,23 @@ def main(argv=None):
             print(f"{languages.name(cfg.language)} ({cfg.language})")
     elif a.cmd == "audio":
         finish(daemon_call("/keep-audio", {"on": a.action == "on"}))
+    elif a.cmd == "screen":
+        finish(daemon_call("/screen", {"on": a.action == "on"}))
+    elif a.cmd == "agent":
+        finish(daemon_call("/agent", {"agent": a.action}))
+    elif a.cmd == "ask":
+        question = " ".join(a.question)
+        if not question:
+            print("Listening...", flush=True)
+            question = daemon_call("/listen", {}, 90).get("text") or sys.exit("I didn't hear a question.")
+            print(f"> {question}", flush=True)
+        r = daemon_call("/ask", {"question": question, "agent": a.agent}, 200)
+        print(r["answer"]) if r.get("ok") else sys.exit(r.get("error"))
+    elif a.cmd == "open":
+        r = daemon_call("/session", {"agent": a.agent})
+        subprocess.run(["open", r["url"]], check=True) if r.get("ok") else sys.exit(r.get("error"))
+    elif a.cmd == "panel":
+        macapps.panel("ask" if a.ask else "corner" if a.corner else "show")
     elif a.cmd == "menubar":
         print(macapps.menubar(a.action))
     elif a.cmd == "siri":

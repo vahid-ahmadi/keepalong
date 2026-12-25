@@ -27,6 +27,12 @@ For an in-room talk without a call use `sources=["mic"]`. If the user names the 
 7. Notes: `get_notes` per talk; `day_digest`. With notes provider "none", write the
    Summary and Key points yourself and `save_notes`.
 
+**Screen notes** (if the user turned them on): `get_screen()` returns what was on their screen, with
+times. Match it to the transcript to connect what they looked up with what was being said.
+
+**Working alongside**: during a long recording, carry on with the user's own task and call
+`follow_live(next_line)` before each answer that depends on what is being said.
+
 **Health**: after starting, check `recording_status`. "no signal" or "error" usually means
 a missing macOS permission (Microphone, or System Audio Recording for "capture").
 

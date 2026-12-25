@@ -13,5 +13,6 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest -q
       - run: swiftc -O -o /tmp/capture capture/capture.swift
-      - run: swiftc -O -o /tmp/menubar menubar/main.swift
+      - run: swiftc -O -o /tmp/screen capture/screen.swift
+      - run: menubar/build.sh /tmp/Keepalong.app
       - run: bash -n install.sh

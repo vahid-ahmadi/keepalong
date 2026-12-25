@@ -5,8 +5,9 @@
 #                    Smaller: small or base (100 languages), small.en or base.en (English only)
 #   --no-service     don't install the launchd background agent
 #   --no-claude      don't register the MCP server with Claude Code
-#   --no-menubar     don't add the menu bar icon
-#   --siri           add "Start Keepalong" and "Stop Keepalong" apps for Siri and Spotlight
+#   --no-codex       don't register the MCP server with Codex
+#   --no-menubar     don't add the menu bar app and widget
+#   --siri           add "Start", "Stop" and "Ask Keepalong" apps for Siri and Spotlight
 #   --dev            install the CLI in editable mode (code runs from this folder)
 #
 # Installs: whisper.cpp (Homebrew), uv, the keepalong CLI (~/.local/bin, a copy, so
@@ -20,6 +21,7 @@ HOME_DIR="${KEEPALONG_HOME:-$HOME/Library/Application Support/keepalong}"
 MODEL_NAME="large-v3-turbo-q5_0"
 SERVICE=1
 CLAUDE=1
+CODEX=1
 MENUBAR=1
 SIRI=0
 EDITABLE=""
@@ -28,10 +30,11 @@ while [ $# -gt 0 ]; do
     --model) MODEL_NAME="$2"; shift ;;
     --no-service) SERVICE=0 ;;
     --no-claude) CLAUDE=0 ;;
+    --no-codex) CODEX=0 ;;
     --no-menubar) MENUBAR=0 ;;
     --siri) SIRI=1 ;;
     --dev) EDITABLE="--editable" ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "Unknown option $1"; exit 64 ;;
   esac
   shift
@@ -77,10 +80,19 @@ if [ ! -f "$MODEL" ]; then
   mv "$MODEL.part" "$MODEL"
 fi
 
+# A separate helper, so a change to it never resets the audio permissions.
+SCREEN_SUM="$(shasum -a 256 < "$REPO/capture/screen.swift" | cut -d' ' -f1)"
+if [ ! -x "$HOME_DIR/bin/screen" ] || [ "$(cat "$HOME_DIR/bin/screen.sha256" 2>/dev/null)" != "$SCREEN_SUM" ]; then
+  say "Building the screen notes helper"
+  swiftc -O -target "$(uname -m)-apple-macos14.4" -o "$HOME_DIR/bin/screen" "$REPO/capture/screen.swift"
+  codesign -s - -f --identifier local.keepalong.screen "$HOME_DIR/bin/screen" 2>/dev/null
+  echo "$SCREEN_SUM" > "$HOME_DIR/bin/screen.sha256"
+fi
+
 say "Installing the keepalong CLI"
 uv tool install --force --quiet $EDITABLE "$REPO"
 BIN="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
-"$BIN/keepalong" init --model "$MODEL" --capture-bin "$HOME_DIR/bin/capture"
+"$BIN/keepalong" init --model "$MODEL" --capture-bin "$HOME_DIR/bin/capture" --screen-bin "$HOME_DIR/bin/screen"
 
 if [ "$SERVICE" = 1 ]; then
   say "Installing the background agent (launchd)"
@@ -90,10 +102,9 @@ fi
 if [ "$MENUBAR" = 1 ] && [ "$SERVICE" = 1 ]; then
   say "Building the menu bar app"
   APP="$HOME/Applications/Keepalong.app"
-  mkdir -p "$APP/Contents/MacOS"
-  swiftc -O -o "$APP/Contents/MacOS/Keepalong" "$REPO/menubar/main.swift"
-  cp "$REPO/menubar/Info.plist" "$APP/Contents/Info.plist"
-  codesign -s - -f "$APP" 2>/dev/null
+  "$REPO/menubar/build.sh" "$APP"
+  # Tells macOS about the widget and keepalong:// links.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
   "$BIN/keepalong" menubar on
 fi
 if [ "$SIRI" = 1 ]; then
@@ -105,14 +116,20 @@ if [ "$CLAUDE" = 1 ] && command -v claude >/dev/null; then
   claude mcp remove -s user keepalong >/dev/null 2>&1 || true
   claude mcp add -s user keepalong -- "$BIN/keepalong-mcp"
 fi
+if [ "$CODEX" = 1 ] && command -v codex >/dev/null; then
+  say "Registering the MCP server with Codex"
+  codex mcp remove keepalong >/dev/null 2>&1 || true
+  codex mcp add keepalong -- "$BIN/keepalong-mcp"
+fi
 
 cat <<EOF
 
-Done. Click the waveform icon in the menu bar to record, or try:
+Done. Click the Keepalong icon in the menu bar to record, or try:
   keepalong start "Weekly sync"     # mic + call audio
   keepalong tail                    # watch the transcript
   keepalong stop                    # finishes the transcript and writes notes.md
-  keepalong language Persian        # or "auto" (default); --list shows all 100
+  keepalong ask "What did they decide?"
+  keepalong language German         # or "auto" (default); --list shows all 100
 Meetings are saved in ~/Meetings (change in: keepalong config).
 
 On the first recording macOS asks for permission for "capture":

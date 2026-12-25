@@ -36,6 +36,8 @@ class Config:
     whisper_server: str = _which("whisper-server", "/opt/homebrew/bin", "/usr/local/bin")
     capture_bin: str = str(SUPPORT / "bin/capture")
     claude_bin: str = _which("claude", str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+    codex_bin: str = _which("codex", str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+    agent: str = "auto"  # who answers questions: "claude", "codex", or "auto" (the notes provider)
     # Who writes notes, digests and talk boundaries: see providers.py.
     summary: dict = field(default_factory=lambda: {"provider": "auto", "model": None, "base_url": None})
     auto_summarize: bool = True
@@ -50,6 +52,13 @@ class Config:
     vad_ratio: float = 2.0  # speech = louder than noise floor x this
     vad_min_level: float = 60.0  # ... and louder than this RMS (16-bit)
     keep_audio: bool = False  # also save audio.wav per meeting
+    # Screen notes: a picture and its text, each time the screen changes during a recording.
+    capture_screen: bool = False
+    screen_bin: str = str(SUPPORT / "bin/screen")
+    screen_every_s: float = 4.0
+    screen_exclude: list = field(default_factory=lambda: [  # apps whose windows are never captured
+        "local.keepalong.menubar", "com.apple.Passwords", "com.apple.keychainaccess", "com.1password.1password", "com.agilebits.onepassword7",
+        "com.bitwarden.desktop", "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal"])
     # Optional HTTP MCP endpoint (keepalong-mcp --http), off unless enabled.
     http_port: int = 8792
     http_allow_control: bool = False  # allow start/stop over HTTP

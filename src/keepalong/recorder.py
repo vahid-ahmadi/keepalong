@@ -3,6 +3,7 @@ in time order by one shared whisper-server, and handed to a Router that files
 each line: MeetingRouter (one folder) or ConferenceRouter (by programme)."""
 from __future__ import annotations
 
+import json
 import queue
 import subprocess
 import threading
@@ -76,6 +77,9 @@ class Recording:
         self.stopping = False
         self.wavs: dict[str, wave.Wave_write] = {}
         self.signal: dict[str, dict] = {}
+        self.screen: subprocess.Popen | None = None
+        self.screen_error: str | None = None
+        self.screen_count = 0
 
     # ------------------------------------------------------------ lifecycle
 
@@ -89,10 +93,13 @@ class Recording:
             t = threading.Thread(target=self._capture, args=(src,), daemon=True)
             t.start()
             self.threads.append(t)
+        if self.cfg.capture_screen and not any(s.startswith("file:") for s in self.sources):
+            self.set_screen(True)
         self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})")
 
     def stop(self):
         self.stopping = True
+        self.set_screen(False)
         for p in self.procs.values():
             if p.poll() is None:
                 p.terminate()
@@ -206,6 +213,53 @@ class Recording:
                 if not line.startswith("capture:"):
                     self.errors[src] = line
 
+    # ------------------------------------------------------------ screen
+
+    def screen_dir(self) -> Path:
+        if isinstance(self.router, ConferenceRouter):
+            return self.folder / "Screen" / f"{datetime.now():%Y-%m-%d}"
+        return self.folder
+
+    def set_screen(self, on: bool):
+        """Start or stop screen notes; can be switched during a recording."""
+        if self.screen and self.screen.poll() is None:
+            if on:
+                return
+            self.screen.terminate()
+        self.screen = self.screen_error = None
+        if not on:
+            return
+        folder = self.screen_dir()
+        (folder / "screens").mkdir(parents=True, exist_ok=True)
+        cmd = [self.cfg.screen_bin, "watch", "--dir", str(folder / "screens"), "--every", str(self.cfg.screen_every_s)]
+        for app in self.cfg.screen_exclude:
+            cmd += ["--exclude", app]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError as e:
+            self.screen_error = f"could not start: {e}"
+            return
+        self.screen = proc
+        threading.Thread(target=self._screen, args=(proc, folder), daemon=True).start()
+
+    def _screen(self, proc, folder: Path):
+        for raw in proc.stdout:
+            try:
+                self.add_screen(folder, json.loads(raw))
+            except (ValueError, KeyError, OSError) as e:
+                self.log(f"[screen] {e}")
+        error = proc.stderr.read().strip()
+        if error and self.screen is proc:
+            self.screen_error = error.splitlines()[-1]
+            self.log(f"[screen] {self.screen_error}")
+
+    def add_screen(self, folder: Path, shot: dict):
+        where = " - ".join(x for x in (shot["app"], shot["window"]) if x)
+        line = f"[{shot['time'][11:19]}] {where} (screens/{shot['file']}): {shot['text'][:3000]}"
+        with (folder / "screen.txt").open("a") as f:
+            f.write(" ".join(line.split()) + "\n")
+        self.screen_count += 1
+
     # ------------------------------------------------------------ transcription
 
     def _worker(self):
@@ -243,6 +297,8 @@ class Recording:
             **self.router.info(self.cfg.meetings),
             "started": self.started.isoformat(timespec="seconds"),
             "sources": {s: self._source_state(s) for s in self.sources},
+            "screen": {"on": bool(self.screen and self.screen.poll() is None), "count": self.screen_count,
+                       "error": self.screen_error},
             "language": self.language,
             "detected_language": self.tracker.current,
             "queued_utterances": self.jobs.qsize(),
