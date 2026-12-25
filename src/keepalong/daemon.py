@@ -696,8 +696,12 @@ def serve(cfg: Config | None = None):
             fn = routes.get((method, self.path))
             if not fn:
                 return self._send(404, {"ok": False, "error": "not found"})
-            n = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._send(400, {"ok": False, "error": "the request is not a JSON object"})
             try:
                 self._send(200, fn(body))
             except Exception as e:
