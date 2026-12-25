@@ -109,7 +109,7 @@ use the language of the conversation, because detection is unreliable on them. I
 language, setting it is faster and safer:
 
 ```bash
-keepalong language Persian             # default for new recordings; "auto" to go back
+keepalong language German              # default for new recordings; "auto" to go back
 keepalong language --list              # all 100
 keepalong start "Interview" --language fr
 keepalong transcribe talk.m4a --language German
@@ -295,7 +295,7 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | File transcription, meeting notes (claude-cli provider) | tested |
 | Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
 | MCP stdio (22 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
-| Languages | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech in one mixed file. On 10 minutes of a real Persian call, automatic detection gave the same number of lines and words as setting Persian by hand. The other languages rely on Whisper and are untested here |
+| Languages | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech in one mixed file. The other languages rely on Whisper and are untested here |
 | Menu bar, Siri and Spotlight | start, stop, timer, language and error messages tested against the live recorder; the *Start* and *Stop Keepalong* apps start and stop a real recording. The spoken Siri step itself is not yet tested |
 | Mic capture | works in a room and on calls |
 | Anthropic, OpenAI and Ollama providers | implemented, not yet run against the live services |
