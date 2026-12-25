@@ -33,6 +33,8 @@ fi
 mkdir -p "$APPS"
 say "Installing in $APPS"
 osascript -e 'tell application id "local.keepalong.menubar" to quit' >/dev/null 2>&1 || true
+# Until the old one has closed, macOS would send the new one's opening to it.
+for _ in $(seq 50); do pgrep -xU "$(id -u)" Keepalong >/dev/null || break; sleep 0.1; done
 if [ -d "$APPS/Keepalong.app" ]; then mv "$APPS/Keepalong.app" "$TMP/old.app"; fi
 mv "$TMP/new/Keepalong.app" "$APPS/Keepalong.app"
 [ -n "${KEEPALONG_NO_OPEN:-}" ] || open "$APPS/Keepalong.app"

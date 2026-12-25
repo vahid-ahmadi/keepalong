@@ -51,6 +51,8 @@ recording by itself. **Folder** shows its files in Finder. Pictures are there wh
 - **Ask** answers from the live recording. When nothing is being recorded, it answers from the recording named above the
   box: the latest one, unless you choose another. Each answer says which recording it came from. Click the microphone to ask out loud, and
   carry on until you stop talking. Answers are read out only when nothing is being recorded.
+  With no AI on this Mac, **Connect Claude** and **Connect ChatGPT** open Terminal, install the maker's own command (Claude
+  Code or Codex) and ask you to sign in on the maker's page.
   **Settings > AI** chooses whether Claude or Codex answers.
 - **Claude** and **Codex** open a new session in their desktop apps, or in Terminal if you only have the command, with a prompt that points to the
   recording. You read it and send it. The session opens in your meetings folder, so the app asks whether you
@@ -239,7 +241,7 @@ Set `"summary"` in the config (`keepalong config`):
 
 | `provider` | What writes notes | Key |
 |---|---|---|
-| `auto` (default) | `claude-cli` if Claude Code is installed, else `none` | none |
+| `auto` (default) | `claude-cli` if Claude Code is installed, else `codex-cli` if Codex is, else `none` | none |
 | `claude-cli` | headless Claude Code (`claude -p`, no tools, no MCP), your Claude login | none |
 | `codex-cli` | headless Codex (`codex exec`, no shell or web, read-only), your ChatGPT login | none |
 | `anthropic` | Anthropic API | `ANTHROPIC_API_KEY` or `keepalong key set anthropic` |
@@ -248,7 +250,7 @@ Set `"summary"` in the config (`keepalong config`):
 | `none` | nothing automatic: the AI you chat with writes notes via `save_notes` | none |
 
 Answers and notes use the best Claude model your plan has: Fable, else Opus, else Sonnet. The best ones use up a plan's
-limit sooner. For another one, set it: `"summary": {"provider": "claude-cli", "model": "sonnet"}`.
+limit sooner. With Codex they use the best model your version of it has. For another one, set it: `"summary": {"provider": "claude-cli", "model": "sonnet"}`.
 
 Example: `"summary": {"provider": "ollama", "model": "llama3.1"}`. Keys are read from the
 environment first, then the macOS Keychain. Keys are never stored in `config.json`. The

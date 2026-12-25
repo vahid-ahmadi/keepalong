@@ -7,7 +7,7 @@ import WidgetKit
 let support = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KEEPALONG_HOME"]
     ?? NSHomeDirectory() + "/Library/Application Support/keepalong")
 
-struct Turn: Identifiable, Equatable { let id = UUID(); var q: String; var a: String?; var failed = false; var source: String? }
+struct Turn: Identifiable, Equatable { let id = UUID(); var q: String; var a: String?; var failed = false; var source: String?; var signIn: String? }
 struct Past: Identifiable, Equatable {
     let id, title, start: String  // start: 2026-01-31T15:37
     var label: String {
@@ -48,6 +48,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var hasNotes = false  // the recording below has written notes
     @Published var pictures = 0  // screen notes of the recording below
     @Published var about: Past?  // the recording to ask about; nil is the live or latest one
+    @Published var needsAI = false  // no AI on this Mac could answer a question
     @Published var agent = "auto"
     @Published var agents: [String: Bool] = [:]
     @Published var lines: [Line] = []
@@ -136,6 +137,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         let film = s?["video"] as? [String: Any]
         video = recording ? film?["on"] as? Bool ?? false : s?["record_video"] as? Bool ?? false
         commands = s?["agents"] as? [String: Bool] ?? [:]
+        needsAI = s?["needs_ai"] as? Bool ?? false
         agent = s?["agent"] as? String ?? "auto"
         agents = s?["agents"] as? [String: Bool] ?? [:]
         problems = (s?["sources"] as? [String: String] ?? [:]).filter { $0.value != "ok" }.sorted { $0.key < $1.key }
@@ -261,6 +263,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         guard let i = turns.firstIndex(where: { $0.id == id }) else { return }
         turns[i].a = reply?["answer"] as? String ?? reply?["error"] as? String ?? "The recorder did not answer."
         turns[i].failed = reply?["ok"] as? Bool != true
+        turns[i].signIn = turns[i].failed ? reply?["agent"] as? String : nil
         if let by = reply?["by"] as? String, let title = reply?["title"] as? String {
             // A long transcript is cut to its last part, about an hour, so say what the answer is from.
             turns[i].source = "\(by), from \(reply?["partial"] as? Bool == true ? "the last part of " : "")“\(title)”"
@@ -306,6 +309,16 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     /// Whether an app on this Mac opens the agent's links.
     func hasApp(_ agent: String) -> Bool {
         URL(string: "\(agent)://").flatMap(NSWorkspace.shared.urlForApplication(toOpen:)) != nil
+    }
+
+    /// Installs the agent's command if it is missing and signs in, in the terminal, where you see each step.
+    func connect(_ agent: String) async {
+        message = nil
+        let reply = await call("/connect", ["agent": agent])
+        guard let file = reply?["file"] as? String, NSWorkspace.shared.open(URL(fileURLWithPath: file)) else {
+            message = reply?["error"] as? String ?? "That could not be opened."
+            return
+        }
     }
 
     /// The agent's own app, or its command-line version in the terminal if there is no app.

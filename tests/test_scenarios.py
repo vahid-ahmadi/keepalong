@@ -322,3 +322,22 @@ def test_claude_uses_the_best_model_and_falls_back(cfg, tmp_path, monkeypatch):
     cfg.claude_bin = script(tmp_path / "claude", f'echo "$@" >> "{log}"; cat > /dev/null; echo yes\n')
     providers.complete(cfg, "x")
     assert "--model haiku" in log.read_text() and "fallback" not in log.read_text()
+
+
+def test_without_an_ai_the_window_offers_to_connect_one(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(agents, "SUPPORT", tmp_path / "s")
+    none, codex = str(tmp_path / "none"), script(tmp_path / "codex cli", "exit 0\n")
+    cfg.summary, cfg.claude_bin, cfg.codex_bin = {"provider": "auto"}, none, none
+    d = daemon(cfg)
+    monkeypatch.setattr(cfg, "find_agents", lambda: None)
+    assert d.status()["needs_ai"] is True and d.status()["notes_provider"] == "none"
+    for agent in ("claude", "codex"):
+        text = open(d.connect(agent)["file"]).read()
+        assert "install.sh" in text and agents.LOGIN[agent] in text
+        assert os.system(f"zsh -n '{d.connect(agent)['file']}'") == 0
+    assert d.connect("other")["ok"] is False
+    # Only ChatGPT here: it answers and writes the notes. Its command is there already, so connecting only signs in.
+    cfg.codex_bin = codex
+    assert d.status()["needs_ai"] is False and d.status()["notes_provider"] == "codex-cli"
+    text = open(d.connect("codex")["file"]).read()
+    assert "install.sh" not in text and f"'{codex}' login" in text
