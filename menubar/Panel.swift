@@ -110,6 +110,16 @@ struct Close: LabelStyle {
     }
 }
 
+/// A group of its own.
+struct Card: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(6)
+            .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 11))
+            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.07)) }
+            .padding(.top, 8)
+    }
+}
+
 /// Settings, in the corner of the window.
 struct Gear: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View { Item(c: c) }
@@ -150,7 +160,9 @@ struct Panel: View {
             } else {
                 actions
                 notices
-                about
+                if r.current != nil { recording }
+                ai
+                if !r.recording { responsibly }
             }
         }
         .padding(8)
@@ -159,28 +171,27 @@ struct Panel: View {
         .font(.system(size: 13))
     }
 
-    /// Everything about one recording: the live one, or the one chosen here.
-    var about: some View {
+    /// What was recorded: the live recording, or the one chosen here, and its files.
+    var recording: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !r.lines.isEmpty { transcript }
-            if !r.recording, !r.recent.isEmpty { choosing }
+            if r.recording { if !r.lines.isEmpty { transcript } } else if !r.recent.isEmpty { choosing }
+            HStack(spacing: 5) {
+                if r.hasNotes, !r.recording {
+                    Button { r.openNotes(); close() } label: { Label("Notes", systemImage: "note.text") }.help("Open the written notes")
+                }
+                Button { r.openTranscript(); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
+                    .help(r.recording ? "Watch the words appear" : "Read what was said")
+                Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
+            }.buttonStyle(Tile()).padding(.top, 4)
+        }.modifier(Card())
+    }
+
+    /// Everything an AI can do with it.
+    var ai: some View {
+        VStack(alignment: .leading, spacing: 0) {
             asking
             handoff
-            if r.current != nil {
-                HStack(spacing: 5) {
-                    if r.hasNotes, !r.recording {
-                        Button { r.openNotes(); close() } label: { Label("Notes", systemImage: "note.text") }.help("Open the written notes")
-                    }
-                    Button { r.openTranscript(); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
-                        .help(r.recording ? "Watch the words appear" : "Read what was said")
-                    Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
-                }.buttonStyle(Tile()).padding(.top, 5)
-            }
-        }
-        .padding(6)
-        .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 11))
-        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.07)) }
-        .padding(.top, 8)
+        }.modifier(Card())
     }
 
     // MARK: parts
@@ -219,7 +230,6 @@ struct Panel: View {
                     Button { Task { await r.startRoom() } } label: { Label("Record the Room", systemImage: "person.2") }
                     Button { Task { await r.startWebinar() } } label: { Label("Record a Webinar", systemImage: "play.rectangle") }
                 }.buttonStyle(Row(badge: true))
-                responsibly
             }
         }.disabled(r.busy != nil)
     }
@@ -235,28 +245,25 @@ struct Panel: View {
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// Never in the way: one quiet line that opens when it is clicked.
+    /// Never in the way: a quiet last line that opens when it is clicked.
     var responsibly: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { reading.toggle() } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "info.circle").frame(width: 26)
+                HStack(spacing: 5) {
                     Text("Tell people you're recording")
-                    Spacer()
-                    Image(systemName: reading ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
-                }.contentShape(.rect)
+                    Image(systemName: reading ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold))
+                }.frame(maxWidth: .infinity, minHeight: 20).contentShape(.rect)
             }.buttonStyle(.plain).accessibilityHint("Shows how to record responsibly")
             if reading {
                 Group {
-                    Text("Record responsibly").fontWeight(.semibold).foregroundStyle(.primary)
                     Text("Keepalong is free, open-source software, provided as is. You choose what to record, and you are responsible for having the right to do so.")
                     Text("Tell people before you record them, and get their agreement where the law requires it. Don't record films, music, courses or online videos without permission.")
                     Text("Your recordings stay on your Mac. Keepalong's contributors never receive them and, as far as the law allows, accept no liability for how the software is used.")
-                }.fixedSize(horizontal: false, vertical: true).padding(.leading, 36).padding(.trailing, 6)
+                }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8)
             }
         }
         .font(.system(size: 11)).foregroundStyle(.secondary)
-        .padding(.horizontal, 9).padding(.top, 5).padding(.bottom, reading ? 4 : 1)
+        .padding(.top, 6).padding(.bottom, reading ? 6 : 0)
     }
 
     func toggle(_ name: String, _ on: Bool, _ path: String) -> some View {
@@ -395,7 +402,7 @@ struct Panel: View {
             .padding(.leading, 9).padding(.trailing, 3).frame(height: 30)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.75), in: .rect(cornerRadius: 8))
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(typing ? AnyShapeStyle(Color.brand.opacity(0.55)) : AnyShapeStyle(Color.primary.opacity(0.1))) }
-        }.padding(.top, 3).padding(.bottom, 5)
+        }.padding(.bottom, 5)
     }
 
     func submit() {

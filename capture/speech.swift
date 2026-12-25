@@ -133,11 +133,14 @@ func read(_ n: Int) -> Data? {
     return d
 }
 
+/// The sound, after 0.3 s of silence: without it Apple's models can miss the first word.
 func buffer(_ pcm: Data) -> AVAudioPCMBuffer? {
-    guard let f = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
-          let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(pcm.count / 2)), let to = b.int16ChannelData else { return nil }
+    let quiet = 4800, n = pcm.count / 2
+    guard n > 0, let f = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
+          let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(quiet + n)), let to = b.int16ChannelData else { return nil }
     b.frameLength = b.frameCapacity
-    _ = pcm.withUnsafeBytes { memcpy(to[0], $0.baseAddress!, pcm.count / 2 * 2) }
+    memset(to[0], 0, quiet * 2)
+    _ = pcm.withUnsafeBytes { memcpy(to[0] + quiet, $0.baseAddress!, n * 2) }
     return b
 }
 
