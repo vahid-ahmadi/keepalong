@@ -17,7 +17,8 @@ from .config import SUPPORT, Config
 AGENTS = {"claude": "claude-cli", "codex": "codex-cli"}
 NAMES = {"claude-cli": "Claude", "codex-cli": "Codex", "anthropic": "Claude", "openai": "OpenAI", "ollama": "Ollama on this Mac"}
 NO_AI = ("No AI is connected, so questions can't be answered here. Recording and transcripts still work. "
-         "To ask questions, install Claude Code or Codex and sign in, or use a local model with Ollama (see the README).")
+         "To ask questions, install Claude Code or Codex and sign in, or use a local model with Ollama (see the README). "
+         "You can still give the recording to your AI: open it in Claude or Codex, or copy the transcript.")
 MAX_TRANSCRIPT, MAX_SCREEN = 60_000, 12_000
 
 ASK_PROMPT = """You are helping someone who is in "{title}" {when}. Below are the transcript so far and,
@@ -57,6 +58,21 @@ def screen_file(folder: Path) -> Path | None:
 def screen_lines(folder: Path) -> list[str]:
     p = screen_file(folder)
     return p.read_text().splitlines() if p and p.exists() else []
+
+
+def spoken(folder: Path) -> list[str]:
+    """The lines someone said: not the markers of when it started and stopped."""
+    return [l for l in storage.lines(folder) if storage.LINE.match(l)]
+
+
+def too_long(folder: Path) -> bool:
+    """Whether a question gets only the last part of the transcript."""
+    return len("\n".join(storage.lines(folder))) > MAX_TRANSCRIPT
+
+
+def missing(provider: str) -> str:
+    return (f"{NAMES[provider]} is not installed for the terminal on this Mac, so it can't answer here. "
+            "Choose another AI in Settings > Answers From, or use the buttons below.")
 
 
 def installed(cfg: Config) -> dict[str, bool]:

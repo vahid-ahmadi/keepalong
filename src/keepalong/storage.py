@@ -38,12 +38,14 @@ def new_meeting(root: Path, title: str | None, when: datetime | None = None, **m
 
 
 def read_meta(folder: Path) -> dict:
-    p = folder / "meta.json"
-    return json.loads(p.read_text()) if p.exists() else {"title": folder.name}
+    try:
+        return json.loads((folder / "meta.json").read_text())
+    except (OSError, ValueError):  # none, or one damaged by a crash: the folder still lists and opens
+        return {"title": folder.name}
 
 
 def write_meta(folder: Path, meta: dict) -> None:
-    (folder / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
+    write_atomic(folder / "meta.json", json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
 
 
 def update_meta(folder: Path, **changes) -> dict:

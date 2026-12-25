@@ -42,10 +42,13 @@ done
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
-# Installing restarts the recorder, which would cut a recording short.
+# Installing restarts the recorder, which would cut a recording short, or one that is still being written down.
 not_recording() {
-  if command -v keepalong >/dev/null && keepalong status 2>/dev/null | grep -Eq '"recording": *true'; then
-    die "Keepalong is recording. Stop the recording, then run this again."
+  local KA
+  KA="$(command -v keepalong || echo "$HOME/.local/bin/keepalong")"  # also when ~/.local/bin is not on the PATH
+  [ -x "$KA" ] || return 0
+  if "$KA" status 2>/dev/null | grep -Eq '"recording": *true|: *"(finishing|transcribing)'; then
+    die "Keepalong is recording, or still writing a recording down. Stop the recording, wait a minute, then run this again."
   fi
 }
 not_recording

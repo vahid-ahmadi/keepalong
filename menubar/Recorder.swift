@@ -88,10 +88,12 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
 
     func refresh() async {
         let s = await call("/status")
+        if s == nil, busy != nil { return }  // it is busy starting or stopping, not off
         running = s != nil
         let was = recording
         recording = s?["recording"] as? Bool ?? false
         if recording, !was { turns = []; cleared = nil; about = nil }  // earlier answers were about another recording
+        if was, !recording { await loadRecent() }  // the one just made is now the latest
         title = s?["title"] as? String ?? ""
         started = (s?["started"] as? String).flatMap(Self.stamp.date(from:))
         folder = s?["path"] as? String
@@ -109,13 +111,12 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         agent = s?["agent"] as? String ?? "auto"
         agents = s?["agents"] as? [String: Bool] ?? [:]
         problems = (s?["sources"] as? [String: String] ?? [:]).filter { $0.value != "ok" }.sorted { $0.key < $1.key }
-            .map { "\($0.key == "system" ? "Call audio" : $0.key == "mic" ? "Microphone" : $0.key): \($0.value)" }
+            .map { "\($0.key == "system" ? "Sound from the Mac" : $0.key == "mic" ? "Microphone" : $0.key): \($0.value)" }
+        if let error = s?["error"] as? String { problems.insert(error, at: 0) }
         if let error = screen?["error"] as? String { problems.append("Screen: \(error)") }
         if let error = film?["error"] as? String { problems.append("Video: \(error)") }
-        if film?["protected"] as? Bool == true { problems.append("A paid streaming service is open. It is left out of the video.") }
-        job = (s?["jobs"] as? [String: String])?.first {
-            $0.value.hasPrefix("writing") || $0.value.hasPrefix("finishing") || $0.value.contains("failed")
-        }.map { "\($0.key): \($0.value)" }
+        if film?["protected"] as? Bool == true { problems.append("A paid streaming service is open. Its window and the sound the Mac plays are left out of the video.") }
+        job = s?["job"] as? String
         if running, languages.isEmpty, let l = await call("/languages") {
             languages = l["languages"] as? [String: String] ?? [:]
             englishOnly = l["english_only_model"] as? Bool ?? false
@@ -178,21 +179,46 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     func startCall() async { await send("/start", ["title": "Call"], "Starting…") }
     func startRoom() async { await send("/start", ["title": "Meeting", "sources": ["mic"]], "Starting…") }
     func startPlaying() async {
+        let asked = !UserDefaults.standard.bool(forKey: "rights")
         guard mayCopy() else { return }
         await send("/start", ["title": "Playing", "sources": ["system"]], "Starting…")
+        if asked { tell() }
     }
     func setVideo(_ on: Bool) async {
+        let asked = on && !UserDefaults.standard.bool(forKey: "rights")
         guard !on || mayCopy() else { return }
         await send("/video", ["on": on], "Saving…")
+        if asked { tell() }
+    }
+
+    /// Shows the message in a window of its own, for when the menu was closed by a question or a file dialog.
+    func tell() {
+        guard let message else { return }
+        let a = NSAlert()
+        a.messageText = message
+        NSApp.activate(ignoringOtherApps: true)
+        a.window.level = .popUpMenu
+        a.runModal()
     }
     func stop() async { await send("/stop", [:], "Stopping…") }
 
-    func startService() {
+    func startService() async {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         p.arguments = ["bootstrap", "gui/\(getuid())",
                        NSHomeDirectory() + "/Library/LaunchAgents/local.keepalong.daemon.plist"]
         try? p.run()
+        busy = "Starting the recorder…"
+        message = nil
+        for _ in 0..<10 {
+            if await call("/status") != nil { break }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        busy = nil
+        await refresh()
+        if !running {
+            message = "The recorder did not start. Install Keepalong again (your recordings and settings are kept), or run keepalong doctor in Terminal."
+        }
     }
 
     func ask(_ question: String) async {
@@ -203,7 +229,10 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         guard let i = turns.firstIndex(where: { $0.id == id }) else { return }
         turns[i].a = reply?["answer"] as? String ?? reply?["error"] as? String ?? "The recorder did not answer."
         turns[i].failed = reply?["ok"] as? Bool != true
-        if let by = reply?["by"] as? String, let title = reply?["title"] as? String { turns[i].source = "\(by), from “\(title)”" }
+        if let by = reply?["by"] as? String, let title = reply?["title"] as? String {
+            // A long transcript is cut to its last part, about an hour, so say what the answer is from.
+            turns[i].source = "\(by), from \(reply?["partial"] as? Bool == true ? "the last part of " : "")“\(title)”"
+        }
     }
 
     /// A spoken conversation: listen, answer, listen again, until you say nothing.
@@ -250,6 +279,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     /// The agent's own app, or its command-line version in the terminal if there is no app.
     func openSession(_ agent: String, terminal: Bool = false) async {
         let terminal = terminal || !hasApp(agent)
+        message = nil
         let reply = await call("/session", ["agent": agent, "meeting": about?.id as Any? ?? NSNull(), "terminal": terminal])
         let url = (reply?["file"] as? String).map { URL(fileURLWithPath: $0) } ?? (reply?["url"] as? String).flatMap(URL.init(string:))
         guard let url, NSWorkspace.shared.open(url) else {
@@ -262,9 +292,10 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     func copyPrompt(text: Bool) async {
         let reply = await call("/session", ["meeting": about?.id as Any? ?? NSNull(), "text": text])
         guard let prompt = reply?["prompt"] as? String else {
-            message = reply?["error"] as? String
+            message = reply?["error"] as? String ?? "The recorder did not answer."
             return
         }
+        message = nil
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(prompt, forType: .string)
         copied = true
@@ -294,12 +325,13 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         p.canCreateDirectories = true
         p.directoryURL = URL(fileURLWithPath: meetings)
         p.prompt = "Save Here"
-        p.message = "New recordings will be saved in this folder. Earlier ones stay where they are."
+        p.message = "New recordings will be saved in this folder. Earlier ones stay where they are, and the menu lists only what is in the new folder."
         NSApp.activate(ignoringOtherApps: true)
         guard p.runModal() == .OK, let url = p.url else { return }
         about = nil
         turns = []
         await send("/folder", ["path": url.path], "Saving…")
+        tell()  // the menu is closed by now, so a folder that can't be used is said here
         await loadRecent()
     }
 

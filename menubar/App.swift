@@ -170,6 +170,26 @@ enum Brand {
     shot("corner-ready", corner: true) { _ in }
     shot("corner-recording", corner: true, seminar)
     shot("corner-dark", dark: true, corner: true, seminar)
+    // What a user must be able to read and act on.
+    shot("off") { r in
+        r.running = false
+        r.message = "The recorder did not start. Install Keepalong again (your recordings and settings are kept), or run keepalong doctor in Terminal."
+    }
+    shot("long") { r in
+        let long = "Quarterly review of the regional housing programme with the finance and planning teams"
+        r.recent = [Past(id: "1", title: long, start: "2026-01-05T10:11"), Past(id: "2", title: "Call", start: "2026-01-04T09:00")]
+        r.message = "A paid streaming service is open in Safari (“Netflix - Wikipedia”), and those can't be recorded. Close it, then try again."
+        r.job = "2026-01-05 1011 Call: notes failed: Claude Code could not answer. If you are signed out, open Terminal, run claude and sign in, then try again."
+    }
+    shot("problems") { r in
+        seminar(r)
+        r.title = "Quarterly review of the regional housing programme with the finance and planning teams"
+        r.video = true
+        r.problems = ["The transcript can't be saved in /Volumes/Talks/2026-01-05 1011 Call: No space left on device. Stop, then check the folder and the disk.",
+                      "Call audio: no signal for 45 s (check System Audio Recording / Microphone permission)",
+                      "A paid streaming service is open. Its window and the sound the Mac plays are left out of the video."]
+        r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > Answers From, or use the buttons below.", failed: true)]
+    }
     shot("answer") { r in
         seminar(r)
         r.turns = [Turn(q: "What do they mean by pass-through?", a: "How much of a rise in mortgage rates shows up in rents. The speaker puts it at **about 40% in the first year** [10:12], after controlling for region.", source: "Claude, from “Seminar: housing and interest rates”")]

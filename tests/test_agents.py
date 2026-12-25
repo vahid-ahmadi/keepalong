@@ -17,6 +17,8 @@ def cfg(tmp_path, monkeypatch):
     monkeypatch.setattr("keepalong.daemon.LOG_DIR", tmp_path / "log")
     monkeypatch.setattr(conference, "all_conferences", lambda c: [])
     monkeypatch.setattr(conference, "registry", dict)  # never the conferences on this Mac
+    monkeypatch.setattr(conference, "REGISTRY", tmp_path / "conferences.json")  # and never write to its list of them
+    monkeypatch.setattr("keepalong.config.agent_bin", lambda name: name)  # nor its agents
 
     def no_ai(*a, **k):
         raise AssertionError("a test tried to call a real AI")

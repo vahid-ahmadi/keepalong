@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -50,12 +51,16 @@ class Daemon:
         self.rec: Recording | None = None
         self.lock = threading.RLock()
         self.jobs: dict[str, str] = {}  # background jobs: target -> state
+        self.finishing: list[threading.Thread] = []  # recordings still being transcribed and filed
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
         self.work_lock = threading.Lock()  # one conference_work at a time (scheduler vs stop)
         # After a restart/reboot, pick up conferences that still have work pending.
         for c in conference.all_conferences(cfg):
-            if c.meta().get("recorded_days"):
-                self.watch.add(c.root)
+            try:
+                if c.meta().get("recorded_days"):
+                    self.watch.add(c.root)
+            except (OSError, ValueError) as e:  # one unreadable conference must not keep the recorder from starting
+                log(f"skipped {c.root}: {e}")
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     # ------------------------------------------------------------ language
@@ -171,23 +176,34 @@ class Daemon:
         folder, live = self._current(ref)
         if not folder:
             return {"ok": False, "error": "Nothing recorded yet. Start a recording, then ask about it."}
+        self.cfg.find_agents()
         by = agents.choose(self.cfg, agent)
         if by in (None, "none"):
             return {"ok": False, "error": agents.NO_AI}
+        if by in agents.AGENTS.values() and not agents.installed(self.cfg)[by.split("-")[0]]:
+            return {"ok": False, "error": agents.missing(by)}
+        if not agents.spoken(folder) and not agents.screen_lines(folder):
+            return {"ok": False, "error": "Nothing has been written down yet. Ask again in a moment." if live else
+                    "Nothing was said in this recording."}
         try:
             answer = agents.ask(self.cfg, folder, question, live, agent, history)
         except Exception as e:
             log(f"ask failed: {e}")
             return {"ok": False, "error": str(e)}
         return {"ok": True, "answer": answer, "about": storage.ident(self.cfg.meetings, folder),
-                "by": agents.NAMES.get(by, by), "title": storage.read_meta(folder).get("title") or folder.name}
+                "by": agents.NAMES.get(by, by), "title": storage.read_meta(folder).get("title") or folder.name,
+                "partial": agents.too_long(folder)}
 
     def session(self, agent=None, ref=None, terminal=False, text=False) -> dict:
         """The link that opens a new agent session on this recording, and its prompt for pasting anywhere."""
         folder, live = self._current(ref)
         if not folder:
             return {"ok": False, "error": "Nothing recorded yet. Start a recording first."}
+        if text and not agents.spoken(folder):
+            return {"ok": False, "error": "Nothing has been written down yet, so there is no transcript to copy." if live
+                    else "Nothing was said in this recording, so there is no transcript to copy."}
         if terminal:
+            self.cfg.find_agents()
             try:
                 return {"ok": True, "file": str(agents.terminal(self.cfg, agent, folder, live))}
             except (ValueError, OSError) as e:
@@ -261,6 +277,7 @@ class Daemon:
             if self.rec:
                 return {"ok": False, "error": "Already recording.", **self.rec.status()}
             sources = sources or self.cfg.default_sources
+            self.jobs = {k: v for k, v in self.jobs.items() if self._busy(v)}  # earlier results are old news now
             if sources == ["system"] and (app := self._streaming()):
                 return {"ok": False, "error": f"A paid streaming service is open in {app}, and those can't be recorded. "
                                               "Close it, then try again."}
@@ -276,13 +293,21 @@ class Daemon:
                 meta = {"sources": sources, "language": language}
                 if event:
                     meta["calendar_event"] = event
-                router = MeetingRouter(storage.new_meeting(self.cfg.meetings, title, **meta))
+                try:
+                    router = MeetingRouter(storage.new_meeting(self.cfg.meetings, title, **meta))
+                except OSError as e:
+                    return {"ok": False, "error": f"Keepalong can't save in {self.cfg.meetings}: {e.strerror or e}. If it is on "
+                                                  "a drive, connect it. Or choose another folder in Settings > Change "
+                                                  "Recordings Folder."}
             rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
             try:
                 rec.start()
             except Exception as e:
                 log(f"start failed: {e}")
-                return {"ok": False, "error": str(e), "path": str(router.folder)}
+                if isinstance(router, MeetingRouter) and not rec.threads:  # nothing was recorded: leave no empty folder
+                    shutil.rmtree(router.folder, ignore_errors=True)
+                return {"ok": False, "error": f"The recording could not start: {e}. Run keepalong doctor in Terminal to "
+                                              "see what is missing."}
             self.rec = rec
             log(f"recording ({router.context}) -> {router.folder}")
             return {"ok": True, **rec.status()}
@@ -298,21 +323,25 @@ class Daemon:
         name = info["meeting"]
 
         def finish():
-            self.jobs[name] = "finishing transcription"
-            rec.stop()
-            with self.lock:
-                if not self.rec:
-                    self.whisper.stop()
+            try:
+                rec.stop()
+            except Exception:
+                log(traceback.format_exc())
+            finally:
+                self.jobs[name] = "transcribed"  # whatever happened, it is no longer being finished
+                with self.lock:
+                    if not self.rec and not any(v.startswith(("transcribing", "finishing")) for v in self.jobs.values()):
+                        self.whisper.stop()
             log(f"stopped {name}")
             self._learn(rec)
-            self.jobs[name] = "transcribed"
             if isinstance(rec.router, ConferenceRouter):
                 self.conference_work(rec.router.conf, force=True, notes_on=want)
-            elif want:
+            elif want and agents.spoken(rec.router.folder):  # nothing said: nothing to write notes about
                 self._meeting_notes(rec.router.folder)
 
         self.jobs[name] = "finishing transcription"
         t = threading.Thread(target=finish, daemon=True)
+        self.finishing = [x for x in self.finishing if x.is_alive()] + [t]
         t.start()
         if wait:
             t.join()
@@ -499,12 +528,25 @@ class Daemon:
                 if p:
                     return {"ok": True, "added_to": str(p), "section": "My questions"}
             now = datetime.now()
-            r.write(now, f"[{now:%H:%M:%S}] Note: {text}\n")
+            self.rec._write(now, f"[{now:%H:%M:%S}] Note: {text}\n")
+            if self.rec.error:
+                return {"ok": False, "error": self.rec.error}
             return {"ok": True, "added_to": "transcript"}
 
+    @staticmethod
+    def _busy(state: str) -> bool:
+        return state.startswith(("finishing", "writing", "transcribing"))
+
+    def _job(self) -> str | None:
+        """The one line about background work worth showing: what is being done, else what failed last."""
+        latest = list(self.jobs.items())[::-1]
+        return next((f"{k}: {v}" for k, v in latest if self._busy(v)),
+                    next((f"{k}: {v}" for k, v in latest if "failed" in v), None))
+
     def status(self) -> dict:
+        self.cfg.find_agents()
         with self.lock:
-            s = {"recording": bool(self.rec), "meetings_dir": str(self.cfg.meetings),
+            s = {"recording": bool(self.rec), "job": self._job(), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
@@ -601,6 +643,8 @@ def serve(cfg: Config | None = None):
     finally:
         if d.rec:
             d.stop(False, wait=True)
+        for t in d.finishing:  # a recording stopped a moment ago still has lines to write and files to close
+            t.join(110)
         d.whisper.stop()
 
 

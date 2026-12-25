@@ -86,8 +86,10 @@ def register(conf_root: Path, name: str):
 def all_conferences(cfg: Config) -> list["Conference"]:
     seen, out = set(), []
     paths = [Path(p) for p in registry().values()]
-    if cfg.meetings.exists():
+    try:
         paths += [p for p in cfg.meetings.iterdir() if (p / "conference.json").exists()]
+    except OSError:  # the folder is gone (a drive that is not connected) or may not be read
+        pass
     for p in paths:
         if p.exists() and p.resolve() not in seen:
             seen.add(p.resolve())
