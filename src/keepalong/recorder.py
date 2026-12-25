@@ -107,6 +107,7 @@ class Recording:
         self.film: subprocess.Popen | None = None
         self.film_path: Path | None = None
         self.film_reader: threading.Thread | None = None
+        self.film_lock = threading.Lock()
         self.film_start: float | None = None  # epoch seconds of its first picture
         self.film_error: str | None = None
         self.film_hides = False  # a paid streaming service is on screen
@@ -124,17 +125,21 @@ class Recording:
             t = threading.Thread(target=self._capture, args=(src,), daemon=True)
             t.start()
             self.threads.append(t)
-        if self.cfg.capture_screen and not any(s.startswith("file:") for s in self.sources):
-            self.set_screen(True)
         if self.filming:
             self._start_film()
+        if self.cfg.capture_screen and not any(s.startswith("file:") for s in self.sources):
+            if self.filming:
+                threading.Thread(target=self._screen_after_film, daemon=True).start()
+            else:
+                self.set_screen(True)
         self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})")
 
     def stop(self):
-        self.stopping = True
-        self.set_screen(False)
-        if self.film and self.film.poll() is None:
-            self.film.terminate()  # it closes its file by itself
+        with self.film_lock:  # nothing that looks at the screen starts after this
+            self.stopping = True
+            self.set_screen(False)
+            if self.film and self.film.poll() is None:
+                self.film.terminate()  # it closes its file by itself
         for p in self.procs.values():
             if p.poll() is None:
                 p.terminate()
@@ -350,8 +355,32 @@ class Recording:
         except OSError as e:
             self.film_error = f"could not start: {e}"
             return
-        self.film_reader = threading.Thread(target=self._film_output, args=(self.film,), daemon=True)
+        self.film_reader = threading.Thread(target=self._keep_filming, args=(cmd,), daemon=True)
         self.film_reader.start()
+
+    def _keep_filming(self, cmd: list[str], tries: int = 4, pause: float = 1):
+        """macOS sometimes drops a film before its first picture, so then it is started again."""
+        for left in reversed(range(tries)):
+            self._film_output(self.film)
+            if self.film.wait() != 3 or self.film_start or not left:
+                return
+            time.sleep(pause)
+            with self.film_lock:
+                if self.stopping:
+                    return
+                self.film_path.unlink(missing_ok=True)
+                self.film_error = None
+                self.film = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def _screen_after_film(self):
+        """Screen notes start once the film has its first picture: macOS can drop one of two that start together."""
+        for _ in range(100):
+            if self.film_start or self.stopping or not self.film_reader or not self.film_reader.is_alive():
+                break
+            time.sleep(0.1)
+        with self.film_lock:
+            if not self.stopping and self.cfg.capture_screen:
+                self.set_screen(True)
 
     def _film_output(self, proc):
         for line in proc.stdout:

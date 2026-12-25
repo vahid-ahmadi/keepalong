@@ -163,7 +163,7 @@ def film(cfg, tmp_path, text, save_audio=False):
     (folder / "audio-mic.wav").write_text("sound")
     r.wavs["mic"], r.mic_start = object(), 101.5
     r._start_film()
-    r.film.wait()
+    r.film_reader.join(10)
     r._finish_film()
     return folder, r
 
@@ -175,6 +175,15 @@ printf film > "$3"; echo "started 100.0"; echo "Filming stopped: the display wen
 """)
     assert (folder / "video.mov").read_text() == "mixed" and (folder / "audio-mic.wav").exists()
     assert "display went away" in r.status()["video"]["error"]
+
+
+def test_a_film_dropped_before_its_first_picture_starts_again(cfg, tmp_path):
+    folder, r = film(cfg, tmp_path, f"""
+if [ "$1" = join ]; then printf mixed > "$9"; exit 0; fi
+if [ ! -e {tmp_path}/once ]; then touch {tmp_path}/once; echo "Filming stopped: interrupted" >&2; exit 3; fi
+printf film > "$3"; echo "started 100.0"
+""")
+    assert (folder / "video.mov").read_text() == "mixed" and r.status()["video"]["error"] is None
 
 
 def test_a_film_without_permission_keeps_the_voice(cfg, tmp_path):
