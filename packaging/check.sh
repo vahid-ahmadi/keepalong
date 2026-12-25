@@ -53,8 +53,15 @@ heard() { # model
 }
 if [ "${MAC%%.*}" -ge 26 ]; then
   [ "$("$KA" model)" = apple ]
-  "$A/bin/speech" get en || true
-  heard apple
+  if "$A/bin/speech" get en 2> "$HOME/get.log"; then
+    heard apple
+  elif [ "$(sysctl -n kern.hv_vmm_present)" = 1 ]; then  # a virtual Mac, as on GitHub, can't always get Apple's models
+    cat "$HOME/get.log"
+    echo "NOT TESTED: Apple's speech model, which this virtual Mac could not download"
+  else
+    cat "$HOME/get.log"
+    exit 1
+  fi
 fi
 "$KA" model small > /dev/null
 for _ in $(seq 180); do [ "$("$KA" model)" = small ] && break; sleep 1; done

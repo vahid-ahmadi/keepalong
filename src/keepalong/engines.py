@@ -109,7 +109,8 @@ class Apple:
             else:
                 errors.append(r.stderr.strip())
         if errors and not self.fetched & set(codes):
-            raise RuntimeError(f"{errors[0]} Connect to the internet once, so macOS can fetch the language")
+            raise RuntimeError(f"{errors[0].rstrip('.')}. Check the internet connection and try again, or choose a Whisper model in "
+                               "Settings > Speech Model")
 
     def ensure(self, language: str = AUTO) -> None:
         codes = self.spoken() if language == AUTO else [language]
