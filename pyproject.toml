@@ -1,7 +1,7 @@
 [project]
 name = "keepalong"
 version = "0.4.1"
-description = "Local meeting and conference recorder: mic + call audio, on-device Whisper transcripts, notes per meeting or talk, MCP server for any AI client."
+description = "Open-source Mac app that records calls, rooms and webinars, turns them into text on your Mac, and lets Claude, Codex or any AI follow along."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
