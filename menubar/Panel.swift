@@ -31,34 +31,57 @@ struct MenuBackground: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) {}
 }
 
+extension Color {
+    /// The green of the logo; lighter on a dark window.
+    static let brand = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.42, green: 0.78, blue: 0.68, alpha: 1)
+            : NSColor(srgbRed: 0.09, green: 0.35, blue: 0.30, alpha: 1)
+    })
+    /// The chosen half of a switch: white, or a lighter grey on a dark window.
+    static let raised = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : .white
+    })
+    /// Under the pointer, behind white text.
+    static let lit = Color(red: 0.12, green: 0.43, blue: 0.37)
+}
+
 /// A menu item: plain text that lights up under the pointer.
 struct Row: ButtonStyle {
-    var tint = Color.primary
-    func makeBody(configuration c: Configuration) -> some View { Item(c: c, tint: tint) }
+    var badge = false
+    func makeBody(configuration c: Configuration) -> some View { Item(c: c, badge: badge) }
 
     struct Item: View {
         let c: Configuration
-        let tint: Color
+        let badge: Bool
         @State private var over = false
         @Environment(\.isEnabled) private var enabled
         var body: some View {
             let lit = enabled && (over || c.isPressed)
-            c.label.lineLimit(1).labelStyle(Icon())
-                .foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(tint) : AnyShapeStyle(.tertiary))
-                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            c.label.lineLimit(1).labelStyle(Icon(badge: badge, lit: lit, enabled: enabled))
+                .foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .frame(maxWidth: .infinity, minHeight: badge ? 34 : 27, alignment: .leading)
                 .padding(.horizontal, 9)
-                .background(lit ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 7))
+                .background(lit ? Color.lit : .clear, in: .rect(cornerRadius: 8))
                 .contentShape(.rect).onHover { over = $0 }
         }
     }
 }
 
-/// An icon in a column of its own, so the names of all rows line up.
+/// An icon in a column of its own, so the names of all rows line up. The ways to record have theirs on a disc.
 struct Icon: LabelStyle {
+    var badge = false, lit = false, enabled = true
     func makeBody(configuration c: Configuration) -> some View {
-        HStack(spacing: 8) {
-            c.icon.font(.system(size: 12.5)).frame(width: 18).opacity(0.85)
-            c.title
+        HStack(spacing: badge ? 10 : 8) {
+            if badge {
+                c.icon.font(.system(size: 12, weight: .medium)).foregroundStyle(lit ? .white : .brand)
+                    .frame(width: 26, height: 26)
+                    .background(lit ? Color.white.opacity(0.18) : Color.brand.opacity(0.13), in: .circle)
+                    .opacity(enabled ? 1 : 0.5)
+                c.title.fontWeight(.medium)
+            } else {
+                c.icon.font(.system(size: 12.5)).foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary)).frame(width: 18)
+                c.title
+            }
         }
     }
 }
@@ -71,12 +94,43 @@ struct Tile: ButtonStyle {
         @State private var over = false
         var body: some View {
             let lit = over || c.isPressed
-            c.label.lineLimit(1).labelStyle(.titleAndIcon).font(.system(size: 12))
+            HStack(spacing: 5) { c.label }.lineLimit(1).labelStyle(Close()).font(.system(size: 12))
                 .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .frame(maxWidth: .infinity, minHeight: 26)
-                .background(lit ? AnyShapeStyle(Color(nsColor: .selectedContentBackgroundColor)) : AnyShapeStyle(.quaternary.opacity(0.7)), in: .rect(cornerRadius: 7))
+                .frame(maxWidth: .infinity, minHeight: 27)
+                .background(lit ? AnyShapeStyle(Color.lit) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .rect(cornerRadius: 8))
                 .contentShape(.rect).onHover { over = $0 }
         }
+    }
+}
+
+/// Icon and name close together.
+struct Close: LabelStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        HStack(spacing: 5) { c.icon.font(.system(size: 11)).opacity(0.75); c.title }
+    }
+}
+
+/// Settings, in the corner of the window.
+struct Gear: ButtonStyle {
+    func makeBody(configuration c: Configuration) -> some View { Item(c: c) }
+    struct Item: View {
+        let c: Configuration
+        @State private var over = false
+        var body: some View {
+            c.label.font(.system(size: 14)).foregroundStyle(over ? .primary : .secondary).frame(width: 30, height: 30)
+                .background(.quaternary.opacity(over || c.isPressed ? 0.8 : 0), in: .circle).contentShape(.circle).onHover { over = $0 }
+        }
+    }
+}
+
+/// The one button that matters while recording.
+struct Stop: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.labelStyle(Close()).fontWeight(.semibold).foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .background(Color(red: 0.82, green: 0.18, blue: 0.16).opacity(!enabled ? 0.5 : c.isPressed ? 0.8 : 1), in: .rect(cornerRadius: 9))
+            .contentShape(.rect)
     }
 }
 
@@ -90,22 +144,29 @@ struct Panel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            line
             if !r.running {
-                Button { Task { await r.startService() } } label: { Label("Start the Recorder", systemImage: "power") }.buttonStyle(Row()).disabled(r.busy != nil)
+                Button { Task { await r.startService() } } label: { Label("Start the Recorder", systemImage: "power") }.buttonStyle(Row(badge: true)).disabled(r.busy != nil)
                 notices
             } else {
                 actions
-                if !r.lines.isEmpty { line; transcript }
                 notices
-                line
-                if !r.recording, !r.recent.isEmpty { choosing }
-                asking
-                line
-                handoff
+                about
             }
-            if r.running, r.current != nil {
-                line
+        }
+        .padding(8)
+        .frame(width: 312)
+        .background(MenuBackground())
+        .font(.system(size: 13))
+    }
+
+    /// Everything about one recording: the live one, or the one chosen here.
+    var about: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !r.lines.isEmpty { transcript }
+            if !r.recording, !r.recent.isEmpty { choosing }
+            asking
+            handoff
+            if r.current != nil {
                 HStack(spacing: 5) {
                     if r.hasNotes, !r.recording {
                         Button { r.openNotes(); close() } label: { Label("Notes", systemImage: "note.text") }.help("Open the written notes")
@@ -113,65 +174,73 @@ struct Panel: View {
                     Button { r.openTranscript(); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
                         .help(r.recording ? "Watch the words appear" : "Read what was said")
                     Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
-                }.buttonStyle(Tile()).padding(.horizontal, 4).padding(.vertical, 2)
+                }.buttonStyle(Tile()).padding(.top, 5)
             }
-            line
-            more
         }
-        .padding(5)
-        .frame(width: 300)
-        .background(MenuBackground())
-        .font(.system(size: 13))
+        .padding(6)
+        .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.07)) }
+        .padding(.top, 8)
     }
 
     // MARK: parts
 
-    var line: some View { Divider().padding(.horizontal, 9).padding(.vertical, 5) }
-
     var header: some View {
         HStack(spacing: 10) {
-            Image(nsImage: Brand.glyph(size: 22)).renderingMode(.template)
-                .foregroundStyle(r.recording ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            Image(nsImage: Brand.logo).resizable().interpolation(.high).frame(width: 34, height: 34).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(r.recording ? r.title : "Keepalong").fontWeight(.semibold).lineLimit(1)
+                Text(r.recording ? r.title : "Keepalong").font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Group {
                     if r.recording {
                         TimelineView(.periodic(from: .now, by: 1)) { t in
-                            Text("Recording \(clock(r.started, t.date))\(r.video ? ", with video" : r.screenOn ? ", with screen notes" : "")").monospacedDigit()
+                            Text("\(Text("●").foregroundStyle(.red)) Recording \(clock(r.started, t.date))\(r.video ? ", with video" : r.screenOn ? ", screen notes" : "")").monospacedDigit()
                         }
                     } else {
                         Text(r.busy ?? (r.running ? "Ready" : "The recorder is off"))
                     }
-                }.font(.system(size: 11)).foregroundStyle(.secondary)
+                }.font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
-        }.padding(.horizontal, 9).padding(.top, 5).padding(.bottom, 2)
+            Spacer(minLength: 0)
+            more
+        }.padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 9)
     }
 
     var actions: some View {
         VStack(spacing: 0) {
             if r.recording {
-                Button { Task { await r.stop() } } label: { Label("Stop Recording", systemImage: "stop.fill") }.buttonStyle(Row(tint: .red))
+                Button { Task { await r.stop() } } label: { Label("Stop Recording", systemImage: "stop.fill") }.buttonStyle(Stop())
             } else {
-                Picker("Record", selection: Binding(get: { r.video }, set: { on in Task { await r.setVideo(on) } })) {
-                    Text("Voice").tag(false)
-                    Text("Voice + Video").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 6).padding(.top, 3).padding(.bottom, 6)
+                HStack(spacing: 2) {
+                    mode("Voice", "waveform", false)
+                    mode("Voice + Video", "video", true)
+                }.padding(2).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 9)).padding(.bottom, 5)
                 Group {
                     Button { Task { await r.startCall() } } label: { Label("Record a Call", systemImage: "phone") }
                     Button { Task { await r.startRoom() } } label: { Label("Record the Room", systemImage: "person.2") }
                     Button { Task { await r.startWebinar() } } label: { Label("Record a Webinar", systemImage: "play.rectangle") }
-                }.buttonStyle(Row())
+                }.buttonStyle(Row(badge: true))
                 responsibly
             }
         }.disabled(r.busy != nil)
+    }
+
+    func mode(_ name: String, _ icon: String, _ video: Bool) -> some View {
+        let on = r.video == video
+        return Button { if !on { Task { await r.setVideo(video) } } } label: {
+            Label(name, systemImage: icon).labelStyle(Close()).font(.system(size: 12, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? AnyShapeStyle(Color.brand) : AnyShapeStyle(.secondary))
+                .frame(maxWidth: .infinity, minHeight: 25)
+                .background { if on { RoundedRectangle(cornerRadius: 7).fill(Color.raised).shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5) } }
+                .contentShape(.rect)
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Never in the way: one quiet line that opens when it is clicked.
     var responsibly: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { reading.toggle() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "info.circle").frame(width: 18)
+                HStack(spacing: 10) {
+                    Image(systemName: "info.circle").frame(width: 26)
                     Text("Tell people you're recording")
                     Spacer()
                     Image(systemName: reading ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold))
@@ -183,7 +252,7 @@ struct Panel: View {
                     Text("Keepalong is free, open-source software, provided as is. You choose what to record, and you are responsible for having the right to do so.")
                     Text("Tell people before you record them, and get their agreement where the law requires it. Don't record films, music, courses or online videos without permission.")
                     Text("Your recordings stay on your Mac. Keepalong's contributors never receive them and, as far as the law allows, accept no liability for how the software is used.")
-                }.fixedSize(horizontal: false, vertical: true).padding(.leading, 26).padding(.trailing, 6)
+                }.fixedSize(horizontal: false, vertical: true).padding(.leading, 36).padding(.trailing, 6)
             }
         }
         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -253,14 +322,14 @@ struct Panel: View {
             ForEach(r.lines.suffix(r.turns.isEmpty ? 4 : 2)) { l in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(l.time.prefix(5)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                    Text("\(Text(l.who).fontWeight(.semibold).foregroundStyle(l.who == "Mic" ? Color.primary : .blue))  \(l.text)")
+                    Text("\(Text(l.who).fontWeight(.semibold).foregroundStyle(l.who == "Mic" ? Color.primary : .brand))  \(l.text)")
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .padding(.leading, 9).padding(.trailing, 26).padding(.vertical, 3)
+        .padding(.leading, 9).padding(.trailing, 26).padding(.top, 4).padding(.bottom, 8)
         .overlay(alignment: .topTrailing) { cross("Clear these lines. The transcript is kept.") { r.clearLines() } }
     }
 
@@ -319,13 +388,14 @@ struct Panel: View {
                         .foregroundStyle(r.voice ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).frame(width: 24, height: 24).contentShape(.rect)
                 }.buttonStyle(.plain).help("Ask out loud").accessibilityLabel(r.voice ? "Stop listening" : "Ask out loud")
                 Button(action: submit) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 17)).foregroundStyle(Color.accentColor)
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 17)).foregroundStyle(Color.brand)
                         .frame(width: 24, height: 24).contentShape(.rect)
                 }.buttonStyle(.plain).disabled(question.isEmpty).opacity(question.isEmpty ? 0.35 : 1).accessibilityLabel("Ask")
             }
             .padding(.leading, 9).padding(.trailing, 3).frame(height: 30)
-            .background(.quaternary.opacity(0.7), in: .rect(cornerRadius: 7))
-        }.padding(.horizontal, 5).padding(.vertical, 2)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.75), in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(typing ? AnyShapeStyle(Color.brand.opacity(0.55)) : AnyShapeStyle(Color.primary.opacity(0.1))) }
+        }.padding(.top, 3).padding(.bottom, 5)
     }
 
     func submit() {
@@ -397,7 +467,7 @@ struct Panel: View {
             Button("Legal and Privacy") { open("https://github.com/vahid-ahmadi/keepalong/blob/main/LEGAL.md") }
             Divider()
             Button("Quit Keepalong") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        } label: { submenu("Settings", "gearshape") }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row())
+        } label: { Image(systemName: "gearshape").accessibilityLabel("Settings") }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Gear()).fixedSize().help("Settings")
     }
 }

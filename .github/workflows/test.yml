@@ -12,8 +12,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest -q
-      - run: swiftc -O -o /tmp/capture capture/capture.swift
-      - run: swiftc -O -o /tmp/screen capture/screen.swift
-      - run: swiftc -O -parse-as-library -target arm64-apple-macos14.4 -o /tmp/speech capture/speech.swift
-      - run: menubar/build.sh /tmp/Keepalong.app
-      - run: bash -n install.sh get.sh packaging/build.sh packaging/setup.sh
+      - run: bash -n install.sh get.sh packaging/build.sh packaging/setup.sh packaging/check.sh
+      - run: packaging/build.sh "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keepalong
+          path: ${{ runner.temp }}/release/Keepalong.zip
+          retention-days: 7
+  # The same finished app on each macOS that GitHub has.
+  runs-on-macos:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]  # the last one is macOS 27
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Keepalong
+      - run: packaging/check.sh Keepalong.zip

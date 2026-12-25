@@ -19,6 +19,9 @@ enum Brand {
     }
     static let live = NSColor(srgbRed: 1, green: 0.27, blue: 0.23, alpha: 1)  // clear on black and on white
 
+    /// The app's own icon, in colour, with its orange dot.
+    static let logo = Bundle.main.url(forResource: "Keepalong", withExtension: "icns").flatMap(NSImage.init(contentsOf:)) ?? glyph(size: 34)
+
     static func glyph(size: CGFloat) -> NSImage {
         let image = Bundle.main.url(forResource: "glyph", withExtension: "svg").flatMap(NSImage.init(contentsOf:))
             ?? NSImage(systemSymbolName: "text.alignleft", accessibilityDescription: nil)!
