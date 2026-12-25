@@ -65,6 +65,16 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     let key = (0..<4).map { _ in String(UInt32.random(in: .min ... .max), radix: 16) }.joined()
     private let speaker = AVSpeechSynthesizer()
     private var written = ""
+    private var menus = 0  // menus open now, such as Settings
+
+    init() {
+        // A redraw rebuilds an open menu and closes its submenus, so what the recorder answers waits until the menu is closed.
+        for (name, by) in [(NSMenu.didBeginTrackingNotification, 1), (NSMenu.didEndTrackingNotification, -1)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { self.menus = max(0, self.menus + by) } }
+            }
+        }
+    }
 
     // MARK: local API
 
@@ -82,7 +92,9 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
             request.httpMethod = "POST"
             request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
-        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        let reply = try? await URLSession.shared.data(for: request)
+        while menus > 0 { try? await Task.sleep(for: .milliseconds(100)) }
+        guard let (data, _) = reply else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
