@@ -1,8 +1,8 @@
 {
   "name": "keepalong",
   "displayName": "Keepalong",
-  "version": "1.1.0",
-  "description": "Ask Claude about a talk or call while it is still going. Works with the free Keepalong app for Mac, which records and writes down what is said on your Mac.",
+  "version": "1.2.0",
+  "description": "Ask Claude about a talk or call while it is still going. Reads the transcripts that the free Keepalong app saves as text files on your Mac, and writes notes when you ask.",
   "author": {
     "name": "Vahid Ahmadi",
     "url": "https://vahidahmadi.me"
