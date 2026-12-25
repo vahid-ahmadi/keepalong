@@ -205,9 +205,24 @@ struct Panel: View {
         Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
     }
 
+    static let legal = "https://github.com/vahid-ahmadi/keepalong/blob/main/LEGAL.md"
+
+    func point(_ icon: String, _ name: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Color.brand).frame(width: 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).fontWeight(.semibold).foregroundStyle(.primary)
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+
     /// Everything an AI can do with it.
     var ai: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Label(r.recording ? "Ask AI, live" : "Ask AI about this recording", systemImage: "sparkles")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.brand)
+                .padding(.leading, 4).padding(.top, 3).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
             asking
             handoff
         }.modifier(Card())
@@ -266,7 +281,7 @@ struct Panel: View {
 
     /// Never in the way: a quiet last line that opens when it is clicked.
     var responsibly: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             Button { reading.toggle() } label: {
                 HStack(spacing: 5) {
                     Text("Ask before you record")
@@ -274,11 +289,13 @@ struct Panel: View {
                 }.frame(maxWidth: .infinity, minHeight: 20).contentShape(.rect)
             }.buttonStyle(.plain).accessibilityHint("Shows how to record responsibly")
             if reading {
-                Group {
-                    Text("Keepalong is free, open-source software, provided as is. You choose what to record, and you are responsible for having the right to do so.")
-                    Text("Ask people before you record them. In some places everyone must agree, and work or an event can have stricter rules. Don't record films, music, courses or online videos without permission.")
-                    Text("Recordings are saved on your Mac. If you use an AI such as Claude or Codex, the text is sent to it. Keepalong's contributors never receive anything and, as far as the law allows, accept no liability for how the software is used.")
-                }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8)
+                VStack(alignment: .leading, spacing: 9) {
+                    point("person.2", "Ask everyone first", "In some places, everyone must agree.")
+                    point("film", "Respect copyright", "No films, music, courses or online videos without permission.")
+                    point("lock", "Saved on your Mac", "Text goes to an AI only if you use one. Keepalong's contributors never receive anything.")
+                    point("person.badge.shield.checkmark", "You are responsible", "This is free software, provided as is. As far as the law allows, its contributors accept no liability.")
+                    Button("Legal and Privacy") { open(Self.legal) }.buttonStyle(.plain).foregroundStyle(Color.brand).fontWeight(.semibold).padding(.leading, 28)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(6).modifier(Card())
             }
         }
         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -408,7 +425,7 @@ struct Panel: View {
                 }
             }
             HStack(spacing: 2) {
-                TextField(r.listening ? "Listening…" : r.recording ? "Ask about what they're saying" : r.recent.isEmpty ? "Ask AI about your last recording" : "Ask AI about this recording",
+                TextField(r.listening ? "Listening…" : r.recording ? "Ask what they mean, or anything" : "Type a question",
                           text: $question)
                     .textFieldStyle(.plain).focused($typing).onSubmit(submit)
                 Button { Task { await r.converse() } } label: {
@@ -437,7 +454,7 @@ struct Panel: View {
     var handoff: some View {
         let verb = r.recording ? "Follow" : "Open"
         return VStack(alignment: .leading, spacing: 5) {
-            Text(r.recording ? "Chat with AI live, while you record" : "Chat with AI about this recording")
+            Text(r.recording ? "Or chat live in" : "Or open a full chat in")
                 .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 2)
             HStack(spacing: 5) {
                 ForEach([("claude", "Claude", "asterisk"), ("codex", "Codex", "chevron.left.forwardslash.chevron.right")], id: \.0) { id, name, icon in
@@ -500,7 +517,7 @@ struct Panel: View {
                 Divider()
             }
             if Installer.shipped { Button("Check for Updates…") { close(); Task { await Installer.update(r) } }.disabled(r.recording) }
-            Button("Legal and Privacy") { open("https://github.com/vahid-ahmadi/keepalong/blob/main/LEGAL.md") }
+            Button("Legal and Privacy") { open(Self.legal) }
             Divider()
             Button("Quit Keepalong") { NSApp.terminate(nil) }.keyboardShortcut("q")
         } label: { Image(systemName: "gearshape").accessibilityLabel("Settings") }
