@@ -161,6 +161,7 @@ struct Panel: View {
                 Button { Task { await r.startService() } } label: { Label("Start the Recorder", systemImage: "power") }.buttonStyle(Row(badge: true)).disabled(r.busy != nil)
                 notices
             } else {
+                if !r.recording { ForEach(r.events) { meeting($0) } }
                 actions
                 notices
                 if r.current != nil { recording }
@@ -280,6 +281,60 @@ struct Panel: View {
         }.disabled(r.busy != nil)
     }
 
+    /// A meeting from the calendar, with the one button it needs.
+    func meeting(_ e: Event) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: e.online ? "video" : "calendar").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
+                .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(e.title.isEmpty ? "Meeting" : e.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                Text(e.when()).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }.help(e.calendar)
+            Spacer(minLength: 4)
+            Button("Record") { Task { await r.start(e) } }.buttonStyle(Tile(main: true)).frame(width: 66)
+                .help(e.online ? "Record both sides of the call" : "Record the room, from the microphone")
+        }.padding(.leading, 4).disabled(r.busy != nil).modifier(Card()).padding(.top, -8).padding(.bottom, 8)
+    }
+
+    /// Asked once, after the first recording.
+    var calendarCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "calendar").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
+                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Show your next meeting here?").font(.system(size: 12.5, weight: .semibold))
+                    Text("Works with Apple, Google and Microsoft calendars. They stay on this Mac.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(.horizontal, 4).accessibilityElement(children: .combine)
+            HStack(spacing: 5) {
+                Button("Not Now") { Task { await r.setCalendar(false) } }.buttonStyle(Tile())
+                Button("Connect Calendar") { Task { await r.setCalendar(true) } }.buttonStyle(Tile(main: true))
+            }
+        }.modifier(Card()).padding(.top, 6)
+    }
+
+    var calendarMenu: some View {
+        Menu("Calendar") {
+            Toggle("Show Next Meeting", isOn: Binding(get: { r.calendar == true && Calendars.allowed }, set: { on in Task { await r.setCalendar(on) } }))
+            if r.calendar == true {
+                ForEach(Calendars.accounts(), id: \.name) { account in
+                    Section(account.name) {
+                        ForEach(account.calendars, id: \.calendarIdentifier) { c in
+                            Toggle(c.title, isOn: Binding(get: { !Calendars.hidden.contains(c.calendarIdentifier) }, set: { on in
+                                if on { Calendars.hidden.remove(c.calendarIdentifier) } else { Calendars.hidden.insert(c.calendarIdentifier) }
+                                r.look()
+                            }))
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Add a Google or Microsoft Account…") { Calendars.settings("com.apple.Internet-Accounts-Settings.extension"); close() }
+        }
+    }
+
     func mode(_ name: String, _ icon: String, _ video: Bool) -> some View {
         let on = r.video == video
         return Button { if !on { Task { await r.setVideo(video) } } } label: {
@@ -360,6 +415,7 @@ struct Panel: View {
     @ViewBuilder var notices: some View {
         if r.iconHidden { hiddenCard }
         if r.running, !r.recording, r.job == nil, r.askModel || r.speechModel == "none" { modelCard }
+        if r.running, !r.recording, r.calendar == nil, !r.recent.isEmpty, !r.askModel, r.speechModel != "none", r.askNotes == nil { calendarCard }
         ForEach([r.message, r.job].compactMap { $0 } + r.problems, id: \.self) { text in
             Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -583,6 +639,7 @@ struct Panel: View {
                 Divider()
                 toggle("Write Notes Automatically", r.autoNotes, "/auto-notes")
                 }
+                calendarMenu
                 Divider()
                 Button("Change Recordings Folder…") { close(); Task { await r.chooseFolder() } }.disabled(r.recording)
                 Divider()

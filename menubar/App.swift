@@ -1,4 +1,5 @@
-// Keepalong in the menu bar. It only talks to the recorder on 127.0.0.1, so it needs no permissions.
+// Keepalong in the menu bar. It only talks to the recorder on 127.0.0.1, so it needs no permissions,
+// except for the calendar if someone turns that on.
 //   Keepalong --snapshot DIR    draws the window in its main states to PNG files (docs and tests)
 import AppKit
 import Combine
@@ -107,6 +108,7 @@ enum Brand {
     func show() {
         guard let button = item.button else { return }
         recorder.visible = true
+        recorder.look()
         Task { await recorder.refresh(); await recorder.loadRecent() }
         NSApp.activate(ignoringOtherApps: true)
         let window = button.window, screen = window?.screen
@@ -158,6 +160,7 @@ enum Brand {
     func shot(_ name: String, dark: Bool = false, view other: AnyView? = nil, _ setup: (Recorder) -> Void) {
         let r = Recorder()
         r.running = true
+        r.calendar = false
         r.current = "/"
         r.hasNotes = true
         r.recent = [Past(id: "1", title: "Talk: working from home", start: Recorder.stamp.string(from: .now).prefix(10) + "T10:11")]
@@ -230,6 +233,20 @@ enum Brand {
     shot("sign-in") { r in r.turns = [Turn(q: "What was decided?", a: "Claude Code could not answer. If you are signed out, sign in below, then try again.", failed: true, signIn: "claude")] }
     shot("model-apple") { r in r.askModel = true; r.appleSpeech = true; r.speechModel = "apple" }
     shot("model-none") { r in r.speechModel = "none"; r.recent = [] }
+    let now = Date.now
+    func event(_ title: String, _ from: Double, _ to: Double, online: Bool = false, allDay: Bool = false, off: Bool = false) -> Event {
+        Event(title: title, start: now + from * 60, end: now + to * 60, online: online, allDay: allDay, off: off)
+    }
+    let day = [event("Planning", 8, 38, online: true), event("Holiday", -600, 600, allDay: true), event("Declined", 0, 30, off: true),
+               event("Reading group", -20, 40), event("Tomorrow", 1400, 1460), event("Over", -60, -1), event("Planning", 8, 38)]
+    precondition(Calendars.pick(day, now).map(\.title) == ["Reading group", "Planning"], "the wrong meetings are shown")
+    precondition(Calendars.online([nil, "Room 2", "Join: https://TEAMS.microsoft.com/l/x"]) && !Calendars.online([nil, "Room 2", "https://example.com"]), "calls are not recognised")
+    shot("calendar") { r in
+        r.calendar = true
+        r.events = Calendars.pick(day, now)
+        precondition(r.name("Call") == "Reading group", "the meeting on now does not name the recording")
+    }
+    shot("calendar-ask") { r in r.calendar = nil }
     shot("icon-hidden") { r in r.iconHidden = true }
     let screen = NSRect(x: 0, y: 0, width: 1728, height: 1117), right = NSRect(x: 956, y: 1085, width: 772, height: 32)
     func seen(_ x: CGFloat, _ y: CGFloat = 1084, _ w: CGFloat = 34, _ s: NSRect? = screen, _ notch: NSRect? = right) -> Bool {

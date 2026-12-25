@@ -71,6 +71,22 @@ The icon opens when you log in. Nothing records until you start it. *Settings > 
 The same from a terminal: `keepalong ask "What did they decide?"`, `keepalong ask` (by
 voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong video on`, `keepalong folder ~/Talks`.
 
+## Calendar
+
+**Settings > Calendar > Show Next Meeting** shows a meeting that is on now, or starts within 30 minutes, at the top of the window.
+**Record** starts it with the meeting's name: both sides if the invitation has a link to a call, otherwise only the microphone.
+Nothing records by itself.
+
+Keepalong reads the Mac's own calendar, so it works with every account in it:
+
+| Calendar | How |
+|---|---|
+| Apple | Already there |
+| Google | **Settings > Calendar > Add a Google or Microsoft Account**, choose Google, sign in and turn Calendars on |
+| Microsoft 365, Outlook.com | The same, with Microsoft Exchange. Some workplaces do not allow this |
+
+The sign-in is macOS's own; Keepalong never sees it. The same menu hides calendars you do not want, such as a colleague's.
+
 ## Video
 
 With **Voice + Video** chosen, a recording also films the main display into `video.mov`, with what your Mac plays and, in

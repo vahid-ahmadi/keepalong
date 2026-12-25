@@ -73,7 +73,7 @@ BUILD="$VERSION-$(date -u +%Y%m%d%H%M%S)"
 for KV in "KeepalongBuild $BUILD" "CFBundleShortVersionString $VERSION" "CFBundleVersion $VERSION"; do
   plutil -replace "${KV% *}" -string "${KV#* }" "$APP/Contents/Info.plist"
 done
-codesign -s - -f --options runtime "$APP" 2>/dev/null
+codesign -s - -f --options runtime --entitlements "$REPO/menubar/app.entitlements" "$APP" 2>/dev/null
 codesign --verify --deep --strict "$APP"
 
 ln -s /Applications "$W/dmg/Applications"

@@ -22,5 +22,5 @@ for P in "$APP/Contents/Info.plist" "$W/Info.plist"; do
   done
 done
 codesign -s - -f --options runtime --entitlements "$HERE/widget/widget.entitlements" "$APP/Contents/PlugIns/KeepalongWidget.appex" 2>/dev/null
-codesign -s - -f --options runtime "$APP" 2>/dev/null
+codesign -s - -f --options runtime --entitlements "$HERE/app.entitlements" "$APP" 2>/dev/null
 codesign --verify --deep --strict "$APP"

@@ -115,7 +115,6 @@ Keepalong is an early release. It has been used for a two-day workshop and an ho
 
 ## Roadmap
 
-- Google Calendar (optional OAuth): name meetings after the current event, start and stop
-  around events, and import a conference programme from calendar events.
+- Import a conference programme from calendar events.
 - Claude Desktop extension (`.mcpb`), speaker labels, a download signed with Apple, parallel sessions
   and multi-room conferences, recordings that cross midnight.

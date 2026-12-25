@@ -1,6 +1,6 @@
 [project]
 name = "keepalong"
-version = "0.4.4"
+version = "0.5.0"
 description = "Open-source Mac app that records calls, rooms and webinars, turns them into text on your Mac, and lets Claude, Codex or any AI follow along."
 readme = "README.md"
 license = "MIT"

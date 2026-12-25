@@ -53,6 +53,9 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var agents: [String: Bool] = [:]
     @Published var lines: [Line] = []
     private var cleared: String?  // time of the last line the cross removed from the menu
+    @Published var events: [Event] = []  // meetings in the calendar, now or soon
+    @Published var calendar = Calendars.on
+    private var looked = Date.distantPast  // when the calendar was last read
     @Published var busy: String?
     @Published var message: String?
     @Published var iconHidden = false  // macOS does not show the menu bar icon
@@ -158,6 +161,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
                 Line(time: $0["time"] ?? "", who: $0["who"] ?? "", text: $0["text"] ?? "")
             }.filter { $0.time > cleared ?? "" }
         }
+        if visible, looked.timeIntervalSinceNow < -15 { look() }
         pictures = current.map { Transcript.pictures(URL(fileURLWithPath: $0)).count } ?? 0
         writeWidget()
     }
@@ -220,9 +224,43 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         atLogin = Installer.opensAtLogin()
     }
 
-    func startCall() async { await send("/start", ["title": "Call"], "Starting…") }
-    func startRoom() async { await send("/start", ["title": "Meeting", "sources": ["mic"]], "Starting…") }
-    func startWebinar() async { await send("/start", ["title": "Webinar", "sources": ["system"]], "Starting…") }
+    func startCall() async { await send("/start", ["title": name("Call")], "Starting…") }
+    func startRoom() async { await send("/start", ["title": name("Meeting"), "sources": ["mic"]], "Starting…") }
+    func startWebinar() async { await send("/start", ["title": name("Webinar"), "sources": ["system"]], "Starting…") }
+
+    /// The meeting that is on now, if there is just one, names the recording.
+    func name(_ other: String) -> String {
+        let now = events.filter { $0.start <= .now && $0.end > .now && !$0.title.isEmpty }
+        return now.count == 1 ? now[0].title : other
+    }
+
+    /// With a link to a call, both sides are recorded; otherwise only the room.
+    func start(_ e: Event) async {
+        var body: [String: Any] = ["title": e.title.isEmpty ? "Meeting" : e.title]
+        if !e.online { body["sources"] = ["mic"] }
+        await send("/start", body, "Starting…")
+    }
+
+    func look() {
+        looked = .now
+        // macOS can forget the permission after an update. Then ask again, instead of showing nothing.
+        let on = Calendars.on == true && Calendars.status == .notDetermined ? nil : Calendars.on
+        if on != calendar { calendar = on }
+        let new = Calendars.next()
+        if new != events { events = new }
+    }
+
+    func setCalendar(_ on: Bool) async {
+        message = nil
+        if on, !(await Calendars.ask()) {
+            message = "macOS does not let Keepalong see your calendar. Allow it in System Settings under Privacy & Security > Calendars."
+            if Calendars.status == .denied || Calendars.status == .writeOnly { Calendars.settings("com.apple.preference.security?Privacy_Calendars") }
+            return
+        }
+        Calendars.on = on
+        calendar = on
+        look()
+    }
     func setVideo(_ on: Bool) async { await send("/video", ["on": on], "Saving…") }
 
     /// Shows the message in a window of its own, for when the menu was closed by a file dialog.
