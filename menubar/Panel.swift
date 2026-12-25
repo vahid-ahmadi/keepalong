@@ -64,7 +64,8 @@ struct Panel: View {
             header
             line
             if !r.running {
-                Button("Start the Recorder") { r.startService() }.buttonStyle(Row())
+                Button("Start the Recorder") { Task { await r.startService() } }.buttonStyle(Row()).disabled(r.busy != nil)
+                notices
             } else {
                 actions
                 if !r.lines.isEmpty { line; transcript }
@@ -138,7 +139,7 @@ struct Panel: View {
     /// A row that opens a submenu.
     func submenu(_ name: String) -> some View {
         HStack(spacing: 6) {
-            Text(name)
+            Text(name).truncationMode(.middle)  // a long title keeps its time at the end
             Spacer()
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).opacity(0.6)
         }

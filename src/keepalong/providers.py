@@ -74,6 +74,22 @@ def available(cfg: Config) -> bool:
     return resolve(cfg)[0] != "none"
 
 
+def _run(who: str, cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    except FileNotFoundError:
+        raise NoProvider(f"{who} is not installed for the terminal on this Mac. Install it, or choose another AI in "
+                         "Settings > Answers From.") from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{who} took too long to answer. Try again.") from None
+
+
+def _failed(who: str, program: str, r: subprocess.CompletedProcess) -> RuntimeError:
+    said = (r.stderr.strip() or r.stdout.strip())[-300:]
+    return RuntimeError(f"{who} could not answer. If you are signed out, open Terminal, run {Path(program).name} and "
+                        f"sign in, then try again." + (f" It said: {said}" if said else ""))
+
+
 def complete(cfg: Config, prompt: str, timeout: int = 600, provider: str | None = None) -> str:
     """Run one prompt through the configured provider (or the given one) and return the text."""
     name, model, base_url = resolve(cfg)
@@ -86,9 +102,9 @@ def complete(cfg: Config, prompt: str, timeout: int = 600, provider: str | None 
                "--tools", "", "--strict-mcp-config", "--no-session-persistence",
                "--setting-sources", "project", "--system-prompt", SYSTEM]
         SUPPORT.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=SUPPORT)
+        r = _run("Claude Code", cmd, input=prompt, timeout=timeout, cwd=SUPPORT)
         if r.returncode != 0 or not r.stdout.strip():
-            raise RuntimeError(f"claude -p failed ({r.returncode}): {r.stderr.strip()[:400]}")
+            raise _failed("Claude Code", cfg.claude_bin, r)
         return r.stdout.strip()
     if name == "codex-cli":
         SUPPORT.mkdir(parents=True, exist_ok=True)
@@ -97,10 +113,10 @@ def complete(cfg: Config, prompt: str, timeout: int = 600, provider: str | None 
             cmd = [cfg.codex_bin, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
                    "--ignore-user-config", "--disable", "shell_tool", "-c", 'web_search="disabled"',
                    *(["-m", model] if model else []), "-C", tmp, "-o", str(reply), "-"]
-            r = subprocess.run(cmd, input=f"{SYSTEM}\n\n{prompt}", capture_output=True, text=True, timeout=timeout)
+            r = _run("Codex", cmd, input=f"{SYSTEM}\n\n{prompt}", timeout=timeout)
             text = reply.read_text().strip() if reply.exists() else ""
         if r.returncode != 0 or not text:
-            raise RuntimeError(f"codex exec failed ({r.returncode}): {r.stderr.strip()[-400:]}")
+            raise _failed("Codex", cfg.codex_bin, r)
         return text
     if name == "anthropic":
         body = {"model": model, "max_tokens": 8000, "system": SYSTEM,

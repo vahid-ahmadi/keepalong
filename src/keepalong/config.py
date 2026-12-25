@@ -25,6 +25,11 @@ def _which(name: str, *extra: str) -> str:
     return name
 
 
+def agent_bin(name: str) -> str:
+    """Where an agent's command-line program is, or its bare name if this Mac has none."""
+    return _which(name, str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+
+
 @dataclass
 class Config:
     meetings_dir: str = str(Path.home() / "Meetings")
@@ -37,8 +42,8 @@ class Config:
     daemon_port: int = 8791  # local control API (127.0.0.1 only)
     whisper_server: str = _which("whisper-server", "/opt/homebrew/bin", "/usr/local/bin")
     capture_bin: str = str(SUPPORT / "bin/capture")
-    claude_bin: str = _which("claude", str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
-    codex_bin: str = _which("codex", str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+    claude_bin: str = agent_bin("claude")
+    codex_bin: str = agent_bin("codex")
     agent: str = "auto"  # who answers questions: "claude", "codex", or "auto" (the notes provider)
     # Who writes notes, digests and talk boundaries: see providers.py.
     summary: dict = field(default_factory=lambda: {"provider": "auto", "model": None, "base_url": None})
@@ -76,9 +81,17 @@ class Config:
     def whisper_socket(self) -> Path:
         return SUPPORT / "whisper.sock"
 
+    def find_agents(self) -> None:
+        """Look again for an agent that was installed, or moved, after its path was saved."""
+        for name in ("claude", "codex"):
+            if not Path(getattr(self, f"{name}_bin")).exists():
+                setattr(self, f"{name}_bin", agent_bin(name))
+
     def save(self) -> None:
         SUPPORT.mkdir(parents=True, exist_ok=True)
-        CONFIG_FILE.write_text(json.dumps(asdict(self), indent=2) + "\n")
+        tmp = CONFIG_FILE.with_name(f".{CONFIG_FILE.name}.tmp")  # never a half-written file: the recorder could not start
+        tmp.write_text(json.dumps(asdict(self), indent=2) + "\n")
+        tmp.replace(CONFIG_FILE)
 
 
 def load() -> Config:
@@ -94,4 +107,5 @@ def load() -> Config:
         cfg.meetings_dir = os.environ["KEEPALONG_MEETINGS"]
     if os.environ.get("KEEPALONG_PORT"):
         cfg.daemon_port = int(os.environ["KEEPALONG_PORT"])
+    cfg.find_agents()
     return cfg

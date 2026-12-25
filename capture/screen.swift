@@ -45,6 +45,7 @@ func changed(_ a: [UInt8], _ b: [UInt8]) -> Bool {
 func watch(dir: URL, every: Double, exclude: Set<String>) async {
     var last: [UInt8] = [], saved: [UInt8] = []
     while true {
+        if getppid() == 1 { exit(0) }  // the recorder is gone: never look at the screen without it
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first
@@ -154,6 +155,7 @@ final class Film: NSObject, SCStreamOutput, SCStreamDelegate {
         try await s.startCapture()
         while !ending {  // a window to hide may be opened later
             try? await Task.sleep(for: .milliseconds(500))
+            if getppid() == 1 { finish(0); break }  // the recorder is gone: close the film, never film on without it
             guard let (new, windows, paid) = try? await filter() else { continue }
             note(paid)
             if windows != hidden {
@@ -296,8 +298,10 @@ case "protected" where args.count == 1:  // is a paid streaming service on scree
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]]
     for w in windows ?? [] where w[kCGWindowLayer] as? Int == 0 {
         guard let pid = w[kCGWindowOwnerPID] as? pid_t, let app = NSRunningApplication(processIdentifier: pid) else { continue }
-        if isProtected(app: app.bundleIdentifier ?? "", title: w[kCGWindowName] as? String ?? "") {
-            print(app.localizedName ?? "A streaming app")
+        let id = app.bundleIdentifier ?? "", title = w[kCGWindowName] as? String ?? ""
+        if isProtected(app: id, title: title) {
+            let name = app.localizedName ?? "an app"
+            print(protectedApps.contains(id) || title.isEmpty ? name : "\(name) (“\(title)”)")  // which page, in a browser
             exit(0)
         }
     }
