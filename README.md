@@ -14,7 +14,7 @@ A recorder that comes along to your seminars, meetings and calls, and keeps your
   from what has been said so far.
 - **Your agent follows along.** One click opens a new Claude or Codex session on the live recording. A
   session you already have open can read it too, so you can keep working on your project.
-- **Notes what you look up.** Turn on *Screen Notes*, and when your screen changes it keeps a picture and the
+- **Notes what you look up.** Turn on *Settings > Screen Notes*, and when your screen changes it keeps a picture and the
   text on it, next to what was being said. Off by default.
 - **One click to start**, from the menu bar, a small corner widget, Siri or Spotlight.
 - **Two contexts.**
@@ -102,14 +102,15 @@ Click the Keepalong icon: **Record a call** (microphone and call audio) or **Rec
 (microphone). While recording, the icon is red with a timer, and the menu shows the latest lines
 and any problem.
 
-- **Language**, **Screen Notes** and **Save Audio** set the language, turn on screen notes, and save the sound.
+- **Settings** has everything else: the language, **Screen Notes** and **Save Audio** (both off at first), and links to
+  the transcript and your meetings folder. Language and saved audio apply to the next recording.
 - **Ask** answers from the live recording, or the latest one. Click the microphone to ask out loud, and
   carry on until you stop talking. Answers are read out only when nothing is being recorded.
   **Settings** chooses whether Claude or Codex answers.
 - **Claude** and **Codex** open a new session in their desktop apps with a prompt that points to the
-  recording. You read it and send it. **Copy Prompt** gives the same prompt for a session you already
+  recording. You read it and send it. **Settings > Copy Prompt** gives the same prompt for a session you already
   have open.
-- **Settings > Show Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
+- **Settings > Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
 
 There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
 macOS may not show it (see [Status](#status)). `keepalong menubar off` hides the icon.
@@ -143,7 +144,7 @@ noise and single words, which Whisper often takes for English, don't count for m
 becomes clear, the unclear lines of the last two minutes are transcribed again and corrected in place.
 Languages set up on your Mac or heard in earlier recordings are recognised sooner.
 
-If you only use a few languages, say which (**Language > Only detect these**). If you know the language of
+If you only use a few languages, say which (**Settings > Language > Only Detect These**). If you know the language of
 a recording, setting it is the most reliable:
 
 ```bash
@@ -300,7 +301,7 @@ capture system ┘            └────────────┘        
 ## Privacy
 
 - Audio and transcription stay on your Mac, and audio is not saved unless you turn on
-  **Save Audio** in the menu bar menu (or `keepalong audio on`), at about 115 MB per hour and source.
+  **Settings > Save Audio** in the menu bar menu (or `keepalong audio on`), at about 115 MB per hour and source.
 - Notes, talk boundaries and programme parsing send transcript or programme text to the notes
   provider you choose. Choose `ollama` to keep everything local, or `none` and
   `"auto_summarize": false` to send nothing unless you ask your AI.

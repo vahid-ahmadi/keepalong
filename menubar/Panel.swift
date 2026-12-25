@@ -70,8 +70,6 @@ struct Panel: View {
                 if !r.lines.isEmpty { line; transcript }
                 notices
                 line
-                options
-                line
                 asking
                 line
                 handoff
@@ -96,9 +94,11 @@ struct Panel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(r.recording ? r.title : "Keepalong").fontWeight(.semibold).lineLimit(1)
                 Group {
-                    if r.recording {
+                    if r.copied {
+                        Text("Prompt copied")
+                    } else if r.recording {
                         TimelineView(.periodic(from: .now, by: 1)) { t in
-                            Text("Recording \(clock(r.started, t.date))").monospacedDigit()
+                            Text("Recording \(clock(r.started, t.date))\(r.screenOn ? ", with screen notes" : "")").monospacedDigit()
                         }
                     } else {
                         Text(r.busy ?? (r.running ? "Ready" : "The recorder is off"))
@@ -119,29 +119,16 @@ struct Panel: View {
         }.disabled(r.busy != nil)
     }
 
-    var options: some View {
-        VStack(spacing: 0) {
-            languageMenu
-            toggle(r.screenOn && r.recording && r.screenCount > 0 ? "Screen Notes (\(r.screenCount))" : "Screen Notes",
-                   r.screenOn, "/screen", "Notes what is on your screen when it changes. Password apps are left out.")
-            toggle("Save Audio", r.keepAudio, "/keep-audio", "Also keeps the sound. Applies to the next recording.")
-        }.disabled(r.busy != nil)
-    }
-
-    func toggle(_ name: String, _ on: Bool, _ path: String, _ help: String) -> some View {
-        Toggle(isOn: Binding(get: { on }, set: { new in Task { await r.send(path, ["on": new], "Saving…") } })) {
-            Text(name).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .toggleStyle(.switch).controlSize(.mini)
-        .padding(.horizontal, 9).frame(minHeight: 26).help(help)
+    func toggle(_ name: String, _ on: Bool, _ path: String) -> some View {
+        Toggle(name, isOn: Binding(get: { on }, set: { new in Task { await r.send(path, ["on": new], "Saving…") } }))
+            .disabled(r.busy != nil)
     }
 
     /// A row that opens a submenu.
-    func submenu(_ name: String, _ value: String = "") -> some View {
+    func submenu(_ name: String) -> some View {
         HStack(spacing: 6) {
             Text(name)
             Spacer()
-            Text(value).opacity(0.6)
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).opacity(0.6)
         }
     }
@@ -165,9 +152,8 @@ struct Panel: View {
             }.disabled(r.englishOnly)
             Divider()
             ForEach(r.languages.sorted { $0.value < $1.value }, id: \.key) { choice($0.key, $0.value) }
-        } label: { submenu("Language", code == "auto" ? "Automatic" : r.languages[code] ?? code) }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).disabled(r.recording)
-        .help(r.recording ? "Set the language before you record." : "Language of the next recording")
+        } label: { Text("Language: \(code == "auto" ? "Automatic" : r.languages[code] ?? code)") }
+        .disabled(r.recording || r.busy != nil)
     }
 
     func choice(_ code: String, _ name: String) -> some View {
@@ -250,31 +236,32 @@ struct Panel: View {
         VStack(spacing: 0) {
             Button(r.recording ? "Follow in Claude" : "Open in Claude") { Task { await r.openSession("claude"); close() } }
             Button(r.recording ? "Follow in Codex" : "Open in Codex") { Task { await r.openSession("codex"); close() } }
-            Button(r.copied ? "Copied" : "Copy Prompt") { Task { await r.copyPrompt() } }
-                .help("Paste it into a session you already have open, in any AI app that can read your files")
         }.buttonStyle(Row())
     }
 
+    /// Everything that is not needed at a glance.
     var more: some View {
-        VStack(spacing: 0) {
+        Menu {
             if r.running {
+                languageMenu
+                toggle("Screen Notes", r.screenOn, "/screen")
+                toggle("Save Audio", r.keepAudio, "/keep-audio")
+                Picker("Answers From", selection: Binding(get: { r.agent }, set: { a in
+                    Task { await r.send("/agent", ["agent": a], "Saving…") }
+                })) {
+                    Text("Automatic").tag("auto")
+                    Text("Claude").tag("claude")
+                    Text("Codex").tag("codex")
+                }
+                Toggle("Corner Widget", isOn: $r.corner)
+                Divider()
                 Button(r.recording ? "Open Live Transcript" : "Open Last Transcript") { r.openTranscript(); close() }
                 Button("Open Meetings Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
-                Menu {
-                    Picker("Answers From", selection: Binding(get: { r.agent }, set: { a in
-                        Task { await r.send("/agent", ["agent": a], "Saving…") }
-                    })) {
-                        Text("Automatic").tag("auto")
-                        Text("Claude").tag("claude")
-                        Text("Codex").tag("codex")
-                    }
-                    Toggle("Show Corner Widget", isOn: $r.corner)
-                } label: { submenu("Settings") }.menuStyle(.button).menuIndicator(.hidden)
-                line
+                Button("Copy Prompt for an Open Session") { Task { await r.copyPrompt() } }
+                Divider()
             }
-            Button { NSApp.terminate(nil) } label: {
-                HStack { Text("Quit Keepalong"); Spacer(); Text("⌘Q").opacity(0.5) }
-            }.keyboardShortcut("q")
-        }.buttonStyle(Row())
+            Button("Quit Keepalong") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        } label: { submenu("Settings") }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row())
     }
 }
