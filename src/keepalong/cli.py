@@ -207,8 +207,6 @@ def main(argv=None):
     sub.add_parser("daemon", help="run the recorder in the foreground (launchd runs this)")
     s = sub.add_parser("service", help="manage the launchd background agent")
     s.add_argument("action", choices=["install", "uninstall", "start", "stop", "status"])
-    s = sub.add_parser("calendar", help="Google Calendar: connect | disconnect | next")
-    s.add_argument("action", choices=["connect", "disconnect", "next"])
     s = sub.add_parser("init", help="write config.json with detected paths (keeps existing values)")
     s.add_argument("--model")
     s.add_argument("--meetings-dir")
@@ -371,9 +369,6 @@ def main(argv=None):
         serve(cfg)
     elif a.cmd == "service":
         service(a.action)
-    elif a.cmd == "calendar":
-        from . import calendar_sync
-        calendar_sync.cli(cfg, a.action)
     elif a.cmd == "init":
         if a.speech_bin:
             cfg.speech_bin = a.speech_bin

@@ -75,7 +75,6 @@ class Config:
     http_port: int = 8792
     http_allow_control: bool = False  # allow start/stop over HTTP
     http_allowed_hosts: list = field(default_factory=list)  # e.g. ["abc.trycloudflare.com"] for a tunnel
-    calendar: dict = field(default_factory=lambda: {"enabled": False, "auto_record": False, "calendars": ["primary"]})
 
     @property
     def meetings(self) -> Path:

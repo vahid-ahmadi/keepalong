@@ -738,13 +738,6 @@ def serve(cfg: Config | None = None):
         def log_message(self, *a):
             pass
 
-    if cfg.calendar.get("enabled"):
-        try:
-            from . import calendar_sync
-            calendar_sync.start_watcher(cfg, d, log)
-        except Exception as e:
-            log(f"calendar disabled: {e}")
-
     srv = ThreadingHTTPServer(("127.0.0.1", cfg.daemon_port), Handler)
 
     # launchd stops us with SIGTERM: finish the recording cleanly.
