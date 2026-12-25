@@ -188,6 +188,13 @@ class Daemon:
             saved.usual_languages = self.cfg.usual_languages = known
             saved.save()
 
+    def agree(self) -> dict:
+        """The user will ask everyone before each recording. Asked once, before the first one."""
+        saved = load()
+        saved.asks_first = self.cfg.asks_first = True
+        saved.save()
+        return {"ok": True, "asks_first": True}
+
     def set_keep_audio(self, on: bool) -> dict:
         """Save audio next to the transcript, from the next recording on."""
         saved = load()
@@ -380,6 +387,10 @@ class Daemon:
         with self.lock:
             if self.rec:
                 return {"ok": False, "error": "Already recording.", **self.rec.status()}
+            if not self.cfg.asks_first:
+                return {"ok": False, "confirm": True, "error": "Keepalong does not tell other people that you record. Before the first "
+                        "recording, open Keepalong, press Record and confirm that you will ask everyone each time. In Terminal: "
+                        "keepalong agree. Only the user can confirm this, not an AI."}
             sources = sources or self.cfg.default_sources
             self.jobs = {k: v for k, v in self.jobs.items() if self._busy(v)}  # earlier results are old news now
             if sources == ["system"] and (app := self._streaming()):
@@ -679,6 +690,7 @@ def serve(cfg: Config | None = None):
         ("POST", "/speech-model"): lambda b: d.set_model(b["model"]),
         ("POST", "/language"): lambda b: d.set_language(b["language"]),
         ("POST", "/among"): lambda b: d.set_among(b["languages"]),
+        ("POST", "/agree"): lambda b: d.agree(),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
         ("POST", "/auto-notes"): lambda b: d.set_auto_notes(b["on"]),
         ("POST", "/screen"): lambda b: d.set_screen(b["on"]),

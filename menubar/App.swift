@@ -246,6 +246,11 @@ enum Brand {
         r.events = Calendars.pick(day, now)
         precondition(r.name("Call") == "Reading group", "the meeting on now does not name the recording")
     }
+    shot("ask-first") { r in
+        r.visible = true; r.asking = ["title": "Call"]; r.visible = false
+        precondition(r.asking == nil, "the question must go when the window closes")
+        r.asking = ["title": "Call"]
+    }
     shot("calendar-ask") { r in r.calendar = nil }
     shot("icon-hidden") { r in r.iconHidden = true }
     let screen = NSRect(x: 0, y: 0, width: 1728, height: 1117), right = NSRect(x: 956, y: 1085, width: 772, height: 32)

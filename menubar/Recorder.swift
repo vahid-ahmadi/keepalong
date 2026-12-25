@@ -66,8 +66,9 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var atLogin = Installer.opensAtLogin()
     var folder: String?, meetings = NSHomeDirectory() + "/Meetings"
     var visible = false {                      // the window is open: poll the live lines too
-        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false } }
+        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false; asking = nil } }
     }
+    @Published var asking: [String: Any]?  // the first recording, waiting for the user to say they ask everyone
     @Published var reading = false  // the note about recording is open, until the window closes
     let key = (0..<4).map { _ in String(UInt32.random(in: .min ... .max), radix: 16) }.joined()
     private let speaker = AVSpeechSynthesizer()
@@ -204,12 +205,22 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         message = nil
         let reply = await call(path, body)
         busy = nil
-        if reply?["ok"] as? Bool != true {
+        if reply?["confirm"] as? Bool == true {
+            asking = body
+        } else if reply?["ok"] as? Bool != true {
             message = reply?["error"] as? String ?? "The recorder did not answer. Run keepalong doctor in Terminal."
         } else {
             message = reply?["warning"] as? String
         }
         await refresh()
+    }
+
+    /// The user will ask everyone before each recording. Asked once; then the recording they wanted starts.
+    func agree() async {
+        guard let body = asking else { return }
+        asking = nil
+        await send("/agree", [:], "Saving…")
+        if message == nil { await send("/start", body, "Starting…") }
     }
 
     /// The answer to the one question about notes. A yes also writes them for the recording in the window.

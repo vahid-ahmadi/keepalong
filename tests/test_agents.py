@@ -196,6 +196,7 @@ def test_paid_streaming_is_not_recorded(cfg, tmp_path):
     fake.write_text("#!/bin/sh\necho Safari\n")
     fake.chmod(0o755)
     cfg.screen_bin = str(fake)
+    cfg.asks_first = True
     r = Daemon(cfg).start(sources=["system"])
     assert not r["ok"] and "Safari" in r["error"] and not storage.meetings(cfg.meetings)
 

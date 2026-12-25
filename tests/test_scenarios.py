@@ -48,7 +48,7 @@ def cfg(tmp_path, monkeypatch):
     mic.chmod(0o755)
     return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/false", capture_bin=str(mic),
                   claude_bin=str(tmp_path / "no claude"), codex_bin=str(tmp_path / "no codex"),
-                  language="en", max_utterance_s=0.6, auto_summarize=False, summary={"provider": "none"})
+                  language="en", asks_first=True, max_utterance_s=0.6, auto_summarize=False, summary={"provider": "none"})
 
 
 def daemon(cfg) -> Daemon:
@@ -349,6 +349,19 @@ def test_without_an_ai_the_window_offers_to_connect_one(cfg, tmp_path, monkeypat
     for agent in ("claude", "codex"):
         file = d.connect(agent)["file"]
         assert "mcp add" in open(file).read() and os.system(f"zsh -n '{file}'") == 0
+
+
+def test_nothing_is_recorded_until_the_user_says_they_ask_everyone(cfg):
+    cfg.asks_first = False
+    cfg.save()
+    d = daemon(cfg)
+    for sources in (["mic"], ["system"], None):
+        r = d.start("Call", sources)
+        assert r["ok"] is False and r["confirm"] is True and "keepalong agree" in r["error"]
+    assert not d.rec and not storage.meetings(cfg.meetings)
+    assert d.agree()["ok"] and settings.load().asks_first is True  # asked once, also after a restart
+    assert d.start("Call", ["mic"])["ok"]
+    d.stop(wait=True)
 
 
 def test_the_claude_plugin():

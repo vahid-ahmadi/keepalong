@@ -89,7 +89,9 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
             line under the talk on now, by its programme. sources: any of "mic" (room microphone),
             "system" (call audio: everything the Mac plays), "device:<input name>"; default
             mic + system. For an in-room talk with no call, use ["mic"].
-            language: a name or code ("German", "fr"), or "auto"; default is the user's setting."""
+            language: a name or code ("German", "fr"), or "auto"; default is the user's setting.
+            Other people are not told by the app: remind the user to ask everyone first. If it says the user
+            must confirm this in Keepalong, pass that on; never confirm it for them."""
             return _daemon("/start", {"title": title, "sources": sources, "context": context,
                                       "conference": conference, "language": language})
 

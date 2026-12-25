@@ -162,7 +162,7 @@ struct Panel: View {
                 notices
             } else {
                 if !r.recording { ForEach(r.events) { meeting($0) } }
-                actions
+                if r.asking != nil, !r.recording { askCard } else { actions }
                 notices
                 if r.current != nil { recording }
                 ai
@@ -296,6 +296,36 @@ struct Panel: View {
         }.padding(.leading, 4).disabled(r.busy != nil).modifier(Card()).padding(.top, -8).padding(.bottom, 8)
     }
 
+    static let request = "I'd like to record this, turn it into text on my Mac and use AI to help with the notes. Is that OK with everyone?"
+
+    /// Before the very first recording. Nobody else is told by the app, so it says who has to do it.
+    var askCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "person.2").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
+                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Will you ask everyone first?").font(.system(size: 12.5, weight: .semibold))
+                    Text("Keepalong does not tell other people that you record. Ask them every time, and don't record if someone says no.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(.horizontal, 4).accessibilityElement(children: .combine)
+            HStack(spacing: 5) {
+                Button("Not Now") { r.asking = nil }.buttonStyle(Tile())
+                Button("Yes, Record") { Task { await r.agree() } }.buttonStyle(Tile(main: true))
+            }
+            copyRequest.padding(.leading, 42)
+        }.disabled(r.busy != nil).modifier(Card())
+    }
+
+    /// Something to paste in the chat of a call.
+    var copyRequest: some View {
+        Button("Copy a Message to Ask Them") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(Self.request, forType: .string)
+        }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.brand).help(Self.request)
+    }
+
     /// Asked once, after the first recording.
     var calendarCard: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -357,7 +387,8 @@ struct Panel: View {
             }.buttonStyle(.plain).accessibilityHint("Shows how to record responsibly")
             if r.reading {
                 VStack(alignment: .leading, spacing: 9) {
-                    point("person.2", "Ask everyone first", "In some places, everyone must agree.")
+                    point("person.2", "Ask everyone first", "Keepalong does not tell them. In some places, everyone must agree.")
+                    copyRequest.padding(.leading, 28)
                     point("film", "Respect copyright", "No films, music, courses or online videos without permission.")
                     point("lock", "Saved on your Mac", "Text goes to an AI only if you use one. Keepalong's contributors never receive anything.")
                     point("person.badge.shield.checkmark", "You are responsible", "This is free software, provided as is. As far as the law allows, its contributors accept no liability.")
