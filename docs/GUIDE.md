@@ -211,7 +211,7 @@ All clients see the same tools (see [MCP tools](TECHNICAL.md#mcp-tools)).
 
 | Client | How |
 |---|---|
-| Claude Code | The installer registers it, or `claude mcp add -s user keepalong -- ~/.local/bin/keepalong-mcp`. The plugin also adds a skill: `/plugin marketplace add vahid-ahmadi/keepalong`, then `/plugin install keepalong@keepalong` (use the plugin *or* the `mcp add`, not both) |
+| Claude Code | The installer registers it, or `claude mcp add -s user keepalong -- ~/.local/bin/keepalong-mcp`. The [plugin](../plugin/README.md) also adds a skill: `/plugin install keepalong --marketplace vahid-ahmadi/keepalong`, then `claude mcp remove -s user keepalong`, so the tools are not there twice |
 | Codex | The installer registers it, or `codex mcp add keepalong -- ~/.local/bin/keepalong-mcp` |
 | Claude Desktop, Cursor, Windsurf, Gemini CLI, other stdio MCP clients | Add a stdio server whose command is `~/.local/bin/keepalong-mcp`. `keepalong desktop-config` prints the JSON |
 | Clients that need a URL | `keepalong http enable` starts `http://127.0.0.1:8792/mcp`; `keepalong http url` shows the bearer token |

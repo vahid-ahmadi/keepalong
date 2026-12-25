@@ -17,6 +17,7 @@ from datetime import datetime
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from . import conference as conf_mod
 from . import agents, notes, storage
@@ -25,7 +26,7 @@ from .config import SUPPORT, load
 
 INSTRUCTIONS = (
     "keepalong records the room microphone and/or call audio on this Mac, transcribes it locally "
-    "with Whisper in any of its 100 languages, and files it as plain text. Two contexts: 'meeting' (one folder per meeting) and "
+    "and files it as plain text. Two contexts: 'meeting' (one folder per meeting) and "
     "'conference' (a programme in schedule.json; one folder per talk, grouped by day, plus "
     "'Breaks and other'). Transcript lines look like '[HH:MM:SS] Source: text' (Mic = room or user, "
     "Call = remote audio). Speech recognition mishears names and jargon: correct obvious errors from "
@@ -34,6 +35,15 @@ INSTRUCTIONS = (
     "repeatedly with the returned next_line, and explain in plain language."
 )
 HTTP_TOKEN = SUPPORT / "http-token"
+
+
+def _kind(read=False, destroys=False, sends=False) -> dict:
+    return {"read_only_hint": read, "destructive_hint": destroys, "open_world_hint": sends}
+
+
+# What a tool does, so that an AI app knows when to ask first. SENDS and REWRITES can pass the text to the notes provider.
+READS, ADDS, CHANGES = _kind(read=True), _kind(), _kind(destroys=True)
+SENDS, REWRITES = _kind(sends=True), _kind(destroys=True, sends=True)
 
 
 def _cfg():
@@ -64,11 +74,13 @@ def _conf(ref):
 
 def build(control: bool = True, http: bool = False) -> MCPServer:
     mcp = MCPServer("keepalong", instructions=INSTRUCTIONS)
-    tool = mcp.tool
+
+    def tool(title: str, kind: dict):
+        return mcp.tool(title=title, annotations=ToolAnnotations(title=title, **kind))
 
     # ---------------------------------------------------------------- recording control
     if control:
-        @tool()
+        @tool("Start recording", ADDS)
         def start_recording(title: str | None = None, sources: list[str] | None = None,
                             context: str = "meeting", conference: str | None = None,
                             language: str | None = None) -> dict:
@@ -81,21 +93,21 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
             return _daemon("/start", {"title": title, "sources": sources, "context": context,
                                       "conference": conference, "language": language})
 
-        @tool()
+        @tool("Stop recording", SENDS)
         def stop_recording(write_notes: bool | None = None) -> dict:
             """Stop recording. Remaining audio is transcribed in the background; notes are then
             generated if a notes provider is configured (otherwise write them with save_notes).
             write_notes: leave out to follow the user's auto_summarize setting."""
             return _daemon("/stop", {"summarize": write_notes})
 
-        @tool()
+        @tool("Add a note", ADDS)
         def add_note(text: str) -> dict:
             """Meeting: add a timestamped note line. Conference: add '- HH:MM: text' to the
             current talk's '## My questions' in notes.md."""
             return _daemon("/note", {"text": text})
 
         if not http:
-            @tool()
+            @tool("Transcribe a file", SENDS)
             def transcribe_file(path: str, title: str | None = None, write_notes: bool | None = None,
                                 language: str | None = None) -> dict:
                 """Transcribe an existing audio/video file (any format macOS reads) into a new meeting
@@ -103,14 +115,14 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
                 return _daemon("/transcribe", {"path": path, "title": title, "summarize": write_notes,
                                                "language": language})
 
-    @tool()
+    @tool("Recording status", READS)
     def recording_status() -> dict:
         """Is something recording? Shows the meeting or current talk, per-source health ('no
         signal' usually means a macOS permission is missing), the notes provider and jobs."""
         return _daemon("/status")
 
     # ---------------------------------------------------------------- reading
-    @tool()
+    @tool("List recordings", READS)
     def list_meetings(limit: int = 20, query: str | None = None, context: str | None = None,
                       conference: str | None = None) -> list[dict]:
         """Recorded meetings and talks, most recent first. Filter by text in the id, by context
@@ -131,7 +143,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
                 break
         return out
 
-    @tool()
+    @tool("Read a transcript", READS)
     def get_transcript(meeting: str | None = None, from_line: int = 1, max_lines: int = 2000) -> dict:
         """Transcript of a meeting or talk (most recent if omitted), paged by line number."""
         m = _meeting(meeting)
@@ -141,7 +153,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         return {"meeting": storage.ident(_cfg().meetings, m), "from_line": start,
                 "next_line": start + len(chunk), "total_lines": len(lines), "text": "\n".join(chunk)}
 
-    @tool()
+    @tool("Follow the live transcript", READS)
     def follow_live(next_line: int = 0, meeting: str | None = None) -> dict:
         """New lines since next_line (pass back the returned next_line each call; 0 = last 40).
         During a conference this reads the day's raw log, so the cursor stays valid when talks
@@ -167,7 +179,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
                 "text": "\n".join(lines[start:]), "recording": bool(live)}
 
     if not http:  # pictures of your screen stay with AI apps on this Mac
-        @tool()
+        @tool("Read screen notes", READS)
         def get_screen(meeting: str | None = None, from_line: int = 1, max_lines: int = 200) -> dict:
             """What was on the user's own screen during a recording (most recent if omitted), if they
             turned screen notes on: time, app, window, picture file and the text on it. Use it to link
@@ -178,12 +190,12 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
             return {"meeting": storage.ident(_cfg().meetings, m), "next_line": max(1, from_line) + len(chunk),
                     "total_lines": len(lines), "text": "\n".join(chunk)}
 
-    @tool()
+    @tool("Search transcripts", READS)
     def search_transcripts(query: str, limit: int = 30) -> list[dict]:
         """Lines containing all words of query, across every meeting and talk (with context)."""
         return storage.search(_cfg().meetings, query, limit)
 
-    @tool()
+    @tool("Read notes", READS)
     def get_notes(meeting: str | None = None) -> dict:
         """notes.md of a meeting or talk (most recent if omitted)."""
         m = _meeting(meeting)
@@ -199,32 +211,22 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         Key points, Action items, Open questions. Talks: Summary, Key points."""
         return {"saved": str(notes.save(_meeting(meeting), markdown, []))}
 
-    @tool()
-    def get_summary(meeting: str | None = None) -> dict:
-        """Same as get_notes (v0.1 name)."""
-        return get_notes(meeting)
-
-    def save_summary(markdown: str, meeting: str | None = None) -> dict:
-        """Same as save_notes (v0.1 name)."""
-        return save_notes(markdown, meeting)
-
     if control:  # writing notes is not offered over read-only HTTP
-        tool()(save_notes)
-        tool()(save_summary)
+        tool("Save notes", CHANGES)(save_notes)
 
     # ---------------------------------------------------------------- conferences
-    @tool()
+    @tool("List conferences", READS)
     def list_conferences() -> list[dict]:
         """Known conferences/workshops with their days and number of talks."""
         return [{"name": c.name, "path": str(c.root), "days": c.days(), "talks": len(c.talks())}
                 for c in conf_mod.all_conferences(_cfg())]
 
-    @tool()
+    @tool("Read a programme", READS)
     def get_schedule(conference: str | None = None, day: str | None = None) -> list[dict]:
         """The programme of a conference (talks and breaks), optionally for one day (YYYY-MM-DD)."""
         return [e for e in _conf(conference).schedule() if not day or e["date"] == day]
 
-    @tool()
+    @tool("Current talk", READS)
     def current_talk(conference: str | None = None) -> dict:
         """The talk on now (including overrun grace): speaker, title, minutes left, notes so far."""
         c = _conf(conference)
@@ -234,20 +236,20 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         p = c.root / t["folder"] / "notes.md"
         return {"conference": c.name, "current_talk": t, "notes": p.read_text() if p.exists() else None}
 
-    @tool()  # appends only; offered over HTTP too
+    @tool("Add a follow-up", ADDS)  # appends only; offered over HTTP too
     def add_followup(text: str, conference: str | None = None, talk: str | None = None) -> dict:
         """Append an item to the conference's Follow-ups.md (tagged with the current or given talk)."""
         return {"saved": str(_conf(conference).add_followup(text, talk))}
 
     if control:
-        @tool()
+        @tool("Create a conference", ADDS)
         def create_conference(name: str, start_date: str | None = None) -> dict:
             """Create a conference/workshop (folder ~/Meetings/<YYYY-MM name>). Next: set_schedule,
             then start_recording(context="conference")."""
             c = conf_mod.create(_cfg(), name, start_date)
             return {"name": c.name, "path": str(c.root)}
 
-        @tool()
+        @tool("Set a programme", CHANGES)
         def set_schedule(entries: list[dict], conference: str | None = None, replace: bool = False) -> dict:
             """Load the programme. Parse it yourself (pasted text, PDF, web page) into entries
             {"date": "YYYY-MM-DD", "start": "HH:MM", "end": "HH:MM", "speaker": "Name (Affiliation)",
@@ -262,7 +264,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
             return {"conference": c.name, "talks": len([e for e in merged if e["kind"] == "talk"]),
                     "days": c.days()}
 
-        @tool()
+        @tool("Correct a talk's times", CHANGES)
         def set_boundary(talk: str, starts_at: str | None = None, ends_at: str | None = None,
                          conference: str | None = None) -> dict:
             """Say when a talk really started/ended (HH:MM or HH:MM:SS), e.g. after an overrun.
@@ -276,12 +278,12 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
                     raise ToolError(str(e))
             return r
 
-        @tool()
+        @tool("Generate notes", REWRITES)
         def generate_notes(meeting: str | None = None) -> dict:
             """Have the configured notes provider (re)write notes.md for a meeting or talk."""
             return _daemon("/notes", {"target": storage.ident(_cfg().meetings, _meeting(meeting))})
 
-        @tool()
+        @tool("Write a day digest", REWRITES)
         def day_digest(conference: str | None = None, day: str | None = None) -> dict:
             """Write the day digest (themes, talk by talk, worth following up) into the day's
             README.md with the notes provider. Without one, read the talks' notes and write it yourself."""
