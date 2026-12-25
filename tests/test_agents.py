@@ -16,6 +16,11 @@ def cfg(tmp_path, monkeypatch):
     monkeypatch.setattr("keepalong.config.CONFIG_FILE", tmp_path / "s/config.json")
     monkeypatch.setattr("keepalong.daemon.LOG_DIR", tmp_path / "log")
     monkeypatch.setattr(conference, "all_conferences", lambda c: [])
+    monkeypatch.setattr(conference, "registry", dict)  # never the conferences on this Mac
+
+    def no_ai(*a, **k):
+        raise AssertionError("a test tried to call a real AI")
+    monkeypatch.setattr(providers, "complete", no_ai)
     return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/true")
 
 
@@ -66,7 +71,8 @@ def test_agent_choice(cfg):
     assert agents.choose(cfg) == "claude-cli"
 
 
-def test_codex_answers_without_tools(cfg, tmp_path):
+def test_codex_answers_without_tools(cfg, tmp_path, monkeypatch):
+    monkeypatch.undo()
     fake = tmp_path / "codex"
     fake.write_text('#!/bin/sh\necho "$@" > "%s/args"\ncat > /dev/null\n'
                     'while [ "$1" != "-o" ]; do shift; done\necho answer > "$2"\n' % tmp_path)

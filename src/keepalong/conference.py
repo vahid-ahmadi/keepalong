@@ -383,6 +383,14 @@ class Conference:
             with path.open("a") as f:
                 f.write(line)
 
+    def correct(self, when: datetime, old: str, new: str):
+        """Fix one line in the raw log, then rebuild the talks from it."""
+        day = when.date().isoformat()
+        with LOCK:
+            log = self.raw_log(day)
+            _atomic_write(log, storage.corrected(log.read_text(), old, new))
+            self.refile(day)
+
     def _breaks_marker(self, day: str):
         p = self.root / BREAKS / "transcript.txt"
         text = p.read_text() if p.exists() else ""

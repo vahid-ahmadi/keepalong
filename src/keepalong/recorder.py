@@ -9,12 +9,17 @@ import subprocess
 import threading
 import time
 import wave
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import languages, storage
 from .config import SUPPORT, Config
-from .transcribe import RATE, Cleaner, Segmenter, Whisper
+from .transcribe import FRAME, RATE, Cleaner, Segmenter, Whisper
+
+PROBE_S = (2.5, 5.0, 9.0)  # until the language is known, listen in on a long utterance after this much speech
+MAC_LANGUAGES = languages.of_this_mac()
+CORRECT_S = 120  # lines this recent are rewritten if they turn out to be in another language
 
 
 class MeetingRouter:
@@ -27,6 +32,12 @@ class MeetingRouter:
     def write(self, when: datetime, line: str):
         with self.lock, (self.folder / "transcript.txt").open("a") as f:
             f.write(line)
+
+    def correct(self, when: datetime, old: str, new: str):
+        """Replace a line; an empty old one is inserted, an empty new one removed."""
+        with self.lock:
+            p = self.folder / "transcript.txt"
+            storage.write_atomic(p, storage.corrected(p.read_text(), old, new))
 
     def finish(self):
         storage.update_meta(self.folder, end=datetime.now().isoformat(timespec="seconds"))
@@ -45,6 +56,9 @@ class ConferenceRouter:
 
     def write(self, when: datetime, line: str):
         self.conf.append(when, line)
+
+    def correct(self, when: datetime, old: str, new: str):
+        self.conf.correct(when, old, new)
 
     def finish(self):
         pass
@@ -66,7 +80,9 @@ class Recording:
         self.sources = sources
         self.log = log
         self.language = languages.normalize(language or cfg.language)
-        self.tracker = languages.Tracker()
+        self.tracker = languages.Tracker([*cfg.usual_languages, *MAC_LANGUAGES], cfg.detect_among)
+        self.recent: deque = deque()  # (when, label, pcm, line, language) that may still need correcting
+        self.heard: set[str] = set()  # languages with a clear sentence
         self.started = datetime.now()
         self.jobs: queue.Queue = queue.Queue()
         self.cleaner = Cleaner()
@@ -190,6 +206,7 @@ class Recording:
         seg = self._segmenter()
         t0 = t0 or datetime.now()
         info = self.signal.get(src)
+        probes = 0
         while True:
             data = stream.read(3200)  # 100 ms
             if not data:
@@ -202,6 +219,11 @@ class Recording:
                 self.wavs[src].writeframes(data)
             for offset, pcm in seg.feed(data):
                 self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
+                probes = 0
+            if realtime and self.language == languages.AUTO and not self.tracker.sure and probes < len(PROBE_S) \
+                    and seg.speech * FRAME / RATE >= PROBE_S[probes]:
+                probes += 1
+                self.jobs.put((None, label, b"".join(seg.cur)))
         for offset, pcm in seg.flush():
             self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
 
@@ -268,8 +290,14 @@ class Recording:
             if job is None:
                 return
             when, label, pcm = job
+            before = self.tracker.current
             try:
-                text = self.whisper.transcribe(pcm, self.language, self.tracker)
+                if when is None:  # a probe: only its language counts
+                    if not self.tracker.sure:
+                        self.whisper.identify(pcm, self.language, self.tracker)
+                    self._correct(before)
+                    continue
+                text, used, clear = self.whisper.identify(pcm, self.language, self.tracker)
             except Exception as e:  # keep recording even if one chunk fails
                 self.log(f"transcribe error: {e}")
                 continue
@@ -277,6 +305,32 @@ class Recording:
             if kept:
                 line = f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n"
                 self.router.write(when, line)
+            if self.language == languages.AUTO:
+                if clear:
+                    self.heard.add(used)
+                else:
+                    self.recent.append((when, label, pcm, line if kept else "", used))
+                while self.recent and (when - self.recent[0][0]).total_seconds() > CORRECT_S:
+                    self.recent.popleft()
+                try:
+                    self._correct(before)
+                except Exception as e:
+                    self.log(f"correction error: {e}")
+
+    def _correct(self, before: str | None):
+        """The language just became clear: redo the recent unclear lines that were written in another one."""
+        now = self.tracker.current
+        if now == before or not now:
+            return
+        redo, self.recent = [r for r in self.recent if r[4] != now], deque(r for r in self.recent if r[4] == now)
+        cleaner = Cleaner()
+        for when, label, pcm, old, _ in redo:
+            kept = cleaner.sentences(self.whisper.transcribe(pcm, now))
+            new = f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n" if kept else ""
+            if new != old:
+                self.router.correct(when, old, new)
+        if redo:
+            self.log(f"language is {languages.name(now)}: checked {len(redo)} earlier lines again")
 
     def _source_state(self, src: str) -> str:
         if src in self.errors:

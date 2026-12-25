@@ -30,6 +30,8 @@ class Config:
     meetings_dir: str = str(Path.home() / "Meetings")
     model: str = str(Path.home() / ".cache/whisper-models/ggml-large-v3-turbo-q5_0.bin")
     language: str = "auto"  # or a code/name: "fa", "French"; English-only (.en) models need "en"
+    detect_among: list = field(default_factory=list)  # limit "auto" to these codes, e.g. ["en", "fr"]; empty = all
+    usual_languages: list = field(default_factory=list)  # learned: heard in your recordings, so detected sooner
     notes_language: str = "English"  # any language name, or "same" as the recording
     threads: int = 4
     daemon_port: int = 8791  # local control API (127.0.0.1 only)

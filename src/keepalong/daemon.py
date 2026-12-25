@@ -79,6 +79,25 @@ class Daemon:
         saved.save()
         return {"ok": True, "language": code, "name": languages.name(code)}
 
+    def set_among(self, values: list) -> dict:
+        """Limit automatic detection to a few languages (none = all 100)."""
+        try:
+            codes = [languages.normalize(v) for v in values]
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        saved = load()
+        saved.detect_among = self.cfg.detect_among = [c for c in dict.fromkeys(codes) if c != languages.AUTO]
+        saved.save()
+        return {"ok": True, "detect_among": saved.detect_among}
+
+    def _learn(self, rec: Recording):
+        """Remember the languages of this recording, latest first, so they are recognised sooner."""
+        known = list(dict.fromkeys([*sorted(rec.heard), *self.cfg.usual_languages]))[:4]
+        if rec.heard and known != self.cfg.usual_languages:
+            saved = load()
+            saved.usual_languages = self.cfg.usual_languages = known
+            saved.save()
+
     def set_keep_audio(self, on: bool) -> dict:
         """Save audio next to the transcript, from the next recording on."""
         saved = load()
@@ -221,6 +240,7 @@ class Daemon:
                 if not self.rec:
                     self.whisper.stop()
             log(f"stopped {name}")
+            self._learn(rec)
             self.jobs[name] = "transcribed"
             if isinstance(rec.router, ConferenceRouter):
                 self.conference_work(rec.router.conf, force=True, notes_on=want)
@@ -422,7 +442,7 @@ class Daemon:
         with self.lock:
             s = {"recording": bool(self.rec), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
-                 "default_language": self.cfg.language, "keep_audio": self.cfg.keep_audio,
+                 "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "capture_screen": self.cfg.capture_screen, "agent": self.cfg.agent,
                  "agents": agents.installed(self.cfg)}
             if self.rec:
@@ -442,6 +462,7 @@ def serve(cfg: Config | None = None):
         ("GET", "/languages"): lambda b: {"languages": languages.LANGUAGES,
                                           "english_only_model": languages.english_only(cfg.model)},
         ("POST", "/language"): lambda b: d.set_language(b["language"]),
+        ("POST", "/among"): lambda b: d.set_among(b["languages"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
         ("POST", "/screen"): lambda b: d.set_screen(b["on"]),
         ("POST", "/agent"): lambda b: d.set_agent(b["agent"]),

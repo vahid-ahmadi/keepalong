@@ -109,6 +109,26 @@ def find(root: Path, ref: str | None) -> Path | None:
     return hits[0] if hits else None
 
 
+def write_atomic(p: Path, text: str) -> None:
+    tmp = p.with_name(f".{p.name}.tmp")
+    tmp.write_text(text)
+    tmp.replace(p)
+
+
+def corrected(text: str, old: str, new: str) -> str:
+    """text with line `old` replaced by `new` (either can be empty: insert by its time, or remove)."""
+    if old:
+        i = text.rfind(old)
+        return text if i < 0 else text[:i] + new + text[i + len(old):]
+    if not new:
+        return text
+    rows, stamp = text.splitlines(keepends=True), new[:10]
+    i = len(rows)
+    while i and LINE.match(rows[i - 1].rstrip("\n")) and rows[i - 1][:10] > stamp:
+        i -= 1
+    return "".join([*rows[:i], new, *rows[i:]])
+
+
 def lines(folder: Path) -> list[str]:
     p = folder / "transcript.txt"
     return p.read_text().splitlines() if p.exists() else []

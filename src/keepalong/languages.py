@@ -1,6 +1,8 @@
 """The languages Whisper can transcribe, and how one is chosen for each utterance."""
 from __future__ import annotations
 
+import re
+import subprocess
 import threading
 from pathlib import Path
 
@@ -63,26 +65,60 @@ def check(model: str, language: str) -> None:
             "multilingual model (./install.sh --model large-v3-turbo-q5_0) or run: keepalong language en")
 
 
+def of_this_mac() -> list[str]:
+    """The languages set up in System Settings, as a first guess at what people here speak."""
+    try:
+        r = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=5)
+        tags = re.findall(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]+)*", r.stdout)
+        return list(dict.fromkeys(c for t in tags if (c := re.split("[-_]", t)[0].lower()) in LANGUAGES))
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
 class Tracker:
-    """Keeps automatic detection steady within one recording.
+    """Works out the language of a recording quickly, and keeps it steady.
 
-    Whisper is reliable on full sentences but guesses on one-second fragments ("mm", "yes").
-    So the first clear detection sets the language, and a switch needs strong evidence."""
+    Whisper is reliable on real sentences but guesses on noise, breaths and one-second fragments, most
+    often English. So each utterance counts by how sure Whisper is and by how much text came out of it:
+    six seconds that give only "then" say nothing. One clear sentence settles or switches the language
+    at once; unclear ones have to agree with each other. Languages you have recorded before (`usual`)
+    need less evidence, and if `among` is set, no other language is considered."""
 
-    FIRST = 0.6
-    SWITCH = 0.9
+    CLEAR = 0.9
+    ENOUGH = 0.7   # summed evidence of unclear utterances
+    DENSE = 3.0    # letters per second; noise gives fewer
+    WORDS = 5      # and at least this many letters: a lone "you" is usually a breath
 
-    def __init__(self):
+    def __init__(self, usual=(), among=()):
         self.current: str | None = None
+        self.sure = False  # a clear sentence was heard
+        self.usual, self.among = set(usual), set(among)
+        self.evidence: dict[str, float] = {}
         self.lock = threading.Lock()
 
-    def resolve(self, detected: str, probability: float) -> str:
-        """The language to use for this utterance."""
+    def resolve(self, probabilities: dict[str, float], letters: int, seconds: float) -> tuple[str | None, bool]:
+        """(language to use for this utterance or None to keep Whisper's guess, whether it was clear itself)."""
+        p = {k: v for k, v in probabilities.items() if not self.among or k in self.among}
+        total = sum(p.values())
+        if self.among and total:  # share between the languages that are possible
+            p = {k: v / total for k, v in p.items()}
         with self.lock:
-            if self.current is None:
-                if probability >= self.FIRST:
-                    self.current = detected
-                return detected
-            if detected != self.current and probability >= self.SWITCH:
-                self.current = detected
-            return self.current
+            if not p:
+                return self.current or next(iter(self.among), None), False
+            best = max(p, key=lambda k: p[k])
+            dense = letters >= self.WORDS and letters / max(seconds, 0.5) >= self.DENSE
+            if dense and p[best] >= self.CLEAR:
+                self.current, self.sure = best, True
+                self.evidence = {best: 1.0}
+                return best, True
+            weight = min(1.0, seconds / 2) * (1.0 if dense else 0.15)
+            for k in {*self.evidence, *p}:
+                boost = 1.6 if k in self.usual else 1.0
+                self.evidence[k] = 0.6 * self.evidence.get(k, 0) + weight * boost * p.get(k, 0)
+            top = max(self.evidence, key=lambda k: self.evidence[k])
+            if self.evidence[top] >= self.ENOUGH and self.evidence[top] > 1.5 * self.evidence.get(self.current or "", 0):
+                self.current = top
+            if self.current:
+                return self.current, False
+            likely = max(p, key=lambda k: p[k] * (3 if k in self.usual else 1))  # provisional, corrected later
+            return likely, False

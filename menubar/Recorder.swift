@@ -19,6 +19,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var job: String?
     @Published var language = "auto"
     @Published var heard: String?
+    @Published var among: [String] = []
     @Published var languages: [String: String] = [:]
     @Published var englishOnly = false
     @Published var keepAudio = false
@@ -79,6 +80,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         meetings = s?["meetings_dir"] as? String ?? meetings
         language = (recording ? s?["language"] : s?["default_language"]) as? String ?? "auto"
         heard = recording ? s?["detected_language"] as? String : nil
+        among = s?["detect_among"] as? [String] ?? []
         keepAudio = s?["keep_audio"] as? Bool ?? false
         let screen = s?["screen"] as? [String: Any]
         screenOn = recording ? screen?["on"] as? Bool ?? false : s?["capture_screen"] as? Bool ?? false

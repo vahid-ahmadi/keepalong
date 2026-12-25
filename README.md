@@ -136,13 +136,18 @@ Then *"Hey Siri, Ask Keepalong"* should work.
 
 ### Languages
 
-The default is `auto`: each utterance's language is detected, and very short ones ("yes", "mm")
-use the language of the conversation, because detection is unreliable on them. If you know the
-language, setting it is faster and safer:
+The default is `auto`. One clear sentence settles the language, and a later one can switch it. Breaths,
+noise and single words, which Whisper often takes for English, don't count for much. When the language
+becomes clear, the unclear lines of the last two minutes are transcribed again and corrected in place.
+Languages set up on your Mac or heard in earlier recordings are recognised sooner.
+
+If you only use a few languages, say which (**Language > Only detect these**). If you know the language of
+a recording, setting it is the most reliable:
 
 ```bash
 keepalong language German              # default for new recordings; "auto" to go back
 keepalong language --list              # all 100
+keepalong language --among en,fr,de    # detect only these; "all" to go back
 keepalong start "Interview" --language fr
 keepalong transcribe talk.m4a --language German
 ```
@@ -313,6 +318,7 @@ capture system ┘            └────────────┘        
 |---|---|---|
 | `meetings_dir` | `~/Meetings` | where meetings and conferences go (keep it out of Documents/iCloud: launchd agents may be blocked there) |
 | `model`, `language`, `threads` | large-v3-turbo-q5_0, `auto`, 4 | Whisper |
+| `detect_among` | `[]` | limit `auto` to these language codes |
 | `notes_language` | `English` | language of the notes, or `same` as the recording |
 | `default_sources` | `["mic", "system"]` | e.g. `["mic", "device:BlackHole 2ch"]` |
 | `summary`, `auto_summarize` | auto, true | notes provider (see above) |
@@ -336,7 +342,7 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | File transcription, meeting notes (claude-cli provider) | tested |
 | Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
 | MCP stdio (23 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
-| Languages | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech in one mixed file. The other languages rely on Whisper and are untested here |
+| Languages | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech, from a cold start and when switching from one to the next. The other languages rely on Whisper and are untested here |
 | Menu bar window and corner widget | built and drawn in every state; the window opens, and links without its key cannot start a recording. Not yet used day to day |
 | Questions | Claude and Codex both answered correctly from a live recording of synthetic speech, in 4 to 7 seconds. A spoken question was tested from a sound file, not yet from a microphone |
 | Screen notes | building, reading text from a picture and filing it are tested. Not yet tested during a real recording, which needs the macOS permission |

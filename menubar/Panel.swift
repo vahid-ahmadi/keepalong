@@ -143,7 +143,20 @@ struct Panel: View {
     var languageMenu: some View {
         let code = r.language == "auto" ? r.heard ?? "auto" : r.language
         return Menu {
-            choice("auto", "Detect automatically")
+            choice("auto", r.among.isEmpty ? "Detect automatically"
+                : "Detect: " + r.among.map { r.languages[$0] ?? $0 }.joined(separator: ", "))
+            Menu("Only detect these") {
+                if !r.among.isEmpty {
+                    Button("All languages") { Task { await r.send("/among", ["languages": [String]()], "Saving…") } }
+                    Divider()
+                }
+                ForEach(r.languages.sorted { $0.value < $1.value }, id: \.key) { code, name in
+                    Toggle(name, isOn: Binding(get: { r.among.contains(code) }, set: { on in
+                        let new = on ? r.among + [code] : r.among.filter { $0 != code }
+                        Task { await r.send("/among", ["languages": new], "Saving…") }
+                    }))
+                }
+            }.disabled(r.englishOnly)
             Divider()
             ForEach(r.languages.sorted { $0.value < $1.value }, id: \.key) { choice($0.key, $0.value) }
         } label: {

@@ -216,6 +216,7 @@ def main(argv=None):
     s = sub.add_parser("language", help="show or set the default language (auto, German, fr, ...)")
     s.add_argument("value", nargs="*")
     s.add_argument("--list", action="store_true", help="list all languages")
+    s.add_argument("--among", help="limit automatic detection: comma list such as en,fr,de, or all")
     s = sub.add_parser("audio", help="also save the audio of new recordings: on | off (default off)")
     s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("menubar", help="menu bar icon: on | off")
@@ -384,6 +385,9 @@ def main(argv=None):
     elif a.cmd == "language":
         if a.list:
             print("\n".join(f"{code:5} {n}" for code, n in sorted(languages.LANGUAGES.items(), key=lambda x: x[1])))
+        elif a.among:
+            names = [] if a.among.strip().lower() == "all" else a.among.split(",")
+            finish(daemon_call("/among", {"languages": names}))
         elif a.value:
             finish(daemon_call("/language", {"language": " ".join(a.value)}))
         else:
