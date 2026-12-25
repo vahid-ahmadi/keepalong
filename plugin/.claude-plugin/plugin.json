@@ -1,7 +1,7 @@
 {
   "name": "keepalong",
   "displayName": "Keepalong",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Ask Claude about a talk or call while it is still going. Works with the free Keepalong app for Mac, which records and writes down what is said on your Mac.",
   "author": {
     "name": "Vahid Ahmadi",
@@ -10,15 +10,16 @@
   "homepage": "https://vahidahmadi.me/tools/keepalong",
   "repository": "https://github.com/vahid-ahmadi/keepalong",
   "license": "MIT",
-  "keywords": ["meetings", "transcription", "recorder", "seminars", "conferences", "macos"],
+  "keywords": [
+    "meetings",
+    "transcription",
+    "recorder",
+    "seminars",
+    "conferences",
+    "macos"
+  ],
   "icon": "./.claude-plugin/icon.png",
   "documentationUrl": "https://github.com/vahid-ahmadi/keepalong/blob/main/docs/GUIDE.md",
   "supportUrl": "https://github.com/vahid-ahmadi/keepalong/issues",
-  "privacyPolicyUrl": "https://www.vahidahmadi.me/tools/keepalong/legal",
-  "mcpServers": {
-    "keepalong": {
-      "command": "${CLAUDE_PLUGIN_ROOT}/server.sh",
-      "args": []
-    }
-  }
+  "privacyPolicyUrl": "https://www.vahidahmadi.me/tools/keepalong/legal"
 }

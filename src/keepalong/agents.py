@@ -183,6 +183,11 @@ def connect(cfg: Config, agent: str) -> Path:
     else:
         steps = (f"echo {shlex.quote(f'Installing {program}, from its maker. It connects your {name} account.')}\n"
                  f"{INSTALL[agent]}\nrehash\n{LOGIN[agent]}")
+    tools = Path.home() / ".local/bin/keepalong-mcp"
+    if tools.exists():  # let it follow recordings too; it may have been installed after Keepalong
+        command = shlex.quote(here) if here else agent
+        add = "mcp add -s user keepalong" if agent == "claude" else "mcp add keepalong"
+        steps += f"\n{command} {add} -- {shlex.quote(str(tools))} >/dev/null 2>&1 || true"
     script = SUPPORT / f"connect-{agent}.command"
     SUPPORT.mkdir(parents=True, exist_ok=True)
     script.touch(mode=0o700)

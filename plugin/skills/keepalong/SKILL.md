@@ -8,8 +8,9 @@ description: Use when the user wants to record, transcribe, follow, search or su
 keepalong records the room microphone ("Mic") and call audio ("Call") on this Mac,
 turns them into text on the Mac, and keeps plain-text folders in ~/Meetings.
 
-**No Keepalong tools?** The Mac app is not set up. Say so, and point the user to
-https://vahidahmadi.me/tools/keepalong: they install it, open it once and restart Claude. Do not install it for them.
+**No Keepalong tools?** They come from the Mac app. Say so, and point the user to
+https://vahidahmadi.me/tools/keepalong: they install it, open it once and restart Claude. If they already have the app,
+point them to https://github.com/vahid-ahmadi/keepalong/blob/main/docs/GUIDE.md#connect-your-ai. Do not install it for them.
 
 **Before recording**: start only when the user asks for it. If other people will be heard, remind the user
 once to ask them first.

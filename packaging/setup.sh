@@ -44,9 +44,7 @@ if [ -z "${KEEPALONG_NO_SERVICE:-}" ]; then # set in tests: leave this Mac's own
   PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
   if command -v claude >/dev/null; then
     claude mcp remove -s user keepalong >/dev/null 2>&1 || true
-    # The Claude plugin brings the same tools.
-    claude plugin list 2>/dev/null | grep -q "keepalong@" ||
-      claude mcp add -s user keepalong -- "$KA-mcp" >/dev/null 2>&1 || true
+    claude mcp add -s user keepalong -- "$KA-mcp" >/dev/null 2>&1 || true
   fi
   if command -v codex >/dev/null; then
     codex mcp remove keepalong >/dev/null 2>&1 || true
