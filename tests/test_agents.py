@@ -241,3 +241,16 @@ def test_nothing_is_sent_for_notes_until_someone_says_yes(cfg, monkeypatch):
     assert (d.status()["auto_notes"], d.status()["ask_notes"]) == (True, None)
     cfg.summary = {"provider": "none"}
     assert (d.status()["auto_notes"], d.status()["ask_notes"]) == (False, None)
+
+
+def test_an_update_keeps_open_at_login(tmp_path, monkeypatch):
+    plist, app = tmp_path / "login.plist", tmp_path / "Keepalong.app"
+    (app / "Contents/MacOS").mkdir(parents=True)
+    (app / "Contents/MacOS/Keepalong").touch()
+    monkeypatch.setattr(macapps, "MENUBAR_PLIST", plist)
+    entry = lambda: macapps.plistlib.loads(plist.read_bytes())
+    macapps.menubar("login", str(app))
+    assert entry()["RunAtLoad"] is True  # a new install opens at login
+    plist.write_bytes(macapps.plistlib.dumps({**entry(), "RunAtLoad": False}))  # turned off in Settings
+    assert "not open" in macapps.menubar("login", str(app))
+    assert entry()["RunAtLoad"] is False

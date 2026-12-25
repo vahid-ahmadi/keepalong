@@ -186,6 +186,13 @@ enum Brand {
         r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > Answers From, or use the buttons below.", failed: true)]
     }
     shot("responsibly") { r in r.reading = true; precondition(r.reading); r.visible = true; r.visible = false; precondition(!r.reading, "the note must fold when the window closes"); r.reading = true }
+    let login = URL(fileURLWithPath: dir).appendingPathComponent("LaunchAgents/login.plist")
+    for on in [true, false, true] {
+        try! Installer.openAtLogin(on, login)
+        precondition(Installer.opensAtLogin(login) == on, "Open at Login was not saved")
+    }
+    precondition((NSDictionary(contentsOf: login)?["ProgramArguments"] as? [String])?.first?.hasSuffix("Keepalong") == true, "the login entry has no app")
+    try? FileManager.default.removeItem(at: login.deletingLastPathComponent())
     shot("missing") { r in r.missing = "codex" }
     // The window keeps up with a file that is still being written.
     let file = URL(fileURLWithPath: dir).appendingPathComponent("transcript.txt"), said = """

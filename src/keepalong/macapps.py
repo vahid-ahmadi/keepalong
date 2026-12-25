@@ -58,15 +58,19 @@ def menubar(action: str, app: str | None = None) -> str:
     binary = bundle / "Contents/MacOS/Keepalong"
     if not binary.exists():
         sys.exit(f"{bundle} is missing. Run ./install.sh from the repo to build it.")
-    if action == "login" and MENUBAR_PLIST.exists() and str(binary) not in plistlib.loads(MENUBAR_PLIST.read_bytes())["ProgramArguments"]:
-        unload_agent(MENUBAR_LABEL)  # an older copy somewhere else: one icon is enough
+    at_login = True
+    if action == "login" and MENUBAR_PLIST.exists():
+        old = plistlib.loads(MENUBAR_PLIST.read_bytes())
+        at_login = old.get("RunAtLoad", True)  # Settings > Open at Login; an update keeps the choice
+        if str(binary) not in old["ProgramArguments"]:
+            unload_agent(MENUBAR_LABEL)  # an older copy somewhere else: one icon is enough
     MENUBAR_PLIST.parent.mkdir(parents=True, exist_ok=True)
     # No KeepAlive, so Quit in the menu really quits (until the next login).
     MENUBAR_PLIST.write_bytes(plistlib.dumps({
-        "Label": MENUBAR_LABEL, "ProgramArguments": [str(binary)], "RunAtLoad": True,
+        "Label": MENUBAR_LABEL, "ProgramArguments": [str(binary)], "RunAtLoad": at_login,
         "ProcessType": "Interactive", "LimitLoadToSessionType": "Aqua"}))
     if action == "login":  # asked by the app itself, so it is running already
-        return "Keepalong will open at login."
+        return "Keepalong will open at login." if at_login else "Keepalong will not open at login."
     load_agent(MENUBAR_LABEL, MENUBAR_PLIST)
     return "Keepalong is in your menu bar, and will be after each login."
 

@@ -57,9 +57,10 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var listening = false
     @Published var voice = false
     @Published var copied = false
+    @Published var atLogin = Installer.opensAtLogin()
     var folder: String?, meetings = NSHomeDirectory() + "/Meetings"
     var visible = false {                      // the window is open: poll the live lines too
-        didSet { if !visible { reading = false } }
+        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false } }
     }
     @Published var reading = false  // the note about recording is open, until the window closes
     let key = (0..<4).map { _ in String(UInt32.random(in: .min ... .max), radix: 16) }.joined()
@@ -206,6 +207,12 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     func setNotes(_ on: Bool) async {
         await send("/auto-notes", ["on": on], "Saving…")
         if on, message == nil, let id = (about ?? recent.first)?.id { await send("/notes", ["target": id], "Writing notes…") }
+    }
+
+    func setLogin(_ on: Bool) {
+        message = nil
+        do { try Installer.openAtLogin(on) } catch { message = "That could not be saved. \(error.localizedDescription)" }
+        atLogin = Installer.opensAtLogin()
     }
 
     func startCall() async { await send("/start", ["title": "Call"], "Starting…") }

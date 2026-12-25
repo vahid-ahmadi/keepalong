@@ -515,6 +515,7 @@ struct Panel: View {
                 Button("Change Recordings Folder…") { close(); Task { await r.chooseFolder() } }.disabled(r.recording)
                 Divider()
             }
+            Toggle("Open at Login", isOn: Binding(get: { r.atLogin }, set: r.setLogin))
             if Installer.shipped { Button("Check for Updates…") { close(); Task { await Installer.update(r) } }.disabled(r.recording) }
             Button("Legal and Privacy") { open(Self.legal) }
             Divider()

@@ -65,6 +65,20 @@ import CryptoKit
         return w
     }
 
+    /// The login entry that `keepalong menubar` writes. Settings > Open at Login changes only its RunAtLoad.
+    static let login = URL(fileURLWithPath: NSHomeDirectory() + "/Library/LaunchAgents/local.keepalong.menubar.plist")
+
+    static func opensAtLogin(_ file: URL = login) -> Bool { NSDictionary(contentsOf: file)?["RunAtLoad"] as? Bool ?? false }
+
+    static func openAtLogin(_ on: Bool, _ file: URL = login) throws {
+        var entry = NSDictionary(contentsOf: file) as? [String: Any] ?? [
+            "Label": "local.keepalong.menubar", "ProgramArguments": [Bundle.main.executablePath ?? ""],
+            "ProcessType": "Interactive", "LimitLoadToSessionType": "Aqua"]
+        entry["RunAtLoad"] = on
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: entry, format: .xml, options: 0).write(to: file, options: .atomic)
+    }
+
     /// Newer than this app? "0.10.0" is newer than "0.9.1".
     static func newer(_ v: String) -> Bool { v.compare(version, options: .numeric) == .orderedDescending }
 
