@@ -150,6 +150,7 @@ Ask your AI: *"Record this call as 'Budget sync'"*, *"Stop and give me the actio
 *"Find where we discussed hiring"*. Or use the terminal:
 
 ```bash
+keepalong agree                        # once: you will ask everyone before you record them
 keepalong start "Weekly sync"          # mic + call audio
 keepalong start "Interview" --mic-only
 keepalong status                       # health of each source, background jobs

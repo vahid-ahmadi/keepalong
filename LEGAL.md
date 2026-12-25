@@ -1,11 +1,12 @@
 # Legal and privacy
 
-Last updated: 25 December 2026. This page is information, not legal advice.
+Last updated: 26 December 2026. This page is information, not legal advice.
 
 **What Keepalong is for.** Your own meetings, calls, talks, lectures and webinars, where people know they are recorded or you have
 permission. You choose what to record, and you are responsible for having the right to do so.
 
-**Ask before you record.** Laws differ, and telling people is not always enough. In Germany, for example, recording a private
+**Ask before you record.** Keepalong does not tell other people that you record. Before your first recording it asks you to confirm
+that you will ask everyone each time, and it gives you a message to send them. Laws differ, and telling people is not always enough. In Germany, for example, recording a private
 conversation without permission is [a crime](https://www.gesetze-im-internet.de/stgb/__201.html). In the United States, federal law
 asks for [one person's consent](https://www.law.cornell.edu/uscode/text/18/2511), but several states, such as California, can require
 everyone's. Work, universities and event organisers may have stricter rules. So ask everyone first, say if you will use an AI, and

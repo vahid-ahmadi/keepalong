@@ -226,6 +226,7 @@ def main(argv=None):
     s.add_argument("--app", help=argparse.SUPPRESS)
     s = sub.add_parser("siri", help="apps that let Siri and Spotlight start, stop and ask: on | off")
     s.add_argument("action", choices=["on", "off"])
+    sub.add_parser("agree", help="confirm, once, that you will ask everyone before you record them")
     s = sub.add_parser("screen", help="screen notes: a picture and its text when your screen changes: on | off (default off)")
     s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("folder", help="show or change where new recordings are saved")
@@ -413,6 +414,8 @@ def main(argv=None):
         finish(daemon_call("/speech-model", {"model": a.name})) if a.name else print(engines.name(cfg))
     elif a.cmd == "video":
         finish(daemon_call("/video", {"on": a.action == "on"}))
+    elif a.cmd == "agree":
+        finish(daemon_call("/agree", {}))
     elif a.cmd == "screen":
         finish(daemon_call("/screen", {"on": a.action == "on"}))
     elif a.cmd == "agent":

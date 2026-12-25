@@ -33,6 +33,7 @@ def agent_bin(name: str) -> str:
 @dataclass
 class Config:
     meetings_dir: str = str(Path.home() / "Meetings")
+    asks_first: bool = False  # the user said they ask everyone before they record; until then nothing is recorded
     engine: str = "whisper"  # "apple": the speech models built into macOS 26; "whisper": the model below
     model: str = str(Path.home() / ".cache/whisper-models/ggml-large-v3-turbo-q5_0.bin")
     speech_chosen: bool = False  # someone picked the speech model; until then the window offers the larger one, once

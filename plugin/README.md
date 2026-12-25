@@ -18,6 +18,12 @@ things in past recordings, and write notes.
 - "Search my Keepalong recordings for interest rates."
 - "Write notes for this morning's talk."
 
+## How other people are told
+
+Keepalong does not announce a recording to the other people in it: you tell them. Before your first recording, the app asks you
+to confirm that you will ask everyone each time, and will not record until you do. It also gives you a message to paste in the
+chat of a call. Do not record if someone says no.
+
 ## What it reads, writes and sends
 
 - **Runs nothing.** The plugin is one text file of instructions. It has no server, script or hook.
