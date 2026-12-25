@@ -65,7 +65,7 @@ def menubar(action: str) -> str:
 
 
 def panel(action: str) -> None:
-    """Open the menu bar window. The key shows the app that the link comes from this Mac, not a web page."""
+    """Open the menu bar menu. The key shows the app that the link comes from this Mac, not a web page."""
     state = SUPPORT / "widget.json"
     if not state.exists():
         sys.exit("The menu bar app is not running. Start it with: keepalong menubar on")

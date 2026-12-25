@@ -10,11 +10,11 @@ A recorder that comes along to your seminars, meetings and calls, and keeps your
 - **Transcribes locally** with whisper.cpp. Audio never leaves your Mac.
 - **100 languages.** It detects the language by itself, and follows a conversation that switches
   between languages. Notes can be in English or any language you choose.
-- **Ask while it happens.** Type or say a question in the menu bar window, and Claude or Codex answers
+- **Ask while it happens.** Type or say a question in the menu bar menu, and Claude or Codex answers
   from what has been said so far.
 - **Your agent follows along.** One click opens a new Claude or Codex session on the live recording. A
   session you already have open can read it too, so you can keep working on your project.
-- **Notes what you look up.** Turn on *Screen*, and when your screen changes it keeps a picture and the
+- **Notes what you look up.** Turn on *Screen Notes*, and when your screen changes it keeps a picture and the
   text on it, next to what was being said. Off by default.
 - **One click to start**, from the menu bar, a small corner widget, Siri or Spotlight.
 - **Two contexts.**
@@ -99,17 +99,17 @@ Keep in mind:
 ### Menu bar
 
 Click the Keepalong icon: **Record a call** (microphone and call audio) or **Record the room**
-(microphone). While recording, the icon is red with a timer, and the window shows the latest lines
+(microphone). While recording, the icon is red with a timer, and the menu shows the latest lines
 and any problem.
 
-- **Language**, **Screen** and **Audio** set the language, turn on screen notes, and save the sound.
+- **Language**, **Screen Notes** and **Save Audio** set the language, turn on screen notes, and save the sound.
 - **Ask** answers from the live recording, or the latest one. Click the microphone to ask out loud, and
   carry on until you stop talking. Answers are read out only when nothing is being recorded.
-  The **…** menu chooses whether Claude or Codex answers.
+  **Settings** chooses whether Claude or Codex answers.
 - **Claude** and **Codex** open a new session in their desktop apps with a prompt that points to the
-  recording. You read it and send it. **Copy prompt** gives the same prompt for a session you already
+  recording. You read it and send it. **Copy Prompt** gives the same prompt for a session you already
   have open.
-- **… > Show Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
+- **Settings > Show Corner Widget** keeps a small timer with *Ask* and *Record* buttons in a corner of the screen.
 
 There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
 macOS may not show it (see [Status](#status)). `keepalong menubar off` hides the icon.
@@ -119,7 +119,7 @@ voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`,
 
 ### Screen notes
 
-With **Screen** on, Keepalong looks at the main display every 4 seconds during a recording. When the picture has
+With **Screen Notes** on, Keepalong looks at the main display every 4 seconds during a recording. When the picture has
 changed and settled, it saves it in `screens/` and adds a line to `screen.txt` with the time, app, window
 title and the text on screen, read on your Mac with Apple's Vision framework. macOS asks for Screen
 Recording permission for **screen** the first time.
@@ -179,7 +179,7 @@ keepalong transcribe recording.m4a --title "Interview"   # any file macOS can re
 ~/Meetings/2026-12-15 1430 Weekly sync/
     transcript.txt   [14:30:05] Mic: ...   /   [14:30:09] Call: ...
     meta.json        context, title, start, end, sources
-    screen.txt       [14:31:10] Safari - page title (screens/14.31.10.jpg): text on screen   (if Screen is on)
+    screen.txt       [14:31:10] Safari - page title (screens/14.31.10.jpg): text on screen   (if Screen Notes is on)
     notes.md         Summary · Key points · Action items · Open questions
 ```
 
@@ -300,7 +300,7 @@ capture system ┘            └────────────┘        
 ## Privacy
 
 - Audio and transcription stay on your Mac, and audio is not saved unless you turn on
-  **Audio** in the menu bar window (or `keepalong audio on`), at about 115 MB per hour and source.
+  **Save Audio** in the menu bar menu (or `keepalong audio on`), at about 115 MB per hour and source.
 - Notes, talk boundaries and programme parsing send transcript or programme text to the notes
   provider you choose. Choose `ollama` to keep everything local, or `none` and
   `"auto_summarize": false` to send nothing unless you ask your AI.
@@ -345,7 +345,7 @@ Device (speakers + BlackHole) in Audio MIDI Setup. Set it as your output, and se
 | Conference | Live recording into a conference was tested with a replayed recording: filing by programme, `current_talk` during an overrun, `follow_live`, My questions, settle on stop, talk notes. Programme import from pasted text, day digest, refile and follow-ups were tested on an imported file. On a real workshop day, model-settled boundaries agreed with an independent reading (3 of 4 exact, 1 within 15 s). Not yet tested: PDF/URL programme import, and settling on the timer after a daemon restart |
 | MCP stdio (23 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
 | Languages | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech, from a cold start and when switching from one to the next. The other languages rely on Whisper and are untested here |
-| Menu bar window and corner widget | built and drawn in every state; the window opens, and links without its key cannot start a recording. Not yet used day to day |
+| Menu bar menu and corner widget | built and drawn in every state; the menu opens, and links without its key cannot start a recording. Not yet used day to day |
 | Questions | Claude and Codex both answered correctly from a live recording of synthetic speech, in 4 to 7 seconds. A spoken question was tested from a sound file, not yet from a microphone |
 | Screen notes | building, reading text from a picture and filing it are tested. Not yet tested during a real recording, which needs the macOS permission |
 | Claude and Codex session links | follow their documented formats; not yet confirmed by hand in the apps |

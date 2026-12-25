@@ -13,7 +13,7 @@ struct Corner: View {
             Button(action: open) {
                 HStack(spacing: 8) {
                     Image(nsImage: Brand.glyph(recording: r.recording, size: 18)).renderingMode(.template)
-                        .foregroundStyle(r.recording ? Color.live : .teal)
+                        .foregroundStyle(r.recording ? Color.red : .primary)
                     if r.recording {
                         TimelineView(.periodic(from: .now, by: 1)) { t in Text(clock(r.started, t.date)).monospacedDigit() }
                     } else {
@@ -24,17 +24,16 @@ struct Corner: View {
                 .frame(height: 40).contentShape(.rect)
             }.buttonStyle(.plain).help("Open Keepalong")
             if r.running {
-                icon("mic", "Ask out loud", .teal, ask)
+                icon("mic", "Ask out loud", .secondary, ask)
                 if r.recording {
-                    icon("stop.fill", "Stop recording", .live) { Task { await r.stop() } }
+                    icon("stop.fill", "Stop recording", .red) { Task { await r.stop() } }
                 } else {
-                    icon("record.circle", "Record a call", .teal) { Task { await r.startCall() } }
+                    icon("record.circle", "Record a call", .secondary) { Task { await r.startCall() } }
                 }
             }
         }
-        .padding(.trailing, 6).disabled(r.busy != nil).foregroundStyle(Color.ink)
-        .background(Color.paper, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(r.recording ? Color.live.opacity(0.6) : .hair))
+        .padding(.trailing, 6).disabled(r.busy != nil)
+        .background(MenuBackground())
         .fixedSize()
     }
 

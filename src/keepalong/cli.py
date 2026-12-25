@@ -232,7 +232,7 @@ def main(argv=None):
     s.add_argument("--agent", choices=["claude", "codex"])
     s = sub.add_parser("open", help="open a Claude or Codex session on the live (or latest) recording")
     s.add_argument("agent", choices=["claude", "codex"])
-    s = sub.add_parser("panel", help="open the menu bar window (--ask: start listening)")
+    s = sub.add_parser("panel", help="open the menu bar menu (--ask: start listening)")
     s.add_argument("--ask", action="store_true")
     s.add_argument("--corner", action="store_true", help="show or hide the small widget in the corner of the screen")
     sub.add_parser("doctor", help="check the installation")

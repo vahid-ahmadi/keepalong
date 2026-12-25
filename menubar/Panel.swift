@@ -1,42 +1,55 @@
 // The window under the menu bar icon.
 import SwiftUI
 
-extension Color {
-    init(light: UInt32, dark: UInt32) {
-        self.init(nsColor: NSColor(name: nil) { a in
-            let v = a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255,
-                           blue: CGFloat(v & 255) / 255, alpha: 1)
-        })
+/// The background of a Mac menu. Pictures for the docs are drawn off screen, where it needs a plain colour.
+struct MenuBackground: NSViewRepresentable {
+    static var plain = false
+    var radius: CGFloat = 13
+
+    func makeNSView(context: Context) -> NSView {
+        if Self.plain {
+            let box = NSBox()
+            box.boxType = .custom
+            box.cornerRadius = radius
+            box.fillColor = .windowBackgroundColor
+            box.borderColor = .separatorColor
+            return box
+        }
+        let v = NSVisualEffectView()
+        v.material = .menu
+        v.state = .active
+        let side = radius * 2 + 1
+        let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        mask.resizingMode = .stretch
+        v.maskImage = mask
+        return v
     }
-    static let paper = Color(light: 0xF9F6EF, dark: 0x1B1D1B)
-    static let card = Color(light: 0xFFFFFF, dark: 0x272A28)
-    static let ink = Color(light: 0x1E1B17, dark: 0xF1EDE3)
-    static let soft = Color(light: 0x655E54, dark: 0xA9A498)
-    static let hair = Color(light: 0xE2DCCF, dark: 0x3A3E3B)
-    static let teal = Color(light: 0x17594D, dark: 0x8CC9B9)
-    static let onTeal = Color(light: 0xFFFFFF, dark: 0x0B2620)
-    static let live = Color(light: 0xC4522A, dark: 0xF0875F)
+    func updateNSView(_ v: NSView, context: Context) {}
 }
 
-struct Filled: ButtonStyle {
-    var tint = Color.teal
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label.font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.onTeal)
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .background(tint.opacity(c.isPressed ? 0.8 : 1), in: .rect(cornerRadius: 9))
-            .contentShape(.rect)
-    }
-}
+/// A menu item: plain text that lights up under the pointer.
+struct Row: ButtonStyle {
+    var tint = Color.primary
+    func makeBody(configuration c: Configuration) -> some View { Item(c: c, tint: tint) }
 
-struct Outlined: ButtonStyle {
-    var on = false
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label.font(.system(size: 12.5, weight: .medium)).foregroundStyle(on ? Color.teal : .ink)
-            .frame(maxWidth: .infinity, minHeight: 34)
-            .background(on ? Color.teal.opacity(0.13) : c.isPressed ? Color.hair : Color.card, in: .rect(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Color.teal.opacity(0.55) : .hair))
-            .contentShape(.rect)
+    struct Item: View {
+        let c: Configuration
+        let tint: Color
+        @State private var over = false
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            let lit = enabled && (over || c.isPressed)
+            c.label.lineLimit(1)
+                .foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(tint) : AnyShapeStyle(.tertiary))
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .padding(.horizontal, 9)
+                .background(lit ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 7))
+                .contentShape(.rect).onHover { over = $0 }
+        }
     }
 }
 
@@ -47,107 +60,100 @@ struct Panel: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             header
-            if !r.running { offline } else {
-                controls
+            line
+            if !r.running {
+                Button("Start the Recorder") { r.startService() }.buttonStyle(Row())
+            } else {
+                actions
+                if !r.lines.isEmpty { line; transcript }
                 notices
-                if !r.lines.isEmpty { transcript }
+                line
+                options
+                line
                 asking
+                line
                 handoff
             }
+            line
+            more
         }
-        .padding(16)
-        .frame(width: 372)
-        .background(Color.paper)
-        .foregroundStyle(Color.ink)
+        .padding(5)
+        .frame(width: 300)
+        .background(MenuBackground())
         .font(.system(size: 13))
     }
 
     // MARK: parts
 
+    var line: some View { Divider().padding(.horizontal, 9).padding(.vertical, 5) }
+
     var header: some View {
-        HStack(spacing: 9) {
-            Image(nsImage: Brand.glyph(recording: r.recording, size: 20)).renderingMode(.template)
-                .foregroundStyle(r.recording ? Color.live : .teal)
+        HStack(spacing: 10) {
+            Image(nsImage: Brand.glyph(recording: r.recording, size: 22)).renderingMode(.template)
+                .foregroundStyle(r.recording ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
             VStack(alignment: .leading, spacing: 1) {
-                Text(r.recording ? r.title : "Keepalong").font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                if r.recording {
-                    TimelineView(.periodic(from: .now, by: 1)) { t in
-                        Text("Recording \(clock(r.started, t.date))").monospacedDigit().foregroundStyle(Color.live)
-                    }.font(.system(size: 12))
-                } else {
-                    Text(r.busy ?? (r.running ? "Ready" : "Recorder is off")).font(.system(size: 12)).foregroundStyle(Color.soft)
-                }
+                Text(r.recording ? r.title : "Keepalong").fontWeight(.semibold).lineLimit(1)
+                Group {
+                    if r.recording {
+                        TimelineView(.periodic(from: .now, by: 1)) { t in
+                            Text("Recording \(clock(r.started, t.date))").monospacedDigit()
+                        }
+                    } else {
+                        Text(r.busy ?? (r.running ? "Ready" : "The recorder is off"))
+                    }
+                }.font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            Spacer()
-            Menu {
-                Button(r.recording ? "Open Live Transcript" : "Open Last Transcript") { r.openTranscript(); close() }
-                Button("Open Meetings Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
-                Divider()
-                Picker("Answers From", selection: Binding(get: { r.agent }, set: { a in
-                    Task { await r.send("/agent", ["agent": a], "Saving…") }
-                })) {
-                    Text("Automatic").tag("auto")
-                    Text("Claude").tag("claude")
-                    Text("Codex").tag("codex")
-                }
-                Toggle("Show Corner Widget", isOn: $r.corner)
-                Divider()
-                Button("Quit Keepalong") { NSApp.terminate(nil) }
-            } label: { Image(systemName: "ellipsis.circle").font(.system(size: 16)) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .foregroundStyle(Color.soft).accessibilityLabel("More")
-        }
+        }.padding(.horizontal, 9).padding(.top, 5).padding(.bottom, 2)
     }
 
-    var offline: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("The recorder is not running.").foregroundStyle(Color.soft)
-            Button("Start the recorder") { r.startService() }.buttonStyle(Filled())
-        }
-    }
-
-    var controls: some View {
-        VStack(spacing: 8) {
+    var actions: some View {
+        VStack(spacing: 0) {
             if r.recording {
-                Button { Task { await r.stop() } } label: { Label("Stop recording", systemImage: "stop.fill") }
-                    .buttonStyle(Filled(tint: .live))
+                Button("Stop Recording") { Task { await r.stop() } }.buttonStyle(Row(tint: .red))
             } else {
-                HStack(spacing: 8) {
-                    Button { Task { await r.startCall() } } label: { Label("Record a call", systemImage: "phone.fill") }
-                        .buttonStyle(Filled())
-                    Button { Task { await r.startRoom() } } label: { Label("Record the room", systemImage: "person.2.fill") }
-                        .buttonStyle(Filled())
-                }
-            }
-            HStack(spacing: 8) {
-                languageMenu
-                toggle("Screen", "macwindow", r.screenOn, "/screen",
-                       "Notes what is on your screen when it changes. Passwords apps are left out.")
-                toggle("Audio", "waveform", r.keepAudio, "/keep-audio",
-                       "Also keeps the sound. Applies to the next recording.")
+                Button("Record a Call") { Task { await r.startCall() } }.buttonStyle(Row())
+                Button("Record the Room") { Task { await r.startRoom() } }.buttonStyle(Row())
             }
         }.disabled(r.busy != nil)
     }
 
-    func toggle(_ name: String, _ symbol: String, _ on: Bool, _ path: String, _ help: String) -> some View {
-        Button { Task { await r.send(path, ["on": !on], "Saving…") } } label: {
-            Label(name == "Screen" && on && r.recording ? "\(name) \(r.screenCount)" : name,
-                  systemImage: on ? "checkmark" : symbol)
+    var options: some View {
+        VStack(spacing: 0) {
+            languageMenu
+            toggle(r.screenOn && r.recording && r.screenCount > 0 ? "Screen Notes (\(r.screenCount))" : "Screen Notes",
+                   r.screenOn, "/screen", "Notes what is on your screen when it changes. Password apps are left out.")
+            toggle("Save Audio", r.keepAudio, "/keep-audio", "Also keeps the sound. Applies to the next recording.")
+        }.disabled(r.busy != nil)
+    }
+
+    func toggle(_ name: String, _ on: Bool, _ path: String, _ help: String) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { new in Task { await r.send(path, ["on": new], "Saving…") } })) {
+            Text(name).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(Outlined(on: on)).help(help)
-        .accessibilityLabel(name == "Screen" ? "Screen notes" : "Save audio").accessibilityValue(on ? "On" : "Off")
+        .toggleStyle(.switch).controlSize(.mini)
+        .padding(.horizontal, 9).frame(minHeight: 26).help(help)
+    }
+
+    /// A row that opens a submenu.
+    func submenu(_ name: String, _ value: String = "") -> some View {
+        HStack(spacing: 6) {
+            Text(name)
+            Spacer()
+            Text(value).opacity(0.6)
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).opacity(0.6)
+        }
     }
 
     var languageMenu: some View {
         let code = r.language == "auto" ? r.heard ?? "auto" : r.language
         return Menu {
-            choice("auto", r.among.isEmpty ? "Detect automatically"
+            choice("auto", r.among.isEmpty ? "Detect Automatically"
                 : "Detect: " + r.among.map { r.languages[$0] ?? $0 }.joined(separator: ", "))
-            Menu("Only detect these") {
+            Menu("Only Detect These") {
                 if !r.among.isEmpty {
-                    Button("All languages") { Task { await r.send("/among", ["languages": [String]()], "Saving…") } }
+                    Button("All Languages") { Task { await r.send("/among", ["languages": [String]()], "Saving…") } }
                     Divider()
                 }
                 ForEach(r.languages.sorted { $0.value < $1.value }, id: \.key) { code, name in
@@ -159,10 +165,8 @@ struct Panel: View {
             }.disabled(r.englishOnly)
             Divider()
             ForEach(r.languages.sorted { $0.value < $1.value }, id: \.key) { choice($0.key, $0.value) }
-        } label: {
-            Label(code == "auto" ? "Language" : r.languages[code] ?? code, systemImage: "globe").lineLimit(1)
-        }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Outlined()).disabled(r.recording)
+        } label: { submenu("Language", code == "auto" ? "Automatic" : r.languages[code] ?? code) }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).disabled(r.recording)
         .help(r.recording ? "Set the language before you record." : "Language of the next recording")
     }
 
@@ -174,8 +178,9 @@ struct Panel: View {
 
     @ViewBuilder var notices: some View {
         ForEach([r.message, r.job].compactMap { $0 } + r.problems, id: \.self) { text in
-            Label(text, systemImage: "info.circle").font(.system(size: 12)).foregroundStyle(Color.soft)
+            Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .padding(.horizontal, 9).padding(.top, 6)
         }
     }
 
@@ -183,15 +188,13 @@ struct Panel: View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(r.lines.suffix(r.turns.isEmpty ? 4 : 2)) { l in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(l.time.prefix(5)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.soft)
-                    Text("\(Text(l.who).fontWeight(.semibold).foregroundStyle(l.who == "Mic" ? Color.teal : .live))  \(l.text)")
+                    Text(l.time.prefix(5)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(Text(l.who).fontWeight(.semibold).foregroundStyle(l.who == "Mic" ? Color.primary : .blue))  \(l.text)")
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-        .background(Color.card, in: .rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hair))
+        .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).padding(.vertical, 3)
         .accessibilityElement(children: .combine)
     }
 
@@ -206,11 +209,11 @@ struct Panel: View {
                                     Text(t.q).fontWeight(.semibold)
                                     if let a = t.a {
                                         Text((try? AttributedString(markdown: a, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(a))
-                                            .foregroundStyle(t.failed ? Color.live : .ink).lineSpacing(2)
+                                            .foregroundStyle(t.failed ? Color.red : .primary).lineSpacing(2)
                                     } else {
-                                        Text("Reading the transcript…").foregroundStyle(Color.soft)
+                                        Text("Reading the transcript…").foregroundStyle(.secondary)
                                     }
-                                }.id(t.id).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                }.id(t.id).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                             }
                         }
                     }
@@ -218,23 +221,22 @@ struct Panel: View {
                     .onChange(of: r.turns) { if let id = r.turns.last?.id { proxy.scrollTo(id, anchor: .top) } }
                 }
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 2) {
                 TextField(r.listening ? "Listening…" : r.recording ? "Ask about what they're saying" : "Ask about your last recording",
                           text: $question)
                     .textFieldStyle(.plain).focused($typing).onSubmit(submit)
                 Button { Task { await r.converse() } } label: {
-                    Image(systemName: r.voice ? "stop.circle.fill" : "mic").font(.system(size: 15))
-                        .foregroundStyle(r.voice ? Color.live : .teal).frame(width: 28, height: 28).contentShape(.rect)
+                    Image(systemName: r.voice ? "stop.circle.fill" : "mic").font(.system(size: 13))
+                        .foregroundStyle(r.voice ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).frame(width: 24, height: 24).contentShape(.rect)
                 }.buttonStyle(.plain).help("Ask out loud").accessibilityLabel(r.voice ? "Stop listening" : "Ask out loud")
                 Button(action: submit) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 20)).foregroundStyle(Color.teal)
-                        .frame(width: 28, height: 28).contentShape(.rect)
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 17)).foregroundStyle(Color.accentColor)
+                        .frame(width: 24, height: 24).contentShape(.rect)
                 }.buttonStyle(.plain).disabled(question.isEmpty).opacity(question.isEmpty ? 0.35 : 1).accessibilityLabel("Ask")
             }
-            .padding(.leading, 12).padding(.trailing, 5).frame(height: 40)
-            .background(Color.card, in: .rect(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(typing || r.listening ? Color.teal : .hair, lineWidth: typing || r.listening ? 1.5 : 1))
-        }
+            .padding(.leading, 9).padding(.trailing, 3).frame(height: 30)
+            .background(.quaternary.opacity(0.7), in: .rect(cornerRadius: 7))
+        }.padding(.horizontal, 5).padding(.vertical, 2)
     }
 
     func submit() {
@@ -245,15 +247,34 @@ struct Panel: View {
     }
 
     var handoff: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(r.recording ? "Follow along in a new session" : "Work on it in a new session")
-                .font(.system(size: 12)).foregroundStyle(Color.soft)
-            HStack(spacing: 8) {
-                Button("Claude") { Task { await r.openSession("claude"); close() } }.buttonStyle(Outlined())
-                Button("Codex") { Task { await r.openSession("codex"); close() } }.buttonStyle(Outlined())
-                Button(r.copied ? "Copied" : "Copy prompt") { Task { await r.copyPrompt() } }.buttonStyle(Outlined())
-                    .help("Paste it into a session you already have open, in any AI app that can read your files")
+        VStack(spacing: 0) {
+            Button(r.recording ? "Follow in Claude" : "Open in Claude") { Task { await r.openSession("claude"); close() } }
+            Button(r.recording ? "Follow in Codex" : "Open in Codex") { Task { await r.openSession("codex"); close() } }
+            Button(r.copied ? "Copied" : "Copy Prompt") { Task { await r.copyPrompt() } }
+                .help("Paste it into a session you already have open, in any AI app that can read your files")
+        }.buttonStyle(Row())
+    }
+
+    var more: some View {
+        VStack(spacing: 0) {
+            if r.running {
+                Button(r.recording ? "Open Live Transcript" : "Open Last Transcript") { r.openTranscript(); close() }
+                Button("Open Meetings Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
+                Menu {
+                    Picker("Answers From", selection: Binding(get: { r.agent }, set: { a in
+                        Task { await r.send("/agent", ["agent": a], "Saving…") }
+                    })) {
+                        Text("Automatic").tag("auto")
+                        Text("Claude").tag("claude")
+                        Text("Codex").tag("codex")
+                    }
+                    Toggle("Show Corner Widget", isOn: $r.corner)
+                } label: { submenu("Settings") }.menuStyle(.button).menuIndicator(.hidden)
+                line
             }
-        }
+            Button { NSApp.terminate(nil) } label: {
+                HStack { Text("Quit Keepalong"); Spacer(); Text("⌘Q").opacity(0.5) }
+            }.keyboardShortcut("q")
+        }.buttonStyle(Row())
     }
 }

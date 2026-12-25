@@ -15,9 +15,10 @@ enum Brand {
     }
 }
 
-@MainActor final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+@MainActor final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let recorder = Recorder()
-    let popover = NSPopover()
+    var box: Box!
+    var closed = Date.distantPast
     let corner = CornerWindow()
     var watching: AnyCancellable?
     var item: NSStatusItem!
@@ -31,11 +32,12 @@ enum Brand {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self
         item.button?.action = #selector(toggle)
-        let host = NSHostingController(rootView: Panel(r: recorder, close: { [weak self] in self?.popover.close() }))
+        let host = NSHostingController(rootView: Panel(r: recorder, close: { [weak self] in self?.box.close() }))
         host.sizingOptions = .preferredContentSize
-        popover.contentViewController = host
-        popover.behavior = .transient
-        popover.delegate = self
+        box = Box(contentViewController: host)
+        box.delegate = self
+        // Another app's menu does not take the focus, so also close on any click elsewhere.
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.box.close() }
         watching = recorder.$corner.sink { [weak self] on in
             guard let self else { return }
             corner.set(on, recorder, open: { self.show() }, ask: { self.show(); Task { await self.recorder.converse() } })
@@ -62,18 +64,27 @@ enum Brand {
         button.setAccessibilityLabel(button.toolTip)
     }
 
-    @objc func toggle() { popover.isShown ? popover.close() : show() }
+    /// The click on the icon can itself close the box first; then it should stay closed.
+    @objc func toggle() { box.isVisible ? box.close() : closed.timeIntervalSinceNow < -0.3 ? show() : () }
 
     func show() {
         guard let button = item.button else { return }
         recorder.visible = true
         Task { await recorder.refresh() }
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        if let icon = button.window {
+            box.drop(from: icon.frame, on: icon.screen)
+            button.highlight(true)
+        }
+        box.makeKeyAndOrderFront(nil)
     }
 
-    func popoverDidClose(_ n: Notification) {
+    func windowDidResize(_ n: Notification) { box.pin() }
+    func windowDidResignKey(_ n: Notification) { box.close() }
+
+    func windowWillClose(_ n: Notification) {
+        closed = .now
+        item.button?.highlight(false)
         recorder.visible = false
         recorder.endVoice()
     }
@@ -102,12 +113,13 @@ enum Brand {
 }
 
 @MainActor func snapshots(to dir: String) {
+    MenuBackground.plain = true
     func shot(_ name: String, dark: Bool = false, corner: Bool = false, _ setup: (Recorder) -> Void) {
         let r = Recorder()
         r.running = true
         r.languages = ["en": "English", "fr": "French", "de": "German"]
         setup(r)
-        let view = NSHostingView(rootView: corner ? AnyView(Corner(r: r)) : AnyView(Panel(r: r)))
+        let view = NSHostingView(rootView: corner ? AnyView(Corner(r: r)) : AnyView(Panel(r: r).environment(\.controlActiveState, .key)))
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         view.frame = CGRect(origin: .zero, size: view.fittingSize)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -143,6 +155,38 @@ enum Brand {
     shot("answer") { r in
         seminar(r)
         r.turns = [Turn(q: "What do they mean by pass-through?", a: "How much of a rise in mortgage rates shows up in rents. The speaker puts it at **about 40% in the first year** [10:12], after controlling for region.")]
+    }
+}
+
+/// The box under the menu bar icon: a borderless window placed like a menu.
+final class Box: NSPanel {
+    private var corner = NSPoint.zero
+
+    convenience init(contentViewController host: NSViewController) {
+        self.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        self.contentViewController = host
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = true
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        animationBehavior = .utilityWindow
+    }
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { close() }
+    override func close() { if isVisible { super.close() } }
+
+    func drop(from icon: NSRect, on screen: NSScreen?) {
+        let right = (screen ?? .main)?.visibleFrame.maxX ?? icon.maxX
+        corner = NSPoint(x: min(icon.minX, right - frame.width - 8), y: icon.minY - 5)
+        pin()
+    }
+    /// Keeps the top edge in place when the content grows.
+    func pin() {
+        if frame.origin != NSPoint(x: corner.x, y: corner.y - frame.height) { setFrameTopLeftPoint(corner) }
+        invalidateShadow()
     }
 }
 
