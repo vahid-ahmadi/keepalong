@@ -23,7 +23,8 @@ def cfg(tmp_path, monkeypatch):
     def no_ai(*a, **k):
         raise AssertionError("a test tried to call a real AI")
     monkeypatch.setattr(providers, "complete", no_ai)
-    return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/true")
+    return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/true",
+                  claude_bin=str(tmp_path / "no claude"), codex_bin=str(tmp_path / "no codex"))
 
 
 @pytest.fixture
@@ -93,6 +94,7 @@ def test_daemon_ask_session_live_and_settings(cfg, monkeypatch):
     assert d.live()["lines"] == [{"time": "09:00:01", "who": "Call", "text": "Eight percent less."}]
     assert not d.ask("  ")["ok"]
     monkeypatch.setattr(agents, "ask", lambda *a: "Less.")
+    cfg.claude_bin = "/usr/bin/true"
     r = d.ask("More or less?", "claude")
     assert (r["answer"], r["by"], r["title"]) == ("Less.", "Claude", "Budget")
     monkeypatch.setattr(agents, "choose", lambda *a: "none")

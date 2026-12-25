@@ -306,6 +306,8 @@ class Daemon:
                 log(f"start failed: {e}")
                 if isinstance(router, MeetingRouter) and not rec.threads:  # nothing was recorded: leave no empty folder
                     shutil.rmtree(router.folder, ignore_errors=True)
+                elif rec.threads:  # the helpers already run: never leave them recording with nothing to stop them
+                    rec.stop()
                 return {"ok": False, "error": f"The recording could not start: {e}. Run keepalong doctor in Terminal to "
                                               "see what is missing."}
             self.rec = rec
