@@ -27,8 +27,8 @@ things in past recordings, and write notes.
 - **Sends** nothing to any other service. What Claude reads becomes part of your conversation with Claude. Nothing goes to
   Keepalong's authors. Files stay on your Mac until you delete them.
 
-The Keepalong app is separate software. It can add its own tools to Claude Code, as its guide explains. They are not part of
-this plugin, which does not need or use them.
+The Keepalong app is separate software. When you install it, it also adds its own local tools to Claude Code. They are not part
+of this plugin, which does not need or use them.
 
 [Privacy and legal](https://www.vahidahmadi.me/tools/keepalong/legal)
 

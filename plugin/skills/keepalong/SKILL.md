@@ -23,6 +23,7 @@ their recordings are. Read only inside that folder, and only the recordings the 
 2026-12 Autumn workshop/                       a conference
     schedule.json                              the programme
     Follow-ups.md
+    Screen/2026-12-15/screen.txt               text from the user's screen that day, if Screen Notes was on
     Day 1 - Tue 15 Dec/
         full-transcript.txt                    the whole day
         README.md                              digest of the day (once written)
