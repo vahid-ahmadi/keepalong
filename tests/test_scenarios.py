@@ -89,8 +89,12 @@ def test_a_folder_that_cannot_be_written_is_said_and_stopping_still_finishes(cfg
     d = daemon(cfg)
     folder = d.start("Call", ["mic"])["path"]
     wait(lambda: agents.spoken(storage.find(cfg.meetings, None)))
-    os.rename(folder, folder + " moved")
-    cfg.meetings.chmod(0o500)  # like a drive that was unplugged: the folder can't be made again
+    for n in range(9):
+        os.rename(folder, f"{folder} moved {n}")
+        cfg.meetings.chmod(0o500)  # like a drive that was unplugged: the folder can't be made again
+        if not os.path.exists(folder):
+            break
+        cfg.meetings.chmod(0o700)  # a line written just in between had made it again
     try:
         assert "can't be saved" in d.note("lost")["error"]
         assert "can't be saved" in d.status()["error"] and "Errno" not in d.status()["error"]
@@ -166,13 +170,14 @@ def test_a_microphone_that_goes_away_is_started_again(cfg, tmp_path, monkeypatch
     assert r.awake.poll() is not None  # the Mac may sleep again
 
 
-def test_a_microphone_that_comes_back_silent_is_started_yet_again(cfg, tmp_path, monkeypatch):
+@pytest.mark.parametrize("src", ["mic", "system"])
+def test_sound_that_comes_back_silent_is_started_yet_again(cfg, tmp_path, monkeypatch, src):
     monkeypatch.setattr("keepalong.recorder.STALL_S", 0.3)
     n = tmp_path / "n"
     cfg.capture_bin = script(tmp_path / "shy", f"echo x >> {n}\n[ $(wc -l < {n}) -eq 2 ] && exec sleep 30\nhead -c 32000 /dev/urandom\nexec sleep 30\n")
-    r = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"], log=lambda m: None)
+    r = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), [src], log=lambda m: None)
     r.start()
-    wait(lambda: r.signal["mic"]["bytes"] >= 64000, 20)  # the first and the third
+    wait(lambda: r.signal[src]["bytes"] >= 64000, 20)  # the first and the third
     r.stop()
 
 

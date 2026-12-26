@@ -311,7 +311,8 @@ provider also settles talk boundaries and parses programmes on the command line.
 
 - **Before a real call,** record one minute with a video playing. Both *Mic* and *Call* lines should appear.
 - **The icon shows ⚠︎:** click it. The window says what is not being recorded, and what to do.
-- **You changed headphones or microphone:** Keepalong notices within a few seconds and carries on with the new one.
+- **You changed headphones or microphone:** Keepalong starts listening again by itself, usually within seconds. Look at the window to
+  see that new lines appear.
 - **The Mac:** it does not go to sleep by itself while you record. Closing the lid still stops the sound.
 - **Anything else:** run `keepalong doctor` in Terminal to see what is missing, or
   [report a problem](https://github.com/vahid-ahmadi/keepalong/issues).

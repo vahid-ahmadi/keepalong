@@ -263,7 +263,7 @@ class Recording:
             if info["restarts"] > 5 and src not in self.errors:
                 self.errors[src] = "the sound keeps stopping. Check which microphone or speaker is chosen in System Settings > Sound"
             self.log(f"[{src}] {'no more sound' if stalled else f'capture exited ({proc.poll()})'}; starting again")
-            pause = time.monotonic() + (min(2 ** info["restarts"], 30) if info["restarts"] else 0.2)
+            pause = time.monotonic() + (min(2 ** info["restarts"], 30) if info["restarts"] and not stalled else 0.2)
             while time.monotonic() < pause and not self.stopping:
                 time.sleep(0.1)
 
@@ -290,9 +290,8 @@ class Recording:
         info = self.signal.get(src)
         probes = heard = 0  # heard: bytes since t0
         while True:
-            # Only a stream that has begun can stall: the Mac's own sound may start with the first thing it plays.
-            # A microphone that worked before is not waiting for a permission, so there a silent start counts too.
-            begun = heard or src != "system" and info and info["bytes"]
+            # The very first start may wait for a permission. After that, a start that brings nothing has stalled too.
+            begun = heard or info and info["bytes"]
             if realtime and begun and not select.select([stream], [], [], STALL_S if heard else 2 * STALL_S)[0]:
                 break
             data = stream.read(3200)  # 100 ms
