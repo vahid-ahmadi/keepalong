@@ -1,6 +1,6 @@
 {
   "name": "keepalong",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "description": "Ask Codex about a talk or call while it is still going. Needs the free Keepalong app for Mac, which saves what is said as text files. The plugin teaches Codex how to read those files and write notes when you ask.",
   "author": {
     "name": "Vahid Ahmadi",
@@ -15,10 +15,10 @@
   "interface": {
     "displayName": "Keepalong",
     "shortDescription": "Ask about talks and calls",
-    "longDescription": "Ask about a talk or call while it is still going, search past recordings, and write notes.\n\nKeepalong is a free, open-source Mac app that records calls, rooms and webinars and saves what is said as plain text on your Mac. This plugin is one text file of instructions that teaches Codex how to read those files. It has no server and no scripts.\n\nYou need the Keepalong app (macOS 14.4 or later, Apple silicon) and at least one recording. You start and stop recordings in the app.\n\nThe app does not tell other people that you record. Before your first recording, it asks you to confirm that you will ask everyone each time.",
+    "longDescription": "Ask about a talk or call while it is still going, search past recordings, and write notes. Get a recap of your day, or prepare for a meeting from earlier recordings.\n\nKeepalong is a free, open-source Mac app that records calls, rooms and webinars and saves what is said as plain text on your Mac.\n\nThis plugin is three text files of instructions that teach Codex how to read those files. It has no server and no scripts.\n\nYou need the Keepalong app (macOS 14.4 or later, Apple silicon) and at least one recording. You start and stop recordings in the app.\n\nThe app does not tell other people that you record. Before your first recording, it asks you to confirm that you will ask everyone each time.",
     "developerName": "Vahid Ahmadi",
     "category": "Productivity",
-    "capabilities": ["Follow a live transcript", "Search past recordings", "Write notes"],
+    "capabilities": ["Follow a live transcript", "Search past recordings", "Write notes", "Recap a day", "Prepare for a meeting"],
     "websiteURL": "https://www.vahidahmadi.me/tools/keepalong",
     "supportURL": "https://github.com/vahid-ahmadi/keepalong/issues",
     "privacyPolicyURL": "https://www.vahidahmadi.me/tools/keepalong/legal",
