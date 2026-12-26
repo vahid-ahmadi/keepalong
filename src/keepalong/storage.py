@@ -31,7 +31,10 @@ def new_meeting(root: Path, title: str | None, when: datetime | None = None, **m
         folder = root / f"{base} ({n})"
         n += 1
     folder.mkdir(parents=True)
-    folder.chmod(0o700)  # what people said is for this user of the Mac only
+    try:
+        folder.chmod(0o700)  # what people said is for this user of the Mac only
+    except OSError:  # a drive that knows no such thing
+        pass
     write_meta(folder, {"context": "meeting", "title": title or "Meeting",
                         "start": when.isoformat(timespec="seconds"), **meta})
     (folder / "transcript.txt").touch()

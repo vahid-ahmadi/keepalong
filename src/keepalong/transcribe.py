@@ -254,27 +254,26 @@ class Whisper:
 
 # ---------------------------------------------------------------- cleanup
 
-NUMBERS = set("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
-              "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion".split())
+OTHERWISE = {"not", "no", "million", "billion"}
 
 
 def same_words(a: str, b: str) -> bool:
-    """Whether two sentence keys are the same words, one perhaps misheard. A changed number or a "not" is another sentence."""
-    if a == b:
+    """Whether two sentence keys are the same words, one of them slightly misheard. Strict: an echo left in costs less than
+    a lost "not", so any added, missing or clearly different word makes it another sentence, in any language."""
+    if a.replace(" ", "") == b.replace(" ", ""):
         return True
-    if SequenceMatcher(None, a, b).ratio() <= 0.75:
-        return False
     x, y = a.split(), b.split()
-    for op, i, j, k, m in SequenceMatcher(None, x, y, autojunk=False).get_opcodes():
-        if op == "equal":
+    if len(x) != len(y) or len(x) < 4:
+        return False
+    for v, w in zip(x, y):
+        if v == w:
             continue
-        old, new = x[i:j], y[k:m]
-        if any(w in NUMBERS or w in ("not", "no", "never") or any(c.isdigit() for c in w) for w in old + new):
+        if {v, w} & OTHERWISE or any(c.isdigit() for c in v + w) or max(len(v), len(w)) > 20:  # long: a script without spaces
             return False
-        for v, w in zip(old, new):
-            short, long = sorted((v, w), key=len)
-            if SequenceMatcher(None, v, w).ratio() < 0.5 or long in (short + "t", short + "nt", short + "not", "dis" + short, "un" + short, "in" + short):
-                return False
+        if v.startswith(w) or w.startswith(v) or v.endswith(w) or w.endswith(v):  # can, can't; possible, impossible
+            return False
+        if SequenceMatcher(None, v, w).ratio() <= 0.85:
+            return False
     return True
 
 
@@ -297,8 +296,9 @@ class Cleaner:
                 if abs((when - then).total_seconds()) <= (2 if short else 12) and same_words(key, old):
                     if who == self.echo:
                         return True
-                    self.recent.remove(entry)  # the microphone's copy came first: this one is the original
-                    self.heard_twice.append((then, said))
+                    if key == old:  # the microphone's copy came first: this one is the original
+                        self.recent.remove(entry)
+                        self.heard_twice.append((then, said))
             elif old == key and not short:
                 return True
         return short and [r[0] for r in self.recent if r[1] == who][-3:] == [key] * 3

@@ -124,7 +124,9 @@ def test_cleaner_drops_an_echo_and_a_loop_but_no_real_words():
         return now + timedelta(seconds=seconds)
     c = Cleaner()
     assert c.sentences("We need two more weeks for this.", "Call", at(0))
-    assert not c.sentences("We need two more weeks for that.", "Mic", at(1))  # the microphone hears the speakers
+    assert not c.sentences("We need two more weeks for this", "Mic", at(1))
+    assert c.sentences("The forecasts improved in the autumn quarter.", "Call", at(4))
+    assert not c.sentences("The forecasts improves in the autumn quarter.", "Mic", at(4))  # the microphone hears the speakers
     for i, s in enumerate(("We need three more weeks for this.", "I agree with the plan.", "Revenue was 15 million last year.",
                            "We can do it by Friday.")):
         assert c.sentences(s, "Call", at(10 + i))
@@ -135,6 +137,23 @@ def test_cleaner_drops_an_echo_and_a_loop_but_no_real_words():
     assert c.sentences("Yes.", "Mic", at(30)) and c.sentences("Yes.", "Call", at(34)) and c.sentences("Yes.", "Mic", at(50))
     assert c.sentences("Fine.", "Call", at(60)) and not c.sentences("Fine.", "Mic", at(60.5))
     assert not c.heard_twice
+
+
+@pytest.mark.parametrize("call, mic", [
+    ("Let's meet on Monday morning.", "Let's meet on Sunday morning."),
+    ("Revenue will increase next year.", "Revenue will decrease next year."),
+    ("We can do that by Friday.", "We can hardly do that by Friday."),
+    ("I think he should do it.", "I think she should do it."),
+    ("Wir können das am Freitag machen.", "Wir können das am Freitag nicht machen."),
+    ("On peut le faire vendredi.", "On ne peut pas le faire vendredi."),
+    ("我同意这个新的计划安排。", "我不同意这个新的计划安排。"),
+    ("That is possible for all of us.", "That is impossible for all of us."),
+    ("It costs fifteen thousand a year.", "It costs fifty thousand a year.")])
+def test_a_reply_in_almost_the_same_words_is_kept(call, mic):
+    now = datetime.now()
+    for first, second in (((call, "Call"), (mic, "Mic")), ((mic, "Mic"), (call, "Call"))):
+        c = Cleaner()
+        assert c.sentences(*first, now) and c.sentences(*second, now + timedelta(seconds=1)) and not c.heard_twice
 
 
 def test_an_echo_written_first_makes_way_for_the_call(tmp_path):

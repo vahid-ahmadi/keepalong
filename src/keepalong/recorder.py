@@ -291,7 +291,9 @@ class Recording:
         probes = heard = 0  # heard: bytes since t0
         while True:
             # Only a stream that has begun can stall: the Mac's own sound may start with the first thing it plays.
-            if realtime and heard and not select.select([stream], [], [], STALL_S)[0]:
+            # A microphone that worked before is not waiting for a permission, so there a silent start counts too.
+            begun = heard or src != "system" and info and info["bytes"]
+            if realtime and begun and not select.select([stream], [], [], STALL_S if heard else 2 * STALL_S)[0]:
                 break
             data = stream.read(3200)  # 100 ms
             if not data:
@@ -528,7 +530,7 @@ class Recording:
                     continue
             kept = self.cleaner.sentences(text, label, when)
             if kept:
-                line = f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n"
+                line = self._line(when, label, kept)
                 self._write(when, line)
                 self.last_words = time.time()
                 self.written.append([when, label, kept])
@@ -553,14 +555,16 @@ class Recording:
                 if line[0] == when and line[1] == self.cleaner.echo and sentence in line[2]:
                     old = self._line(*line)
                     line[2] = [s for s in line[2] if s != sentence]
+                    new = self._line(*line)
                     try:
-                        self.router.correct(when, old, self._line(*line) if line[2] else "")
+                        self.router.correct(when, old, new)
                     except OSError as e:
                         self.log(f"correction not saved: {e}")
+                    self.recent = deque((*r[:3], new, r[4]) if r[3] == old else r for r in self.recent)
 
     @staticmethod
     def _line(when: datetime, label: str, kept: list[str]) -> str:
-        return f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n"
+        return f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n" if kept else ""
 
     def _hint(self, when: datetime) -> str:
         """The talk, its speaker and your own words. Whisper reads only the end of a long hint, so yours come last."""
@@ -579,12 +583,15 @@ class Recording:
         cleaner = Cleaner(echo=self.cleaner.echo)
         for when, label, pcm, old, _ in redo:
             kept = cleaner.sentences(self.whisper.transcribe(pcm, now), label, when)
-            new = f"[{when:%H:%M:%S}] {label}: {' '.join(kept)}\n" if kept else ""
+            new = self._line(when, label, kept)
             if new != old:
                 try:
                     self.router.correct(when, old, new)
                 except OSError as e:
                     self.log(f"correction not saved: {e}")
+                for line in self.written:
+                    if old and self._line(*line) == old:
+                        line[2] = kept
         if redo:
             self.log(f"language is {languages.name(now)}: checked {len(redo)} earlier lines again")
 

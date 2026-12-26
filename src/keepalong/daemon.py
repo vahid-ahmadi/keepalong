@@ -53,7 +53,6 @@ class Daemon:
         self.finishing: list[threading.Thread] = []  # recordings still being transcribed and filed
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
         self.work_lock = threading.Lock()  # one conference_work at a time (scheduler vs stop)
-        self._recover()
         # After a restart/reboot, pick up conferences that still have work pending.
         for c in conference.all_conferences(cfg):
             try:
@@ -780,6 +779,7 @@ def serve(cfg: Config | None = None):
             pass
 
     srv = ThreadingHTTPServer(("127.0.0.1", cfg.daemon_port), Handler)
+    d._recover()  # only now: the port is ours, so no other recorder is running
 
     # launchd stops us with SIGTERM: finish the recording cleanly.
     def on_term(*_):

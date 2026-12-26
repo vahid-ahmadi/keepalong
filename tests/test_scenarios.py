@@ -166,6 +166,16 @@ def test_a_microphone_that_goes_away_is_started_again(cfg, tmp_path, monkeypatch
     assert r.awake.poll() is not None  # the Mac may sleep again
 
 
+def test_a_microphone_that_comes_back_silent_is_started_yet_again(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.recorder.STALL_S", 0.3)
+    n = tmp_path / "n"
+    cfg.capture_bin = script(tmp_path / "shy", f"echo x >> {n}\n[ $(wc -l < {n}) -eq 2 ] && exec sleep 30\nhead -c 32000 /dev/urandom\nexec sleep 30\n")
+    r = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"], log=lambda m: None)
+    r.start()
+    wait(lambda: r.signal["mic"]["bytes"] >= 64000, 20)  # the first and the third
+    r.stop()
+
+
 def test_lines_have_the_right_time_after_the_mac_slept(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr("keepalong.recorder.GAP_S", 1)
     cfg.capture_bin = script(tmp_path / "naps", "head -c 32000 /dev/urandom\nsleep 3\nhead -c 32000 /dev/urandom\nexec sleep 30\n")
@@ -247,7 +257,7 @@ def test_a_nearly_full_disk_is_said(cfg, monkeypatch):
 def test_a_recording_cut_off_by_a_crash_is_closed(cfg):
     folder = storage.new_meeting(cfg.meetings, "Cut off")
     (folder / "transcript.txt").write_text("[10:00:00] Mic: Hello there.\n")
-    daemon(cfg)
+    daemon(cfg)._recover()
     meta = storage.read_meta(folder)
     assert meta["interrupted"] and meta["end"] and storage.lines(folder) == ["[10:00:00] Mic: Hello there."]
 
