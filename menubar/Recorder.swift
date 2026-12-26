@@ -176,6 +176,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         if visible, looked.timeIntervalSinceNow < -15 { look() }
         pictures = current.map { Transcript.pictures(URL(fileURLWithPath: $0)).count } ?? 0
         writeWidget()
+        Notify.look(s, self)
     }
 
     /// Clears the lines from the menu until someone speaks again. The transcript itself is not touched.

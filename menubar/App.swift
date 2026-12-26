@@ -1,5 +1,5 @@
 // Keepalong in the menu bar. It only talks to the recorder on 127.0.0.1, so it needs no permissions,
-// except for the calendar if someone turns that on.
+// except for the calendar if someone turns that on, and for its notices (Notify.swift).
 //   Keepalong --snapshot DIR    draws the window in its main states to PNG files (docs and tests)
 import AppKit
 import Combine
@@ -60,6 +60,7 @@ enum Brand {
         draw()  // at once: without a picture the icon has no width, and setting up can take a while
         // Another app's menu does not take the focus, so also close on any click elsewhere.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.box.close() }
+        Notify.start(recorder) { [weak self] in if let self, !self.box.isVisible { self.show() } }
         Task {
             guard await Installer.prepare() else { return NSApp.terminate(nil) }
             ready = true
@@ -256,6 +257,7 @@ enum Brand {
     shot("quiet") { r in seminar(r); r.problems = ["Nothing has been said for 34 minutes, and Keepalong is still recording."] }
     shot("calendar-ask") { r in r.calendar = nil }
     shot("icon-hidden") { r in r.iconHidden = true }
+    Notify.check()
     let screen = NSRect(x: 0, y: 0, width: 1728, height: 1117), right = NSRect(x: 956, y: 1085, width: 772, height: 32)
     func seen(_ x: CGFloat, _ y: CGFloat = 1084, _ w: CGFloat = 34, _ s: NSRect? = screen, _ notch: NSRect? = right) -> Bool {
         App.shown(NSRect(x: x, y: y, width: w, height: 33), screen: s, rightOfNotch: notch) != nil

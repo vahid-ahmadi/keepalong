@@ -1,0 +1,177 @@
+// Three silent notices, for what someone should know while the window is closed. Each comes at most once per recording,
+// and goes away by itself when it is no longer true. macOS has the switch to turn them off.
+import AppKit
+import UserNotifications
+
+@MainActor final class Notify: NSObject, UNUserNotificationCenterDelegate {
+    enum Kind: String, CaseIterable { case trouble, quiet, notes }
+
+    /// The recording under way, or the one just made, and what was already said about it.
+    struct Memory {
+        var started, meeting, folder: String?
+        var title = ""
+        var live = false
+        var trouble = 0  // answers in a row that said something is not being recorded
+        var quiet = 0  // minutes
+        var now: Set<Kind> = [], told: Set<Kind> = []
+    }
+
+    /// About as many seconds. After sleep, or when the headphones change, the sound can take ten to come back by itself.
+    static let patience = 15
+
+    /// What to say after this answer of the recorder. It only decides, so it can be checked without showing anything.
+    static func due(_ m: inout Memory, _ s: [String: Any]?, trouble: Bool, open: Bool) -> [Kind] {
+        guard let s else { return [] }  // no answer does not mean that the recording ended
+        m.live = s["recording"] as? Bool ?? false
+        if m.live {
+            let started = s["started"] as? String  // the name changes with each talk of a conference; this does not
+            if m.started != started { m = Memory(started: started, live: true) }
+            m.title = s["title"] as? String ?? ""
+            // A conference writes notes all day, talk by talk: no notices about those.
+            m.meeting = s["context"] as? String == "meeting" ? s["meeting"] as? String : nil
+            m.folder = s["path"] as? String
+        }
+        m.trouble = m.live && trouble ? m.trouble + 1 : 0
+        m.quiet = m.live ? s["quiet_minutes"] as? Int ?? 0 : 0
+        m.now = []
+        if m.trouble > 0 { m.now.insert(.trouble) }
+        if m.quiet > 0 { m.now.insert(.quiet) }
+        if !m.live, let id = m.meeting, (s["jobs"] as? [String: String])?[id] == "notes done" { m.now.insert(.notes) }
+        if open { m.told.formUnion(m.now); return [] }  // the window says it
+        let new = Kind.allCases.filter { m.now.contains($0) && !m.told.contains($0) && ($0 != .trouble || m.trouble >= patience) }
+        m.told.formUnion(new)
+        return new
+    }
+
+    static func words(_ kind: Kind, _ m: Memory) -> (title: String, text: String) {
+        switch kind {
+        case .trouble: ("Something may not be recorded", "Click to see what is wrong.")
+        case .quiet: ("Still recording?", "Nothing has been said for \(m.quiet) minutes.")
+        case .notes: ("Notes are ready", m.title)
+        }
+    }
+
+    /// Only the real app: macOS stops a program that asks for its notices without being one.
+    static func usable(id: String?, path: String, args: [String]) -> Bool {
+        id != nil && path.hasSuffix(".app") && !args.contains("--snapshot")
+    }
+
+    // MARK: showing them
+
+    private static var shared: Notify?  // nil, and so silent, until the app itself starts it
+    private let center: UNUserNotificationCenter, r: Recorder, show: () -> Void
+    private var memory = Memory(), shown: Set<Kind> = []
+
+    /// Shows no question yet: macOS already asks for the microphone and the Mac's sound at the first start.
+    static func start(_ r: Recorder, show: @escaping () -> Void) {
+        guard usable(id: Bundle.main.bundleIdentifier, path: Bundle.main.bundlePath, args: CommandLine.arguments) else { return }
+        shared = Notify(r, show)
+    }
+
+    private init(_ r: Recorder, _ show: @escaping () -> Void) {
+        center = .current()
+        self.r = r
+        self.show = show
+        super.init()
+        center.delegate = self
+        center.setNotificationCategories([UNNotificationCategory(identifier: Kind.quiet.rawValue, actions: [
+            UNNotificationAction(identifier: "stop", title: "Stop Recording")], intentIdentifiers: [])])
+        center.removeAllDeliveredNotifications()  // about an earlier run
+    }
+
+    static func look(_ s: [String: Any]?, _ r: Recorder) { shared?.look(s, r.trouble, r.visible) }
+
+    private func look(_ s: [String: Any]?, _ trouble: Bool, _ open: Bool) {
+        let was = memory.live, new = Self.due(&memory, s, trouble: trouble, open: open)
+        let over = shown.filter { open || !memory.now.contains($0) }
+        if !over.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: over.map(\.rawValue))
+            shown.subtract(over)
+        }
+        if was, !memory.live { ask() }
+        for kind in new {
+            let c = UNMutableNotificationContent()
+            (c.title, c.body) = Self.words(kind, memory)
+            c.categoryIdentifier = kind.rawValue
+            c.userInfo = ["started": memory.started ?? "", "folder": memory.folder ?? ""]
+            center.add(UNNotificationRequest(identifier: kind.rawValue, content: c, trigger: nil))  // not allowed: nothing happens
+            shown.insert(kind)
+        }
+    }
+
+    /// After a recording. macOS shows its question only if nobody answered it. It can forget the answer with an update, so
+    /// once for each version, and never again and again to someone who ignores it.
+    private func ask() {
+        let key = "NotifyAsked"
+        if UserDefaults.standard.string(forKey: key) == Installer.version { return }
+        UserDefaults.standard.set(Installer.version, forKey: key)
+        center.requestAuthorization(options: [.alert]) { _, _ in }
+    }
+
+    private func clicked(_ kind: Kind?, _ action: String, _ started: String, _ folder: String) async {
+        switch kind {
+        case .quiet where action == "stop":
+            await r.refresh()
+            // An old notice must not stop the next meeting.
+            if r.recording, memory.live, memory.started == started { await r.stop() } else { return show() }
+            if r.message != nil { show() }
+        case .notes:
+            await r.loadRecent()  // its name is in there
+            if !r.recording, r.about != nil { r.choose(nil) }
+            Transcript.show(folder: URL(fileURLWithPath: folder), .notes, r: r)
+        default: show()
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler done: @escaping () -> Void) {
+        let request = response.notification.request, info = request.content.userInfo, action = response.actionIdentifier
+        let kind = Kind(rawValue: request.identifier), started = info["started"] as? String ?? "", folder = info["folder"] as? String ?? ""
+        Task { @MainActor in await self.clicked(kind, action, started, folder) }
+        done()
+    }
+
+    /// Also when Keepalong is in front, with a transcript open.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list])
+    }
+}
+
+extension Notify {
+    /// The rules, tried on made-up answers in the --snapshot run.
+    static func check() {
+        func status(_ started: String? = "10:00", quiet: Int = 0, jobs: [String: String] = [:], context: String = "meeting") -> [String: Any] {
+            guard let started else { return ["recording": false, "jobs": jobs] }
+            return ["recording": true, "started": started, "meeting": "A", "title": "Call", "path": "/A", "context": context,
+                    "quiet_minutes": quiet, "jobs": jobs]
+        }
+        func run(_ steps: [(s: [String: Any]?, trouble: Bool, open: Bool)]) -> [Kind] {
+            var m = Memory()
+            return steps.flatMap { due(&m, $0.s, trouble: $0.trouble, open: $0.open) }
+        }
+        func times(_ n: Int, _ s: [String: Any]?, trouble: Bool = false, open: Bool = false) -> [(s: [String: Any]?, trouble: Bool, open: Bool)] {
+            Array(repeating: (s, trouble, open), count: n)
+        }
+        let bad = times(patience, status(), trouble: true), good = times(1, status()), gone = times(1, nil)
+        let quiet = times(1, status(quiet: 30)), stopped = times(1, status(nil)), written = times(3, status(nil, jobs: ["A": "notes done"]))
+        precondition(run(good + times(patience - 1, status(), trouble: true) + good + bad.dropLast()) == [], "sound that comes back by itself is no trouble")
+        precondition(run(bad + bad + good + bad) == [.trouble], "trouble is said once")
+        precondition(run(bad + gone + bad) == [.trouble], "a missed answer is not a new recording")
+        precondition(run(bad + stopped + times(patience, status("11:00"), trouble: true)) == [.trouble, .trouble], "the next recording has its own notices")
+        precondition(run(times(1, status(), trouble: true, open: true) + bad) == [], "the window already said it")
+        precondition(run(quiet + times(9, status(quiet: 31)) + good + quiet) == [.quiet], "silence is said once")
+        precondition(run(times(1, status(quiet: 30), open: true) + quiet) == [], "the window already told of the silence")
+        precondition(run(good + stopped + written) == [.notes], "notes are said once")
+        precondition(run(good + gone + written) == [.notes], "a stop between two answers counts")
+        precondition(run(good + times(1, status(nil, jobs: ["A": "notes done"]), open: true) + written) == [], "the window already shows the notes")
+        precondition(run(written) == [] && run(good + times(1, status(nil, jobs: ["B": "notes done"]))) == [], "only the recording just made")
+        precondition(run(good + stopped + times(1, status("11:00", jobs: ["A": "notes done"]))) == [], "no notes of the last meeting during the next")
+        precondition(run(times(1, status(context: "conference")) + written) == [], "a conference says nothing about notes")
+        precondition(words(.quiet, Memory(quiet: 30)).text == "Nothing has been said for 30 minutes." && words(.notes, Memory(title: "Call")).text == "Call")
+        precondition(usable(id: "x", path: "/Applications/Keepalong.app", args: ["Keepalong"]), "the app may show notices")
+        precondition(!usable(id: nil, path: "/Applications/Keepalong.app", args: []) && !usable(id: "x", path: "/usr/local/bin", args: [])
+            && !usable(id: "x", path: "/Applications/Keepalong.app", args: ["Keepalong", "--snapshot", "/tmp"]), "only the app itself may show notices")
+        precondition(shared == nil, "a snapshot must not reach macOS's notices")
+    }
+}
