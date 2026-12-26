@@ -194,7 +194,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
 
     @tool("Search transcripts", READS)
     def search_transcripts(query: str, limit: int = 30) -> list[dict]:
-        """Lines containing all words of query, across every meeting and talk (with context)."""
+        """Lines containing all words of query, across the transcripts, notes and titles of every meeting and talk."""
         return storage.search(_cfg().meetings, query, limit)
 
     @tool("Read notes", READS)

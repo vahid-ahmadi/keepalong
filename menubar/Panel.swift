@@ -179,10 +179,14 @@ struct Panel: View {
     var recording: some View {
         VStack(alignment: .leading, spacing: 0) {
             if r.recording { if !r.lines.isEmpty { transcript } } else if !r.recent.isEmpty { choosing }
-            let notes = r.hasNotes && !r.recording, pictures = r.pictures > 0
+            let write = !r.recording && !r.hasNotes && r.askNotes == nil && r.job == nil ? r.notesBy : nil
+            let notes = r.hasNotes && !r.recording || write != nil, pictures = r.pictures > 0
             VStack(spacing: 5) {  // four of them need two lines
                 HStack(spacing: 5) {
-                    if notes { Button { r.read(.notes); close() } label: { Label("Notes", systemImage: "note.text") }.help("Read the written notes") }
+                    if let write {
+                        Button { Task { await r.writeNotes() } } label: { Label("Write Notes", systemImage: "note.text.badge.plus") }
+                            .help("Sends the transcript to \(write), which writes a summary, key points and action items").disabled(r.busy != nil)
+                    } else if notes { Button { r.read(.notes); close() } label: { Label("Notes", systemImage: "note.text") }.help("Read the written notes") }
                     Button { r.read(.transcript); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
                         .help(r.recording ? "Watch the words appear" : "Read what was said")
                     if pictures, !notes { pictureTile }
@@ -657,6 +661,7 @@ struct Panel: View {
                     if r.speechModel == "none" { Text("None yet").tag("none") }
                     if r.speechModel == "other" { Text("Your own Whisper model").tag("other") }
                 }.disabled(r.recording || r.busy != nil)
+                Button("Names to Spell Right…") { close(); Task { await r.chooseWords() } }
                 toggle("Screen Notes", r.screenOn, "/screen")
                 toggle("Save Audio", r.keepAudio, "/keep-audio")
                 Menu("AI") {
@@ -672,6 +677,7 @@ struct Panel: View {
                 }
                 calendarMenu
                 Divider()
+                Button("Transcribe a File…") { close(); Task { await r.chooseFile() } }.disabled(r.recording)
                 Button("Change Recordings Folder…") { close(); Task { await r.chooseFolder() } }.disabled(r.recording)
                 Divider()
             }

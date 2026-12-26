@@ -117,6 +117,61 @@ def test_cleaner_drops_invented_credits():
         assert Cleaner().sentences(ghost) == []
 
 
+def test_cleaner_drops_an_echo_and_a_loop_but_no_real_words():
+    now = datetime.now()
+
+    def at(seconds):
+        return now + timedelta(seconds=seconds)
+    c = Cleaner()
+    assert c.sentences("We need two more weeks for this.", "Call", at(0))
+    assert not c.sentences("We need two more weeks for this", "Mic", at(1))
+    assert c.sentences("The forecasts improved in the autumn quarter.", "Call", at(4))
+    assert not c.sentences("The forecasts improves in the autumn quarter.", "Mic", at(4))  # the microphone hears the speakers
+    for i, s in enumerate(("We need three more weeks for this.", "I agree with the plan.", "Revenue was 15 million last year.",
+                           "We can do it by Friday.")):
+        assert c.sentences(s, "Call", at(10 + i))
+    for i, s in enumerate(("We need four more weeks for this.", "I disagree with the plan.", "Revenue was 50 million last year.",
+                           "We cannot do it by Friday.", "We can't do it by Friday.")):
+        assert c.sentences(s, "Mic", at(15 + i)), s  # one word apart, and it matters
+    assert not c.sentences("I disagree with the plan.", "Mic", at(22))  # Whisper in a loop
+    assert c.sentences("Yes.", "Mic", at(30)) and c.sentences("Yes.", "Call", at(34)) and c.sentences("Yes.", "Mic", at(50))
+    assert c.sentences("Fine.", "Call", at(60)) and not c.sentences("Fine.", "Mic", at(60.5))
+    assert not c.heard_twice
+
+
+@pytest.mark.parametrize("call, mic", [
+    ("Let's meet on Monday morning.", "Let's meet on Sunday morning."),
+    ("Revenue will increase next year.", "Revenue will decrease next year."),
+    ("We can do that by Friday.", "We can hardly do that by Friday."),
+    ("I think he should do it.", "I think she should do it."),
+    ("Wir können das am Freitag machen.", "Wir können das am Freitag nicht machen."),
+    ("On peut le faire vendredi.", "On ne peut pas le faire vendredi."),
+    ("我同意这个新的计划安排。", "我不同意这个新的计划安排。"),
+    ("That is possible for all of us.", "That is impossible for all of us."),
+    ("It costs fifteen thousand a year.", "It costs fifty thousand a year.")])
+def test_a_reply_in_almost_the_same_words_is_kept(call, mic):
+    now = datetime.now()
+    for first, second in (((call, "Call"), (mic, "Mic")), ((mic, "Mic"), (call, "Call"))):
+        c = Cleaner()
+        assert c.sentences(*first, now) and c.sentences(*second, now + timedelta(seconds=1)) and not c.heard_twice
+
+
+def test_an_echo_written_first_makes_way_for_the_call(tmp_path):
+    class Says:
+        def identify(self, pcm, language, tracker=None):
+            return pcm.decode(), "en", True
+    folder = storage.new_meeting(tmp_path, "T")
+    r = Recording(Config(meetings_dir=str(tmp_path), language="en"), Says(), MeetingRouter(folder), ["mic", "system"])
+    now = datetime(2026, 1, 5, 10, 0, 0)
+    for seconds, who, text in ((0, "Mic", "Hello there. The council gave us four thousand pounds."),
+                               (1, "Call", "The council gave us four thousand pounds."), (5, "Mic", "Then we drop the greenhouse.")):
+        r.jobs.put((now + timedelta(seconds=seconds), who, text.encode()))
+    r.jobs.put(None)
+    r._worker()
+    assert [l.split("] ")[1] for l in storage.lines(folder)] == ["Mic: Hello there.", "Call: The council gave us four thousand pounds.",
+                                                              "Mic: Then we drop the greenhouse."]
+
+
 def test_daemon_rejects_bad_language_before_making_a_folder(tmp_path):
     d = Daemon.__new__(Daemon)
     d.cfg = Config(meetings_dir=str(tmp_path / "M"), model="/m/ggml-base.en.bin", language="en")

@@ -62,6 +62,19 @@ class Daemon:
                 log(f"skipped {c.root}: {e}")
         threading.Thread(target=self._scheduler, daemon=True).start()
 
+    def _recover(self):
+        """Close recordings that a crash or a power cut left open. Their words are on the disk already."""
+        for folder in storage.meetings(self.cfg.meetings)[:20]:
+            meta = storage.read_meta(folder)
+            if not meta.get("start") or meta.get("end") or "source_file" in meta or meta.get("context") != "meeting":
+                continue
+            try:
+                last = datetime.fromtimestamp((folder / "transcript.txt").stat().st_mtime)
+                storage.update_meta(folder, end=last.isoformat(timespec="seconds"), interrupted=True)
+                log(f"closed {folder.name}, which was interrupted")
+            except OSError as e:
+                log(f"could not close {folder.name}: {e}")
+
     # ------------------------------------------------------------ language
 
     def _language(self, asked=None) -> tuple[str, str | None]:
@@ -195,6 +208,14 @@ class Daemon:
         saved.save()
         return {"ok": True, "asks_first": True}
 
+    def set_words(self, values: list) -> dict:
+        """Names and terms to spell right, also in the recording under way."""
+        words = list(dict.fromkeys(w for v in values if (w := " ".join(str(v).split())[:60])))[:60]
+        saved = load()
+        saved.words = self.cfg.words = words
+        saved.save()
+        return {"ok": True, "words": words}
+
     def set_keep_audio(self, on: bool) -> dict:
         """Save audio next to the transcript, from the next recording on."""
         saved = load()
@@ -213,6 +234,11 @@ class Daemon:
         """The AI that could write notes, while nobody has said yet whether it may."""
         name = providers.resolve(self.cfg)[0]
         return agents.NAMES.get(name, name) if self.cfg.auto_summarize is None and name not in ("none", "ollama") else None
+
+    def _notes_by(self) -> str | None:
+        """The AI that writes notes when asked to."""
+        name = providers.resolve(self.cfg)[0]
+        return agents.NAMES.get(name, name) if providers.available(self.cfg) else None
 
     def set_screen(self, on: bool) -> dict:
         """Screen notes, now and from the next recording on."""
@@ -666,10 +692,11 @@ class Daemon:
             s = {"recording": bool(self.rec), "job": self._job(), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
+                 "words": self.cfg.words,
                  "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
                  "agents": agents.installed(self.cfg), "needs_ai": agents.needed(self.cfg), "speech_model": engines.name(self.cfg),
                  "apple_speech": engines.apple_available(), "ask_model": self._ask_model(),
-                 "auto_notes": providers.automatic(self.cfg), "ask_notes": self._ask_notes()}
+                 "auto_notes": providers.automatic(self.cfg), "ask_notes": self._ask_notes(), "notes_by": self._notes_by()}
             if self.rec:
                 s.update(self.rec.status())
             return s
@@ -691,6 +718,7 @@ def serve(cfg: Config | None = None):
         ("POST", "/language"): lambda b: d.set_language(b["language"]),
         ("POST", "/among"): lambda b: d.set_among(b["languages"]),
         ("POST", "/agree"): lambda b: d.agree(),
+        ("POST", "/words"): lambda b: d.set_words(b["words"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
         ("POST", "/auto-notes"): lambda b: d.set_auto_notes(b["on"]),
         ("POST", "/screen"): lambda b: d.set_screen(b["on"]),
@@ -751,6 +779,7 @@ def serve(cfg: Config | None = None):
             pass
 
     srv = ThreadingHTTPServer(("127.0.0.1", cfg.daemon_port), Handler)
+    d._recover()  # only now: the port is ours, so no other recorder is running
 
     # launchd stops us with SIGTERM: finish the recording cleanly.
     def on_term(*_):

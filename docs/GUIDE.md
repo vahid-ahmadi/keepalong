@@ -4,7 +4,9 @@ Everything Keepalong can do, beyond the [short introduction](../README.md). For 
 
 - [Permissions](#permissions)
 - [Speech models](#speech-models)
+- [Names to spell right](#names-to-spell-right)
 - [Menu bar](#menu-bar)
+- [Calendar](#calendar)
 - [Video](#video)
 - [Screen notes](#screen-notes)
 - [Siri and Spotlight](#siri-and-spotlight)
@@ -14,6 +16,7 @@ Everything Keepalong can do, beyond the [short introduction](../README.md). For 
 - [Connect your AI](#connect-your-ai)
 - [Who writes the notes](#who-writes-the-notes)
 - [Privacy](#privacy)
+- [If something is wrong](#if-something-is-wrong)
 - [Uninstall](#uninstall)
 
 ## Permissions
@@ -34,6 +37,13 @@ Choose one in **Settings > Speech Model**, or with `keepalong model apple|small|
 
 macOS 14 and 15 have no such model, so choose a Whisper one before the first recording.
 
+## Names to spell right
+
+Speech recognition gets names wrong. **Settings > Names to Spell Right** takes people, places and terms, with commas between them.
+At a conference the title and speaker of each talk are used by themselves, and so is the name you give a meeting.
+
+The Whisper models use them while they listen. Apple's model does not take such hints, so there they only help the written notes.
+
 ## Menu bar
 
 Click the Keepalong icon: **Record a Call** (microphone and call audio), **Record the Room**
@@ -43,7 +53,13 @@ answers from the menu; the transcript is not touched.
 
 Every recording gets its own folder, named by date and time, with its transcript, notes and any video or audio.
 **Notes**, **Transcript** and **Pictures** open the recording you are looking at in one window, which keeps up with a live
-recording by itself. **Folder** shows its files in Finder. Pictures are there when Screen Notes saved some.
+recording by itself. **Folder** shows its files in Finder. Pictures are there when Screen Notes saved some. **Write Notes** is there
+while a recording has none: it sends the transcript to your AI, which writes a summary, key points and action items.
+
+**Settings > Transcribe a File** writes down a sound or video file, such as a voice memo from your phone.
+
+On a call without headphones, the microphone also hears the other side. Keepalong leaves out what it heard twice, but headphones
+give a better transcript.
 
 - **Settings** has everything else: the language, **Screen Notes** and **Save Audio** (both off at first), and your
   recordings folder, which you can change. A new folder is used for new recordings; earlier ones stay where
@@ -290,6 +306,17 @@ provider also settles talk boundaries and parses programmes on the command line.
 - Pictures from screen notes stay in the meeting folder. Their text goes only to answers and to AI apps
   that read the folder.
 - Check local rules, and the event's, before recording people.
+
+## If something is wrong
+
+- **Before a real call,** record one minute with a video playing. Both *Mic* and *Call* lines should appear.
+- **The icon shows ⚠︎:** click it. The window says what is not being recorded, and what to do.
+- **You changed headphones or microphone:** Keepalong starts listening again by itself, usually within seconds. Look at the window to
+  see that new lines appear.
+- **The Mac:** it does not go to sleep by itself while you record. Closing the lid still stops the sound.
+- **Anything else:** run `keepalong doctor` in Terminal to see what is missing, or
+  [report a problem](https://github.com/vahid-ahmadi/keepalong/issues).
+- **It will not open:** download it again and replace the old one. Your recordings and settings are kept.
 
 ## Uninstall
 

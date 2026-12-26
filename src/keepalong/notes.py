@@ -18,7 +18,8 @@ TALK_SECTIONS = ["Summary", "Key points"]
 MEETING_PROMPT = """Below is the transcript of a recorded meeting or call ("{title}", {when}).
 Lines look like "[HH:MM:SS] Source: text"; "Mic" is the room microphone or the user,
 "Call" is remote participants. Speech recognition mishears words, so fix obvious
-errors from context and do not invent names or facts.
+errors from context and do not invent names or facts. "Note" lines were typed by the
+user during the meeting: they show what matters most to them, so cover those points.
 
 Write Markdown with exactly these level-2 sections and nothing else:
 ## Summary
@@ -62,7 +63,8 @@ def _in_language(cfg: Config, prompt: str) -> str:
     """The headings are matched by code, so only the text under them is translated."""
     lang = cfg.notes_language.strip()
     text = "the main language of the material" if lang.lower() == "same" else lang
-    return f"Write the text in {text}, but keep the ## headings exactly as given, in English.\n\n{prompt}"
+    names = f"Names and terms that may come up, spelled right: {', '.join(cfg.words)}.\n" if cfg.words else ""
+    return f"Write the text in {text}, but keep the ## headings exactly as given, in English.\n{names}\n{prompt}"
 
 
 def sections(md: str) -> dict[str, str]:
