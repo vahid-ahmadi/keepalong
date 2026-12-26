@@ -119,5 +119,9 @@ Keepalong is an early release. It has been used for a two-day workshop and an ho
 ## Roadmap
 
 - Import a conference programme from calendar events.
-- Claude Desktop extension (`.mcpb`), speaker labels, a download signed with Apple, parallel sessions
+- Claude Desktop extension (`.mcpb`), a download signed with Apple, parallel sessions
   and multi-room conferences, recordings that cross midnight.
+
+**Speaker labels.** The transcript tells the two sides of a call apart (`Mic` and `Call`), and notes name people only from what was
+said. Apple's Speech framework (macOS 26.5 SDK) has no speaker labelling. Labels by voice would need another model download
+and voice prints, which the [legal page](../LEGAL.md) rules out today.
