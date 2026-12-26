@@ -237,6 +237,9 @@ def main(argv=None):
     s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("agent", help="who answers your questions: claude | codex | auto")
     s.add_argument("action", choices=["claude", "codex", "auto"])
+    s = sub.add_parser("name", help="show or set your name, for the notes and answers about your calls")
+    s.add_argument("value", nargs="*")
+    s.add_argument("--clear", action="store_true", help="forget it")
     s = sub.add_parser("ask", help="ask your AI about the live (or latest) recording")
     s.add_argument("question", nargs="*", help="leave out to ask by voice")
     s.add_argument("--agent", choices=["claude", "codex"])
@@ -420,6 +423,11 @@ def main(argv=None):
         finish(daemon_call("/screen", {"on": a.action == "on"}))
     elif a.cmd == "agent":
         finish(daemon_call("/agent", {"agent": a.action}))
+    elif a.cmd == "name":
+        if a.value or a.clear:
+            finish(daemon_call("/name", {"name": "" if a.clear else " ".join(a.value)}))
+        else:
+            print(cfg.my_name or "No name set. The notes say \"the user\".")
     elif a.cmd == "ask":
         question = " ".join(a.question)
         if not question:

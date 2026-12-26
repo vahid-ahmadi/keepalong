@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
-from . import providers, storage
+from . import notes, providers, storage
 from .config import SUPPORT, Config
 
 AGENTS = {"claude": "claude-cli", "codex": "codex-cli"}
@@ -23,8 +23,8 @@ MAX_TRANSCRIPT, MAX_SCREEN = 60_000, 12_000
 
 ASK_PROMPT = """You are helping someone who is in "{title}" {when}. Below are the transcript so far and,
 if they turned it on, text read from their own screen (what they were looking at or searching for).
-"Mic" is the room or the user, "Call" is the other side. Speech recognition mishears names and
-jargon: correct obvious errors, and say so when you are guessing.
+{who}
+Speech recognition mishears names and jargon: correct obvious errors, and say so when you are guessing.
 
 Answer the question in plain language, in the language it is asked in, in at most 120 words unless
 it asks for more. Say what comes from the transcript (with its [HH:MM] time) and what is your own
@@ -99,7 +99,7 @@ def ask(cfg: Config, folder: Path, question: str, live: bool, agent: str | None 
         parts.append("SCREEN\n" + tail("\n".join(screen), MAX_SCREEN))
     past = "".join(f"\nEarlier question: {h['q']}\nYour answer: {h['a']}\n" for h in (history or [])[-4:])
     prompt = ASK_PROMPT.format(title=meta.get("title") or folder.name, when="right now" if live else "(now finished)",
-                               history=past, data=providers.data_block("\n\n".join(parts)), question=question)
+                               who=notes.who_is_who(cfg, meta), history=past, data=providers.data_block("\n\n".join(parts)), question=question)
     return providers.complete(cfg, prompt, timeout=180, provider=choose(cfg, agent))
 
 
