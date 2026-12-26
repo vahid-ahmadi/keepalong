@@ -117,6 +117,42 @@ def test_cleaner_drops_invented_credits():
         assert Cleaner().sentences(ghost) == []
 
 
+def test_cleaner_drops_an_echo_and_a_loop_but_no_real_words():
+    now = datetime.now()
+
+    def at(seconds):
+        return now + timedelta(seconds=seconds)
+    c = Cleaner()
+    assert c.sentences("We need two more weeks for this.", "Call", at(0))
+    assert not c.sentences("We need two more weeks for that.", "Mic", at(1))  # the microphone hears the speakers
+    for i, s in enumerate(("We need three more weeks for this.", "I agree with the plan.", "Revenue was 15 million last year.",
+                           "We can do it by Friday.")):
+        assert c.sentences(s, "Call", at(10 + i))
+    for i, s in enumerate(("We need four more weeks for this.", "I disagree with the plan.", "Revenue was 50 million last year.",
+                           "We cannot do it by Friday.", "We can't do it by Friday.")):
+        assert c.sentences(s, "Mic", at(15 + i)), s  # one word apart, and it matters
+    assert not c.sentences("I disagree with the plan.", "Mic", at(22))  # Whisper in a loop
+    assert c.sentences("Yes.", "Mic", at(30)) and c.sentences("Yes.", "Call", at(34)) and c.sentences("Yes.", "Mic", at(50))
+    assert c.sentences("Fine.", "Call", at(60)) and not c.sentences("Fine.", "Mic", at(60.5))
+    assert not c.heard_twice
+
+
+def test_an_echo_written_first_makes_way_for_the_call(tmp_path):
+    class Says:
+        def identify(self, pcm, language, tracker=None):
+            return pcm.decode(), "en", True
+    folder = storage.new_meeting(tmp_path, "T")
+    r = Recording(Config(meetings_dir=str(tmp_path), language="en"), Says(), MeetingRouter(folder), ["mic", "system"])
+    now = datetime(2026, 1, 5, 10, 0, 0)
+    for seconds, who, text in ((0, "Mic", "Hello there. The council gave us four thousand pounds."),
+                               (1, "Call", "The council gave us four thousand pounds."), (5, "Mic", "Then we drop the greenhouse.")):
+        r.jobs.put((now + timedelta(seconds=seconds), who, text.encode()))
+    r.jobs.put(None)
+    r._worker()
+    assert [l.split("] ")[1] for l in storage.lines(folder)] == ["Mic: Hello there.", "Call: The council gave us four thousand pounds.",
+                                                              "Mic: Then we drop the greenhouse."]
+
+
 def test_daemon_rejects_bad_language_before_making_a_folder(tmp_path):
     d = Daemon.__new__(Daemon)
     d.cfg = Config(meetings_dir=str(tmp_path / "M"), model="/m/ggml-base.en.bin", language="en")

@@ -4,8 +4,10 @@ local whisper-server, and clean up what comes back.
 Cleanup rules come from the workshop listener that ran all day:
   - drop bracketed noise markers ([BLANK_AUDIO], (music), *laughs*)
   - drop words Whisper invents in silence ("you", "thank you for watching")
-  - drop near-copies of the last 12 sentences (difflib ratio > 0.75); this is
-    shared across sources, so the mic re-hearing the call's speakers is dropped
+  - of the same words from the call and the mic at about the same time, keep the
+    call's: the mic only heard the speakers
+  - drop a sentence the same source repeats word for word: a loop Whisper falls
+    into. A short one ("Yes.") may well be said twice, but not four times
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ import unicodedata
 import uuid
 import wave
 from collections import deque
+from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -162,6 +165,7 @@ class Whisper:
         self.proc: subprocess.Popen | None = None
         self.log = log
         self.lock = threading.Lock()
+        self.hint = ""  # names that may come up, spelled right
 
     def ensure(self, language: str | None = None, wait=60):
         with self.lock:
@@ -222,11 +226,18 @@ class Whisper:
         return text, use or detected, clear
 
     def _infer(self, pcm: bytes, language: str) -> dict:
+        hint = self.hint
+        reply = self._post(pcm, language, hint)
+        said = set(sentence_key(reply["text"]).split())
+        # In noise Whisper can recite the hint instead of what it hears.
+        return self._post(pcm, language) if hint and said and said <= set(sentence_key(hint).split()) else reply
+
+    def _post(self, pcm: bytes, language: str, hint: str = "") -> dict:
         self.ensure()
         boundary = uuid.uuid4().hex
         parts = []
         for name, value in (("response_format", "verbose_json" if language == AUTO else "json"),
-                            ("temperature", "0.0"), ("language", language)):
+                            ("temperature", "0.0"), ("language", language), *([("prompt", hint)] if hint else [])):
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n'
                      f"Content-Type: audio/wav\r\n\r\n".encode() + to_wav(pcm) + b"\r\n")
@@ -243,12 +254,57 @@ class Whisper:
 
 # ---------------------------------------------------------------- cleanup
 
+NUMBERS = set("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+              "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion".split())
+
+
+def same_words(a: str, b: str) -> bool:
+    """Whether two sentence keys are the same words, one perhaps misheard. A changed number or a "not" is another sentence."""
+    if a == b:
+        return True
+    if SequenceMatcher(None, a, b).ratio() <= 0.75:
+        return False
+    x, y = a.split(), b.split()
+    for op, i, j, k, m in SequenceMatcher(None, x, y, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        old, new = x[i:j], y[k:m]
+        if any(w in NUMBERS or w in ("not", "no", "never") or any(c.isdigit() for c in w) for w in old + new):
+            return False
+        for v, w in zip(old, new):
+            short, long = sorted((v, w), key=len)
+            if SequenceMatcher(None, v, w).ratio() < 0.5 or long in (short + "t", short + "nt", short + "not", "dis" + short, "un" + short, "in" + short):
+                return False
+    return True
+
+
 class Cleaner:
-    def __init__(self, memory=12):
-        self.recent: deque[str] = deque(maxlen=memory)
+    """Keeps the words worth writing down. `echo` is the source that also hears the others: the microphone."""
+
+    def __init__(self, memory=12, echo="Mic"):
+        self.echo = echo
+        self.recent: deque[tuple[str, str, datetime | None, str]] = deque(maxlen=memory)
+        self.heard_twice: list[tuple[datetime, str]] = []  # (when, sentence) of the echo, written before the real one came
         self.lock = threading.Lock()
 
-    def sentences(self, text: str) -> list[str]:
+    def _repeated(self, key: str, who: str, when: datetime | None) -> bool:
+        short = sum(3 if ch >= "\u2e80" else 1 for ch in key) <= 14 and when is not None
+        for entry in list(self.recent):
+            old, by, then, said = entry
+            if by != who:
+                if self.echo not in (by, who) or not when or not then:
+                    continue
+                if abs((when - then).total_seconds()) <= (2 if short else 12) and same_words(key, old):
+                    if who == self.echo:
+                        return True
+                    self.recent.remove(entry)  # the microphone's copy came first: this one is the original
+                    self.heard_twice.append((then, said))
+            elif old == key and not short:
+                return True
+        return short and [r[0] for r in self.recent if r[1] == who][-3:] == [key] * 3
+
+    def sentences(self, text: str, who: str = "", when: datetime | None = None) -> list[str]:
+        """The sentences worth keeping of one utterance, said by `who` at `when`."""
         text = re.sub(r"\s+", " ", text).strip()
         if not text or NOISE.match(text):
             return []
@@ -261,8 +317,8 @@ class Cleaner:
                 key = sentence_key(s)
                 if not key or key in GHOSTS or any(g in key.replace(" ", "") for g in GHOST_MARKS):
                     continue
-                if any(SequenceMatcher(None, key, r).ratio() > 0.75 for r in self.recent):
+                if self._repeated(key, who, when):
                     continue
-                self.recent.append(key)
+                self.recent.append((key, who, when, s))
                 out.append(s)
         return out

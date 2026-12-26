@@ -39,6 +39,7 @@ class Config:
     speech_chosen: bool = False  # someone picked the speech model; until then the window offers the larger one, once
     language: str = "auto"  # or a code/name: "fa", "French"; English-only (.en) models need "en"
     detect_among: list = field(default_factory=list)  # limit "auto" to these codes, e.g. ["en", "fr"]; empty = all
+    words: list = field(default_factory=list)  # names and terms to spell right; Whisper is told them before it listens
     usual_languages: list = field(default_factory=list)  # learned: heard in your recordings, so detected sooner
     notes_language: str = "English"  # any language name, or "same" as the recording
     threads: int = 4

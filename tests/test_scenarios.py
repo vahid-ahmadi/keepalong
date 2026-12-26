@@ -154,6 +154,104 @@ def test_silence_from_the_mac_is_no_fault_but_a_silent_start_is(cfg):
     assert r._source_state("system") == "ok" and r._source_state("mic").startswith("no signal for")
 
 
+def test_a_microphone_that_goes_away_is_started_again(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.recorder.STALL_S", 0.3)
+    logs = []
+    cfg.keep_audio = True
+    r = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"], log=logs.append)
+    r.start()
+    wait(lambda: sum("no more sound" in m for m in logs) >= 2, 15)
+    r.stop()
+    assert not r.errors and len([l for l in storage.lines(r.folder) if storage.LINE.match(l)]) > 4
+    assert r.awake.poll() is not None  # the Mac may sleep again
+
+
+def test_lines_have_the_right_time_after_the_mac_slept(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.recorder.GAP_S", 1)
+    cfg.capture_bin = script(tmp_path / "naps", "head -c 32000 /dev/urandom\nsleep 3\nhead -c 32000 /dev/urandom\nexec sleep 30\n")
+    cfg.keep_audio = True
+    r = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"], log=lambda m: None)
+    times, write = [], r.router.write
+    monkeypatch.setattr(r.router, "write", lambda when, line: (times.append(when), write(when, line)))
+    r.start()
+    wait(lambda: r.signal["mic"]["bytes"] >= 64000)
+    time.sleep(0.5)
+    r.stop()
+    gaps = [(b - a).total_seconds() for a, b in zip(times[1:-1], times[2:-1])]
+    assert max(gaps) > 1.5 and min(gaps) >= 0  # without it, all lines follow each other closely
+    small = r.folder / "audio-mic.m4a"
+    assert small.exists()
+
+
+def test_whisper_is_told_the_names_but_does_not_recite_them(cfg, monkeypatch):
+    from keepalong.transcribe import Whisper as Real
+    cfg.words = ["Marie Curie", "polonium"]
+    named = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "Radium talk")), ["mic"])
+    assert named._hint(named.started) == "Radium talk, Marie Curie, polonium"
+    plain = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "Call")), ["mic"])
+    assert plain._hint(plain.started) == "Marie Curie, polonium"
+    w = Real("x", "x", cfg.meetings / "sock")
+    w.hint, asked = "Marie Curie, polonium", []
+    replies = iter(["Marie Curie, polonium,", "", "Marie Curie left."])
+    monkeypatch.setattr(w, "_post", lambda pcm, language, hint="": (asked.append(hint), {"text": next(replies)})[1])
+    assert w.transcribe(b"noise") == "" and w.transcribe(b"words") == "Marie Curie left."
+    assert asked == [w.hint, "", w.hint]
+
+
+def test_names_are_saved_and_used_in_notes(cfg):
+    d = daemon(cfg)
+    assert d.set_words([" Marie  Curie ", "", "polonium", "polonium"])["words"] == ["Marie Curie", "polonium"]
+    assert d.status()["words"] == settings.load().words == ["Marie Curie", "polonium"]
+    from keepalong import notes
+    assert "spelled right: Marie Curie, polonium." in notes._in_language(d.cfg, "x")
+
+
+def test_a_forgotten_recording_is_said(cfg):
+    r = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"])
+    assert r.status()["quiet_minutes"] == 0
+    r.last_words -= 31 * 60
+    assert r.status()["quiet_minutes"] == 31
+
+
+def test_speech_is_tried_again_when_the_speech_program_stops(cfg):
+    class Shaky(Whisper):
+        def identify(self, pcm, language, tracker=None):
+            self.said += 1
+            if self.said == 1:
+                raise RuntimeError("the speech helper stopped")
+            return "Nothing is lost.", "en", True
+    r = Recording(cfg, Shaky(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"], log=lambda m: None)
+    r.jobs.put((r.started, "Mic", b"x"))
+    r.jobs.put(None)
+    r._worker()
+    assert storage.lines(r.folder)[0].endswith("Mic: Nothing is lost.")
+
+
+def test_search_finds_titles_and_notes_too(cfg):
+    folder = storage.new_meeting(cfg.meetings, "Garden project")
+    (folder / "transcript.txt").write_text("[10:00:00] Mic: The wood comes on Friday.\n")
+    (folder / "notes.md").write_text("## Action items\n- Order the raised beds\n")
+    found = {q: [h["text"] for h in storage.search(cfg.meetings, q)] for q in ("garden", "raised beds", "wood friday", "nothing", " ")}
+    assert found["garden"] == ["Title: Garden project"] and found["raised beds"] == ["Notes: - Order the raised beds"]
+    assert len(found["wood friday"]) == 1 and not found["nothing"] and not found[" "]
+    assert folder.stat().st_mode & 0o77 == 0  # for this user only
+
+
+def test_a_nearly_full_disk_is_said(cfg, monkeypatch):
+    r = Recording(cfg, Whisper(), MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"])
+    assert r._low_disk() is None or "MB are free" in r._low_disk()
+    monkeypatch.setattr("keepalong.recorder.LOW_DISK", 10**18)
+    assert "MB are free" in r.status()["error"]
+
+
+def test_a_recording_cut_off_by_a_crash_is_closed(cfg):
+    folder = storage.new_meeting(cfg.meetings, "Cut off")
+    (folder / "transcript.txt").write_text("[10:00:00] Mic: Hello there.\n")
+    daemon(cfg)
+    meta = storage.read_meta(folder)
+    assert meta["interrupted"] and meta["end"] and storage.lines(folder) == ["[10:00:00] Mic: Hello there."]
+
+
 # ------------------------------------------------------------------ video
 
 def film(cfg, tmp_path, text, save_audio=False):

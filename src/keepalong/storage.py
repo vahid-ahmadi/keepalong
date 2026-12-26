@@ -31,6 +31,7 @@ def new_meeting(root: Path, title: str | None, when: datetime | None = None, **m
         folder = root / f"{base} ({n})"
         n += 1
     folder.mkdir(parents=True)
+    folder.chmod(0o700)  # what people said is for this user of the Mac only
     write_meta(folder, {"context": "meeting", "title": title or "Meeting",
                         "start": when.isoformat(timespec="seconds"), **meta})
     (folder / "transcript.txt").touch()
@@ -161,10 +162,21 @@ def summary_info(folder: Path, root: Path | None = None) -> dict:
 
 
 def search(root: Path, query: str, limit: int = 30, context: int = 1) -> list[dict]:
-    """Lines containing every word of query (raw day logs are skipped: talks hold the same lines)."""
+    """Lines containing every word of query, in transcripts and notes, and recordings with such a title.
+    (Raw day logs are skipped: talks hold the same lines.)"""
     words = [w.lower() for w in query.split() if w]
     out = []
+    if not words:
+        return out
     for folder in meetings(root):
+        title = str(read_meta(folder).get("title") or folder.name)
+        if all(w in title.lower() for w in words):
+            out.append({"meeting": ident(root, folder), "line": 0, "text": f"Title: {title}"})
+        notes = notes_path(folder)
+        out += [{"meeting": ident(root, folder), "line": 0, "text": f"Notes: {l.strip()}"}
+                for l in (notes.read_text().splitlines() if notes.exists() else []) if all(w in l.lower() for w in words)][:3]
+        if len(out) >= limit:
+            return out[:limit]
         text = lines(folder)
         for i, l in enumerate(text):
             low = l.lower()

@@ -96,9 +96,9 @@ enum Brand {
         button.image = on ? Brand.red(size: 18) : Brand.glyph(size: 18)
         button.appearsDisabled = !recorder.running
         button.imagePosition = .imageLeading
-        button.attributedTitle = NSAttributedString(string: on ? " " + clock(recorder.started) : "", attributes: [
+        button.attributedTitle = NSAttributedString(string: on ? " " + clock(recorder.started) + (recorder.trouble ? " ⚠︎" : "") : "", attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: Brand.live])
-        button.toolTip = on ? "Keepalong is recording" : recorder.running ? "Keepalong" : "Keepalong: recorder is off"
+        button.toolTip = on && recorder.trouble ? "Keepalong is recording, but something is wrong. Click to see what" : on ? "Keepalong is recording" : recorder.running ? "Keepalong" : "Keepalong: recorder is off"
         button.setAccessibilityLabel(button.toolTip)
     }
 
@@ -251,6 +251,9 @@ enum Brand {
         precondition(r.asking == nil, "the question must go when the window closes")
         r.asking = ["title": "Call"]
     }
+    shot("write-notes") { r in r.notesBy = "Claude Code"; r.hasNotes = false; r.askNotes = nil }
+    shot("write-notes-pictures", dark: true) { r in r.notesBy = "Claude Code"; r.hasNotes = false; r.askNotes = nil; r.pictures = 3 }
+    shot("quiet") { r in seminar(r); r.problems = ["Nothing has been said for 34 minutes, and Keepalong is still recording."] }
     shot("calendar-ask") { r in r.calendar = nil }
     shot("icon-hidden") { r in r.iconHidden = true }
     let screen = NSRect(x: 0, y: 0, width: 1728, height: 1117), right = NSRect(x: 956, y: 1085, width: 772, height: 32)

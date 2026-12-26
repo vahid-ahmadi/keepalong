@@ -2,6 +2,7 @@
 import AppKit
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
 import WidgetKit
 
 let support = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KEEPALONG_HOME"]
@@ -26,6 +27,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var title = ""
     @Published var started: Date?
     @Published var problems: [String] = []
+    @Published var trouble = false  // something is not being recorded: worth a mark on the icon
+    @Published var words: [String] = []  // names to spell right
     @Published var job: String?
     @Published var language = "auto"
     @Published var heard: String?
@@ -45,6 +48,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var current: String?  // folder of the recording below
     @Published var recent: [Past] = []
     @Published var commands: [String: Bool] = [:]  // agents installed for the terminal
+    @Published var notesBy: String?  // the AI that writes notes when asked to
     @Published var hasNotes = false  // the recording below has written notes
     @Published var pictures = 0  // screen notes of the recording below
     @Published var about: Past?  // the recording to ask about; nil is the live or latest one
@@ -135,6 +139,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         keepAudio = s?["keep_audio"] as? Bool ?? false
         autoNotes = s?["auto_notes"] as? Bool ?? false
         askNotes = s?["ask_notes"] as? String
+        notesBy = s?["notes_by"] as? String
         let screen = s?["screen"] as? [String: Any]
         screenOn = recording ? screen?["on"] as? Bool ?? false : s?["capture_screen"] as? Bool ?? false
         screenCount = screen?["count"] as? Int ?? 0
@@ -146,7 +151,13 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         agents = s?["agents"] as? [String: Bool] ?? [:]
         problems = (s?["sources"] as? [String: String] ?? [:]).filter { $0.value != "ok" }.sorted { $0.key < $1.key }
             .map { "\($0.key == "system" ? "Sound from the Mac" : $0.key == "mic" ? "Microphone" : $0.key): \($0.value)" }
+        let mic = (s?["sources"] as? [String: String])?["mic"] ?? "ok"
         if let error = s?["error"] as? String { problems.insert(error, at: 0) }
+        trouble = recording && (s?["error"] is String || mic != "ok" && !mic.hasPrefix("starting") || problems.contains { $0.contains(": error") })
+        if let quiet = s?["quiet_minutes"] as? Int, quiet > 0 {
+            problems.append("Nothing has been said for \(quiet) minutes, and Keepalong is still recording.")
+        }
+        words = s?["words"] as? [String] ?? []
         if let error = screen?["error"] as? String { problems.append("Screen: \(error)") }
         if let error = film?["error"] as? String { problems.append("Video: \(error)") }
         if film?["protected"] as? Bool == true { problems.append("A paid streaming service is open. Its window and the sound the Mac plays are left out of the video.") }
@@ -227,6 +238,10 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     func setNotes(_ on: Bool) async {
         await send("/auto-notes", ["on": on], "Saving…")
         if on, message == nil, let id = (about ?? recent.first)?.id { await send("/notes", ["target": id], "Writing notes…") }
+    }
+
+    func writeNotes() async {
+        if let current { await send("/notes", ["target": URL(fileURLWithPath: current).lastPathComponent], "Writing notes…") }
     }
 
     func setLogin(_ on: Bool) {
@@ -410,6 +425,42 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     }
 
     /// Where new recordings go. Earlier ones stay where they are.
+    /// Names that speech recognition gets wrong: people, places, projects.
+    func chooseWords() async {
+        let field = NSTextField(wrappingLabelWithString: words.joined(separator: ", "))
+        field.isEditable = true
+        field.isBezeled = true
+        field.drawsBackground = true
+        field.placeholderString = "Marie Curie, polonium, Radium Institute"
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 66)
+        let a = NSAlert()
+        a.messageText = "Names to Spell Right"
+        a.informativeText = "People, places and terms, with commas between them. "
+            + (speechModel == "apple" ? "They are used in the notes. To use them in the transcript too, choose a Whisper model in Settings > Speech Model."
+                : "The title and speaker of a talk are used by themselves.")
+        a.accessoryView = field
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        a.window.level = .popUpMenu
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        await send("/words", ["words": field.stringValue.components(separatedBy: CharacterSet(charactersIn: ",;\n"))], "Saving…")
+        tell()
+    }
+
+    /// Turns a sound or video file into a recording of its own.
+    func chooseFile() async {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.audio, .movie]
+        p.prompt = "Transcribe"
+        p.message = "Choose a sound or video file, such as a voice memo. Its words are written down on this Mac."
+        NSApp.activate(ignoringOtherApps: true)
+        guard p.runModal() == .OK, let url = p.url else { return }
+        await send("/transcribe", ["path": url.path, "title": url.deletingPathExtension().lastPathComponent], "Transcribing…")
+        tell()
+    }
+
     func chooseFolder() async {
         let p = NSOpenPanel()
         p.canChooseDirectories = true
