@@ -59,6 +59,7 @@ everything on your Mac and works on Intel too. `packaging/build.sh DIR` makes th
 | `list_meetings`, `get_transcript`, `search_transcripts` | Read the archive (works when the recorder is down) |
 | `get_screen` | Screen notes of a recording (not over HTTP) |
 | `get_notes`, `save_notes`, `generate_notes` | Read, save (written by your AI) or generate notes.md |
+| `list_action_items(days, include_done, meeting?)`, `complete_action_item(meeting, text, done)` | Open action items from the notes and follow-ups; tick one in its file |
 | `create_conference`, `set_schedule`, `get_schedule`, `list_conferences` | Conferences and programmes |
 | `current_talk`, `set_boundary`, `day_digest`, `add_followup` | Live talk, overrun fixes, digest, follow-ups |
 | `transcribe_file(path, language?)` | Transcribe a recording into a new meeting (stdio only) |

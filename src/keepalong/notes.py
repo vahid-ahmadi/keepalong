@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import providers, storage
+from . import providers, storage, todo
 from .config import Config
 
 MEETING_SECTIONS = ["Summary", "Key points", "Action items", "Open questions"]
@@ -27,7 +27,8 @@ Write Markdown with exactly these level-2 sections and nothing else:
 ## Key points
 Bullets with concrete claims, numbers, decisions; add the [HH:MM] time to each.
 ## Action items
-Bullets: who does what (by when). "None stated." if none.
+One line for each, starting with "- [ ] ": who does what (by when). If there are none, only the sentence
+"None stated.", with no list mark.
 ## Open questions
 Questions raised and whether they were answered.
 
@@ -94,13 +95,21 @@ def replace_sections(md: str, new: dict[str, str], order: list[str]) -> str:
 def save(folder: Path, markdown: str, owned: list[str]) -> Path:
     """Save generated Markdown: if it has ## sections, merge those; else replace the file."""
     p = folder / "notes.md"
-    current = p.read_text() if p.exists() else ""
-    new = sections(markdown)
-    if new and current:  # written whole or not at all: your own sections are in this file too
-        storage.write_atomic(p, replace_sections(current, new, list(new)))
-    else:
-        storage.write_atomic(p, markdown.strip() + "\n")
+    with todo.locked(folder):
+        current = p.read_text() if p.exists() else ""
+        new = sections(markdown)
+        if new and current:  # written whole or not at all: your own sections are in this file too
+            storage.write_atomic(p, replace_sections(current, _keep_ticks(folder, new), list(new)))
+        else:
+            storage.write_atomic(p, markdown.strip() + "\n")
     return p
+
+
+def _keep_ticks(folder: Path, new: dict[str, str]) -> dict[str, str]:
+    """What the user ticked stays ticked when the notes are written again."""
+    p = storage.notes_path(folder)
+    old = sections(p.read_text()).get(todo.HEADING) if p.exists() else None
+    return {**new, todo.HEADING: todo.keep_done(old, new[todo.HEADING])} if old and todo.HEADING in new else new
 
 
 def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> Path:
@@ -128,6 +137,7 @@ def _write(folder: Path, reply: str, owned: list[str], header: str = "") -> Path
     if not got:
         raise ValueError("Model reply had none of the expected sections.")
     p = folder / "notes.md"
-    current = p.read_text() if p.exists() else header
-    storage.write_atomic(p, replace_sections(current, got, owned))
+    with todo.locked(folder):
+        current = p.read_text() if p.exists() else header
+        storage.write_atomic(p, replace_sections(current, _keep_ticks(folder, got), owned))
     return p

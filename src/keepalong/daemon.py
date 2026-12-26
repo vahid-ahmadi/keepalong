@@ -21,7 +21,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from . import agents, conference, engines, languages, notes, providers, storage
+from . import agents, conference, engines, languages, notes, providers, storage, todo
 from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import ConferenceRouter, MeetingRouter, Recording
 from .transcribe import RATE, Segmenter
@@ -532,6 +532,17 @@ class Daemon:
         threading.Thread(target=run, daemon=True).start()
         return {"ok": True, "target": storage.ident(self.cfg.meetings, folder), "notes": "being written"}
 
+    def todo(self, days=None, include_done=False) -> dict:
+        return {"ok": True, "items": todo.items(self.cfg, todo.DAYS if days is None else days, include_done)}
+
+    def todo_done(self, meeting: str, text: str, done=True, nth=None) -> dict:
+        try:
+            if todo.set_done(self.cfg, meeting, text, done, nth):
+                return {"ok": True}
+        except OSError as e:
+            return {"ok": False, "error": f"The notes can't be changed: {e.strerror}."}
+        return {"ok": False, "error": "This item has changed in the notes, so the list was read again."}
+
     def digest(self, conf_ref, day) -> dict:
         c = conference.find(self.cfg, conf_ref)
         if not c:
@@ -737,6 +748,8 @@ def serve(cfg: Config | None = None):
         ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize"),
                                                              b.get("conference"), b.get("start"), b.get("language")),
         ("POST", "/notes"): lambda b: d.generate_notes(b.get("target")),
+        ("POST", "/todo"): lambda b: d.todo(b.get("days"), b.get("include_done", False)),
+        ("POST", "/todo/done"): lambda b: d.todo_done(b["meeting"], b["text"], b.get("done", True), b.get("nth")),
         ("POST", "/digest"): lambda b: d.digest(b.get("conference"), b.get("day")),
         ("POST", "/refile"): lambda b: d.refile(b.get("conference"), b.get("day")),
         ("POST", "/boundary"): lambda b: d.boundary(b.get("conference"), b["talk"], b.get("start"), b.get("end")),

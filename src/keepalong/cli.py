@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import agents, conference, engines, languages, macapps, providers, storage
+from . import agents, conference, engines, languages, macapps, providers, storage, todo
 from .config import CONFIG_FILE, LOG_DIR, SUPPORT, load
 
 LABEL = "local.keepalong.daemon"
@@ -138,6 +138,41 @@ def doctor():
         print(f"✗ daemon                   {e}")
 
 
+def todos(cfg, every: bool, done: list[str] | None):
+    """Show the open action items, or tick one by its number in that list or by some of its words."""
+    found = todo.items(cfg, None if every or done is not None else todo.DAYS)  # newest first: the same numbers in both lists
+    if done is None:
+        last = None
+        for n, i in enumerate(found, 1):
+            if i["file"] != last:
+                print(f"{'' if last is None else chr(10)}{i['date']}  {i['title']}")
+                last = i["file"]
+            print(f"{n:4}  {i['text']}")
+        if not found:
+            print("No open action items." if every else f"No open action items in the last {todo.DAYS} days. Older ones: keepalong todo --all")
+        return
+    words = " ".join(done).strip()
+    if not words:
+        sys.exit("Say which one: keepalong todo done 2, or some of its words.")
+    if words.isdecimal():
+        hits = found[int(words) - 1:][:1] if int(words) else []
+    else:
+        hits = [i for i in found if todo.same(words) in todo.same(i["text"])]
+        hits = [i for i in hits if todo.same(words) == todo.same(i["text"])] or hits
+    if not hits:
+        sys.exit("No open action item matches. See: keepalong todo --all")
+    if len({(i["meeting"], todo.same(i["text"])) for i in hits}) > 1:
+        sys.exit("\n".join(["More than one matches. Use more words or the number:",
+                            *(f"{found.index(i) + 1:4}  {i['text']}  ({i['title']})" for i in hits)]))
+    i = hits[0]
+    try:
+        if not todo.set_done(cfg, i["meeting"], i["text"], nth=i["nth"]):
+            sys.exit("The notes have just changed. Try again.")
+    except OSError as e:
+        sys.exit(f"The notes can't be changed: {e.strerror}.")
+    print(f"Done: {i['text']}  ({i['title']})")
+
+
 # ---------------------------------------------------------------- main
 
 def main(argv=None):
@@ -171,6 +206,10 @@ def main(argv=None):
     s.add_argument("meeting", nargs="?")
     s = sub.add_parser("search")
     s.add_argument("query", nargs="+")
+    s = sub.add_parser("todo", help=f"open action items of the last {todo.DAYS} days | done N|WORDS")
+    s.add_argument("action", nargs="?", choices=["done"])
+    s.add_argument("item", nargs="*", help="the number in the list, or some of the words")
+    s.add_argument("--all", action="store_true", help="also those of older recordings")
     s = sub.add_parser("notes", aliases=["summarize"], help="(re)write notes.md for a meeting or talk")
     s.add_argument("meeting", nargs="?")
     s = sub.add_parser("conference", help="new NAME [--date D] | list | adopt PATH [--name N]")
@@ -294,6 +333,8 @@ def main(argv=None):
     elif a.cmd == "search":
         for hit in storage.search(cfg.meetings, " ".join(a.query)):
             print(f"--- {hit['meeting']} (line {hit['line']})\n{hit['text']}")
+    elif a.cmd == "todo":
+        todos(cfg, a.all, a.item if a.action else None)
     elif a.cmd in ("notes", "summarize"):
         m = storage.find(cfg.meetings, a.meeting) or sys.exit("No meeting found.")
         out(daemon_call("/notes", {"target": storage.ident(cfg.meetings, m)}))
