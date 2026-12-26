@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Tries a finished Keepalong.zip on this Mac as a new user would, in a home folder of its own:  packaging/check.sh Keepalong.zip
+# Tries a finished Keepalong.zip on this Mac as a new user would, in a home folder of its own:  packaging/check.sh Keepalong.zip [Keepalong.dmg]
 # Sets up, draws every window, and writes down a spoken sentence with each speech model this macOS has. Nothing is played.
+# KEEPALONG_HARDENED=1 or KEEPALONG_REQUIRE_NOTARY=1, as given to build.sh, makes it fail if the app is not signed that way.
 set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DMG="${2:-}"
 ZIP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 HOME="$(mktemp -d /tmp/ka.XXXXXX)"  # a short path: macOS limits the length of a socket's name
 export HOME KEEPALONG_NO_SERVICE=1
@@ -17,6 +20,7 @@ mkdir "$HOME/Applications" "$HOME/pictures"
 ditto -xk "$ZIP" "$HOME/Applications"
 APP="$HOME/Applications/Keepalong.app"
 codesign --verify --deep --strict "$APP"
+"$HERE/signed.sh" "$APP" ${DMG:+"$DMG"}
 "$APP/Contents/MacOS/Keepalong" --snapshot "$HOME/pictures"
 [ -s "$HOME/pictures/ready.png" ]
 echo "ok  the app opens and draws its windows"

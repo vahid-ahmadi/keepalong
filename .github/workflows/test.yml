@@ -12,25 +12,42 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest -q
-      - run: bash -n install.sh get.sh packaging/build.sh packaging/setup.sh packaging/check.sh
+      - run: bash -n install.sh get.sh packaging/build.sh packaging/setup.sh packaging/check.sh packaging/sign.sh packaging/signed.sh
       - run: packaging/build.sh "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@v4
         with:
           name: Keepalong
           path: ${{ runner.temp }}/release/Keepalong.zip
           retention-days: 7
-  # The same finished app on each macOS that GitHub has.
+  # The strict rules of a signed release, without a certificate: a right that is missing shows up here.
+  hardened:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: packaging/build.sh "$RUNNER_TEMP/release"
+        env:
+          KEEPALONG_HARDENED: "1"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Keepalong-hardened
+          path: ${{ runner.temp }}/release/Keepalong.zip
+          retention-days: 7
+  # The same finished apps on each macOS that GitHub has.
   runs-on-macos:
-    needs: test
+    needs: [test, hardened]
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, macos-26, xcode-27]  # the last one is macOS 27
+        app: [Keepalong, Keepalong-hardened]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Keepalong
+          name: ${{ matrix.app }}
       - run: packaging/check.sh Keepalong.zip
+        env:
+          KEEPALONG_HARDENED: ${{ matrix.app == 'Keepalong-hardened' && '1' || '' }}

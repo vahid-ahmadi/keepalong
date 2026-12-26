@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # Builds Keepalong.dmg and Keepalong.zip, ready to use on any Apple silicon Mac:  packaging/build.sh OUT_DIR
 # Everything is inside, so people need neither Homebrew nor Apple's command line tools. Needs swiftc and uv here.
-# OUT_DIR must be empty or from an earlier build.
+# OUT_DIR must be empty or from an earlier build. To sign it, see docs/TECHNICAL.md.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+
+SIGN="${KEEPALONG_SIGN:-}"
+NOTARIZE=""
+if [ -n "$SIGN" ] && [ -n "${KEEPALONG_NOTARY_PROFILE:-}" ]; then NOTARIZE=1; fi
+if [ -n "$SIGN" ] && [ -n "${NOTARY_KEY_PATH:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER:-}" ]; then NOTARIZE=1; fi
+unchecked() { echo "WARNING: signed, but not checked by Apple. macOS will still warn people who download it." >&2; }
+if [ -z "$NOTARIZE" ]; then
+  if [ -n "${KEEPALONG_REQUIRE_NOTARY:-}" ]; then echo "This build must be signed and checked by Apple, but the certificate or the notary key is missing." >&2; exit 1; fi
+  [ -z "$SIGN" ] || unchecked
+fi
+
 mkdir -p "$1"
 OUT="$(cd "$1" && pwd)"
 WHISPER="${WHISPER_TAG:-v1.9.6}"
@@ -73,12 +84,22 @@ BUILD="$VERSION-$(date -u +%Y%m%d%H%M%S)"
 for KV in "KeepalongBuild $BUILD" "CFBundleShortVersionString $VERSION" "CFBundleVersion $VERSION"; do
   plutil -replace "${KV% *}" -string "${KV#* }" "$APP/Contents/Info.plist"
 done
-codesign -s - -f --options runtime --entitlements "$REPO/menubar/app.entitlements" "$APP" 2>/dev/null
+if [ -n "$SIGN${KEEPALONG_HARDENED:-}" ]; then
+  "$REPO/packaging/sign.sh" "$APP"
+else
+  codesign -s - -f --options runtime --entitlements "$REPO/menubar/app.entitlements" "$APP" 2>/dev/null
+fi
 codesign --verify --deep --strict "$APP"
+[ -z "$NOTARIZE" ] || "$REPO/packaging/sign.sh" --notarize "$APP"
 
 ln -s /Applications "$W/dmg/Applications"
 ditto -ck --keepParent "$APP" "$W/Keepalong.zip"
-hdiutil create -quiet -volname Keepalong -srcfolder "$W/dmg" -format ULMO "$W/Keepalong.dmg"
+FORMAT=ULMO
+[ -z "$SIGN" ] || FORMAT=UDZO  # larger, but the format Apple asks for
+hdiutil create -quiet -volname Keepalong -srcfolder "$W/dmg" -format $FORMAT "$W/Keepalong.dmg"
+[ -z "$SIGN" ] || codesign -s "$SIGN" --timestamp --identifier local.keepalong.menubar.dmg "$W/Keepalong.dmg"
+[ -z "$NOTARIZE" ] || "$REPO/packaging/sign.sh" --notarize "$W/Keepalong.dmg"
 mv -f "$W/Keepalong.zip" "$W/Keepalong.dmg" "$OUT/"
 echo "$W/dmg/Keepalong.app"
 du -sh "$OUT/Keepalong.dmg" "$OUT/Keepalong.zip" "$APP"
+if [ -n "$SIGN" ] && [ -z "$NOTARIZE" ]; then unchecked; fi
