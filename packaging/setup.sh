@@ -42,14 +42,15 @@ if [ -z "${KEEPALONG_NO_SERVICE:-}" ]; then # set in tests: leave this Mac's own
   "$KA" service install # stops the old recorder first
   "$KA" menubar login --app "$APP"
   PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-  if command -v claude >/dev/null; then
-    claude mcp remove -s user keepalong >/dev/null 2>&1 || true
-    claude mcp add -s user keepalong -- "$KA-mcp" >/dev/null 2>&1 || true
-  fi
-  if command -v codex >/dev/null; then
-    codex mcp remove keepalong >/dev/null 2>&1 || true
-    codex mcp add keepalong -- "$KA-mcp" >/dev/null 2>&1 || true
-  fi
+  # In the background: the app opens only when this script has ended, and an agent can be slow, or hang.
+  # macOS has no timeout command, but an alarm set in perl goes on in the program it becomes.
+  limit() { /usr/bin/perl -e 'alarm shift; exec @ARGV' 30 "$@"; }
+  {
+    command -v claude && { limit claude mcp remove -s user keepalong || true; [ -x "$KA" ] && limit claude mcp add -s user keepalong -- "$KA-mcp"; }
+  } >/dev/null 2>&1 &
+  {
+    command -v codex && { limit codex mcp remove keepalong || true; [ -x "$KA" ] && limit codex mcp add keepalong -- "$KA-mcp"; }
+  } >/dev/null 2>&1 &
 fi
 rm -rf "${HOME_DIR:?}/runtime.old"
 echo "$BUILD" > "$HOME_DIR/runtime/version"

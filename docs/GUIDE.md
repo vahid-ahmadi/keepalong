@@ -31,7 +31,7 @@ Choose one in **Settings > Speech Model**, or with `keepalong model apple|small|
 
 | Model | Download | Languages |
 |---|---|---|
-| Built into macOS 26 (first choice there) | none; macOS fetches each language once, when it is first needed | 33: Arabic, Cantonese, Catalan, Chinese, Croatian, Czech, Danish, Dutch, English, Finnish, French, German, Greek, Hebrew, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Malay, Norwegian, Polish, Portuguese, Romanian, Russian, Slovak, Spanish, Swedish, Thai, Turkish, Ukrainian, Vietnamese. It listens for up to 4 at a time |
+| Built into macOS 26 (first choice there) | none; macOS fetches each language once, by itself | 33: Arabic, Cantonese, Catalan, Chinese, Croatian, Czech, Danish, Dutch, English, Finnish, French, German, Greek, Hebrew, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Malay, Norwegian, Polish, Portuguese, Romanian, Russian, Slovak, Spanish, Swedish, Thai, Turkish, Ukrainian, Vietnamese. It listens for up to 4 at a time |
 | Whisper Small | 190 MB | 100 |
 | Whisper Large | 574 MB | 100, with the best accuracy |
 

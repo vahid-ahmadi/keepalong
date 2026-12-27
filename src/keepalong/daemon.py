@@ -326,7 +326,7 @@ class Daemon:
 
         def run():
             try:
-                engine.ensure(self.cfg.language)
+                engine.prepare(self.cfg.language)
             except Exception as e:
                 log(f"languages: {e}")
         threading.Thread(target=run, daemon=True).start()
@@ -626,6 +626,14 @@ class Daemon:
         language, error = self._language(language)
         if error:
             return {"ok": False, "error": error}
+        if isinstance(self.whisper, engines.Apple) and self.cfg.asks_first and not self.rec:
+            try:  # before the lock: a slow download must not hold up the window, a stop or another start
+                self.whisper.ensure(language)
+            except RuntimeError as e:
+                log(f"start refused: {e}")
+                return {"ok": False, "error": f"{str(e).rstrip('.')}."}
+            except OSError:
+                pass  # no helper: said below, with what to do
         with self.lock:
             if self.rec:
                 return {"ok": False, "error": "Already recording.", **self.rec.status()}
@@ -892,6 +900,8 @@ class Daemon:
             if start:
                 rec.file_start = datetime.fromisoformat(start)
             try:
+                if isinstance(self.whisper, engines.Apple):
+                    self.whisper.ensure(language, 600)  # nobody waits for a file, so a slow download may take its time
                 rec.start()
                 rec.threads[0].join()
                 rec.stop()
@@ -1053,6 +1063,8 @@ def serve(cfg: Config | None = None):
         threading.Thread(target=srv.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, on_term)
     log(f"daemon listening on 127.0.0.1:{cfg.daemon_port}; meetings in {cfg.meetings}")
+    if cfg.speech_chosen:  # not before the first choice, which says that Apple's model is no download
+        d._prepare()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
