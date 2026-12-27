@@ -36,6 +36,7 @@ BEAT = 30  # seconds between two signs of life while recording
 NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
 LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
 SAVED_AUDIO = "Saved audio of "  # and one it does not show
+NO_MODEL = "transcription failed, because the speech model did not start. The sound is kept, and tried again every hour"
 KEEP_DAYS = 7  # sound that could not be written down is deleted after this long
 
 
@@ -181,6 +182,8 @@ class Daemon:
                 rec.catch_up(f)
                 for p, s in dates.items():  # the newest transcript is the latest recording, and this one is not
                     os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
+            if self.jobs.get(name := router.info(self.cfg.meetings)["meeting"]) == NO_MODEL:
+                self.jobs.pop(name, None)
         finally:
             self._job_done(key)
             if rec.recovered:
@@ -657,7 +660,7 @@ class Daemon:
             except Exception:
                 log(traceback.format_exc())
             finally:
-                self.jobs[name] = "transcribed"  # whatever happened, it is no longer being finished
+                self.jobs[name] = NO_MODEL if rec.unwritten else "transcribed"  # whatever happened, it is no longer being finished
                 with self.lock:
                     if not self.rec and not any(v.startswith(("transcribing", "finishing")) for v in self.jobs.values()):
                         self.whisper.stop()

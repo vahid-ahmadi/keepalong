@@ -1,0 +1,169 @@
+"""The microphone does not wait for the speech model, and what is said meanwhile is not lost.
+The microphone and the speech program are scripts; no speech model is used."""
+import json
+import threading
+from pathlib import Path
+
+import pytest
+from test_spool import Says, cfg, daemon, kill, pending, real, said, wait  # noqa: F401 (cfg and real are fixtures)
+
+from keepalong import agents, conference, storage
+from keepalong.transcribe import Whisper
+
+
+class Loading(Says):
+    """A model that takes until `loaded` is there, and then may turn out to be broken."""
+
+    def __init__(self, loaded, wrong=None):
+        super().__init__()
+        self.loaded, self.wrong = loaded, wrong
+
+    def ensure(self, language=None):
+        wait(self.loaded.exists)
+        if self.wrong:
+            raise self.wrong
+
+    def identify(self, pcm, language, tracker=None):
+        self.ensure()
+        return "Rents rose in the north.", "en", True
+
+
+@pytest.fixture
+def slow(cfg, tmp_path, monkeypatch):  # noqa: F811
+    """(recorder, the file that ends the loading, the file that says the microphone is on)"""
+    loaded, on = tmp_path / "loaded", tmp_path / "on"
+    mic = Path(cfg.capture_bin)
+    mic.write_text(mic.read_text().replace("\n", f'\ntouch "{on}"\n', 1))
+    cfg.keep_audio = True
+    monkeypatch.setattr("keepalong.recorder.LOAD_S", 0.5)
+    return daemon(cfg, Loading(loaded)), loaded, on
+
+
+def test_the_first_words_are_heard_while_the_model_loads(slow):
+    d, loaded, on = slow
+    r = d.start("Call", ["mic"])  # answered in time, and a yes is a yes
+    assert r["ok"] and not agents.spoken(Path(r["path"])) and not d.status()["error"]
+    wait(on.exists)
+    loaded.touch()
+    wait(lambda: agents.spoken(Path(r["path"])))
+    d.stop(wait=True)
+    text = storage.lines(Path(r["path"]))
+    assert "Started" in text[0] and "Rents rose" in text[1] and "Stopped" in text[-1] and pending(d.cfg) == []
+
+
+@pytest.mark.parametrize("context", ["meeting", "conference"])
+def test_a_refused_start_leaves_nothing(slow, monkeypatch, context):
+    d, loaded, on = slow
+    monkeypatch.setattr("keepalong.recorder.LOAD_S", 20)
+    c = conference.create(d.cfg, "Workshop", "2026-01-05") if context == "conference" else None
+    before = sorted(d.cfg.meetings.rglob("*"))
+    d.whisper.wrong = RuntimeError("whisper-server exited on start")
+    seen = []
+
+    def fail():
+        wait(lambda: [p for p in pending(d.cfg) if p.endswith(".pcm")])  # something was heard already
+        seen.append(True)
+        loaded.touch()
+    threading.Thread(target=fail, daemon=True).start()
+    r = d.start("Call", ["mic"], context=context, conf_ref=c and c.name)
+    assert not r["ok"] and "whisper-server exited" in r["error"] and seen and not d.rec
+    assert pending(d.cfg) == [] and not d.cfg.under_way.exists() and sorted(d.cfg.meetings.rglob("*")) == before
+
+
+def test_a_missing_model_leaves_the_microphone_off(slow):
+    d, loaded, on = slow
+    loaded.touch()
+    d.whisper.wrong = FileNotFoundError("there is no speech model on this Mac yet")
+    assert "no speech model" in d.start("Call", ["mic"])["error"] and not on.exists() and pending(d.cfg) == []
+
+
+def test_without_a_model_the_sound_waits_and_is_written_down_later(slow):
+    d, loaded, on = slow
+    d.whisper.wrong = TimeoutError("whisper-server did not start")
+    folder = Path(d.start("Call", ["mic"])["path"])
+    loaded.touch()
+    wait(lambda: "written down later" in (d.status()["error"] or ""))
+    d.note("A note does not hide it")
+    assert "written down later" in d.status()["error"]
+    wait(lambda: len(d.rec.spool.sounds()) >= 2)
+    d.stop(wait=True)
+    assert "tried again every hour" in d.status()["job"] and not agents.spoken(folder)[1:]  # only the note
+    kept = pending(d.cfg)
+    assert [p for p in kept if p.endswith(".pcm")] and not [p for p in kept if p.endswith(".failed")]
+    d._write_leftovers()  # still none
+    assert pending(d.cfg) == kept
+    d.whisper.wrong = None
+    d._write_leftovers()
+    assert len(agents.spoken(folder)) >= 2 and pending(d.cfg) == [] and d.status()["job"] is None
+
+
+def test_a_model_that_starts_late_writes_down_everything(slow):
+    d, loaded, on = slow
+    d.whisper.wrong = TimeoutError("whisper-server did not start")
+    folder = Path(d.start("Call", ["mic"])["path"])
+    loaded.touch()
+    wait(lambda: d.status()["error"])
+    d.whisper.wrong = None  # tried again by itself
+    wait(lambda: agents.spoken(folder))
+    assert d.status()["error"] is None
+    d.stop(wait=True)
+    assert pending(d.cfg) == [] and d.status()["job"] is None
+
+
+def test_without_the_spool_the_window_promises_nothing(slow):
+    d, loaded, on = slow
+    d.cfg.spool = False
+    d.whisper.wrong = TimeoutError("whisper-server did not start")
+    assert d.start("Call", ["mic"])["ok"]
+    loaded.touch()
+    wait(lambda: "Nothing is written down" in (d.status()["error"] or ""))
+    d.stop(wait=True)
+
+
+def test_a_server_that_is_still_loading_is_waited_for_not_taken_as_ready(tmp_path):
+    (tmp_path / "model").touch()
+    server = tmp_path / "server"
+    server.write_text("#!/bin/sh\nexec sleep 30\n")
+    server.chmod(0o755)
+    w = Whisper(str(server), str(tmp_path / "model"), tmp_path / "x.sock")
+    try:
+        for _ in range(2):
+            with pytest.raises(TimeoutError):
+                w.ensure(wait=0.3)
+            first = w.proc
+        assert w.proc is first and first.poll() is None  # the same one goes on loading
+    finally:
+        w.stop()
+
+
+@pytest.mark.parametrize("context", ["meeting", "conference"])
+def test_killed_while_the_model_is_loading(real, context):  # noqa: F811
+    speech = real.home / "speech"
+    speech.write_text(speech.read_text().replace(
+        'sys.exit(0)', 'subprocess.run(["/bin/sh", "-c", "until [ -e $HOME/loaded ]; do sleep 0.1; done"]); sys.exit(0)').replace(
+        "import array", "import subprocess, array"))
+    p = real.up()
+    body = {}
+    if context == "conference":
+        root = real.home / "m/Workshop"
+        (root / conference.BREAKS).mkdir(parents=True)
+        (root / "conference.json").write_text(json.dumps({"name": "Workshop", "start_date": "2026-01-05"}))
+        body = {"context": "conference", "conference": "Workshop"}
+
+    def start():
+        try:
+            real.record(**body)
+        except Exception:  # the recorder is killed before it answers
+            pass
+    threading.Thread(target=start, daemon=True).start()
+    wait(lambda: len(real.waiting()) >= 3, 60)
+    kill(p)
+    left = len(real.waiting())
+    (real.home / "loaded").touch()
+    real.up()
+    wait(lambda: not real.waiting(), 60)
+    wait(lambda: not list((real.support / "pending").iterdir()))
+    files = list((real.home / "m").rglob("transcript.txt"))
+    assert len(files) == 1
+    lines = said(files[0].parent)
+    assert [f"sentence {n + 1}." in l for n, l in enumerate(lines)] == [True] * left

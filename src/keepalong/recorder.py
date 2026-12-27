@@ -28,6 +28,7 @@ MAC_LANGUAGES = languages.of_this_mac()
 STALL_S = 4  # a source sends sound all the time, silence too; after this long without any, its device is gone
 GAP_S = 3  # sound this far behind the clock means the Mac slept or a device was away
 STEADY_S = 60  # a source that ran this long was fine, so losing it is a new problem
+LOAD_S = 23  # the start waits this long for the speech model: the terminal and an AI give up after 30 s
 LOW_DISK = 500_000_000
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
 PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
@@ -275,6 +276,12 @@ class Recording:
         self.film_error: str | None = None
         self.film_hides = False  # a paid streaming service is on screen
         self.mic_start: float | None = None
+        self.loading: threading.Thread | None = None
+        self.loaded = threading.Event()
+        self.load_lock = threading.Lock()
+        self.answered = False  # the start was answered with a yes
+        self.no_model: Exception | None = None  # why the speech model did not start
+        self.unwritten = False  # sound was left in the spool for want of a model
         self.last_words = time.time()
         self.awake: subprocess.Popen | None = None
         self.wav_start: dict[str, float] = {}  # source: when its sound file began, by the clock
@@ -283,23 +290,34 @@ class Recording:
 
     def start(self):
         languages.check(self.cfg.model, self.language)
-        self.whisper.ensure(self.language)
-        if self.cfg.spool and not any(s.startswith("file:") for s in self.sources):  # a file is still there after a crash
-            try:
-                self.spool = Spool.make(self.cfg.pending, folder=str(self.folder), context=self.router.context,
-                                        conference=self.router.conf.name if isinstance(self.router, ConferenceRouter) else None,
-                                        start=storage.read_meta(self.folder).get("start"), sources=self.sources,
-                                        language=self.language)
-            except OSError as e:
-                self.log(f"a crash would lose the last sentences: {e}")
+        live = not any(s.startswith("file:") for s in self.sources)
+        self.loading = threading.Thread(target=self._load, daemon=True)
+        self.loading.start()
+        self.loading.join(0.1)  # a model that is missing is known at once: then the microphone stays off
+        if not self.no_model:  # the first words are heard while the model loads, and written down after that
+            if self.cfg.spool and live:  # a file is still there after a crash
+                try:
+                    self.spool = Spool.make(self.cfg.pending, folder=str(self.folder), context=self.router.context,
+                                            conference=self.router.conf.name if isinstance(self.router, ConferenceRouter) else None,
+                                            start=storage.read_meta(self.folder).get("start"), sources=self.sources,
+                                            language=self.language)
+                except OSError as e:
+                    self.log(f"a crash would lose the last sentences: {e}")
+            for src in self.sources:
+                t = threading.Thread(target=self._capture, args=(src,), daemon=True)
+                t.start()
+                self.threads.append(t)
+            self.loading.join(LOAD_S if live else None)
+        with self.load_lock:
+            self.answered = not self.no_model
+        if not self.answered:
+            self._discard()
+            raise self.no_model
+        self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})", self.started)
         worker = threading.Thread(target=self._worker, daemon=True)
         worker.start()
         self.worker = worker
         self._stay_awake()
-        for src in self.sources:
-            t = threading.Thread(target=self._capture, args=(src,), daemon=True)
-            t.start()
-            self.threads.append(t)
         if self.filming:
             self._start_film()
         if self.cfg.capture_screen and not any(s.startswith("file:") for s in self.sources):
@@ -307,7 +325,52 @@ class Recording:
                 threading.Thread(target=self._screen_after_film, daemon=True).start()
             else:
                 self.set_screen(True)
-        self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})")
+
+    def _load(self):
+        """Start the speech model. Once the start is answered with a yes, try for as long as the recording lasts."""
+        while True:
+            try:
+                self.whisper.ensure(self.language)
+                self.no_model = None
+                self.loaded.set()
+                return
+            except Exception as e:
+                self.log(f"the speech model did not start: {e}")
+                with self.load_lock:
+                    self.no_model = e
+                    if not self.answered:
+                        return
+            for _ in range(100):
+                if self.stopping:
+                    return
+                time.sleep(0.1)
+
+    def _model_error(self) -> str | None:
+        if not self.no_model:
+            return None
+        return f"The speech model did not start: {self.no_model}. " + (
+            "What is said is kept, and written down later." if self.spool and not self.spool_failed else
+            "Nothing is written down until it does.")
+
+    def _discard(self):
+        """The start was refused: nothing that was heard meanwhile is kept."""
+        self._end_capture()
+        self.threads = []
+        for src, wav in self.wavs.items():
+            wav.close()
+            self._audio(src).unlink(missing_ok=True)
+        if self.spool:
+            for f in self.spool.sounds():
+                self.spool.done(f)
+            self.spool.close()
+
+    def _end_capture(self):
+        self.stopping = True
+        for p in list(self.procs.values()):
+            if p.poll() is None:
+                p.terminate()
+        for t in self.threads:
+            t.join(10)
 
     def stop(self):
         with self.film_lock:  # nothing that looks at the screen starts after this
@@ -315,11 +378,7 @@ class Recording:
             self.set_screen(False)
             if self.film and self.film.poll() is None:
                 self.film.terminate()  # it closes its file by itself
-        for p in self.procs.values():
-            if p.poll() is None:
-                p.terminate()
-        for t in self.threads:
-            t.join(10)
+        self._end_capture()
         self.jobs.put(None)
         self.worker.join(600)  # let queued utterances finish
         if self.awake:
@@ -367,10 +426,10 @@ class Recording:
             return "Audio"
         return self.cfg.labels.get(kind, kind.capitalize())
 
-    def marker(self, text: str):
+    def marker(self, text: str, now: datetime | None = None):
         if getattr(self, "file_start", None) and isinstance(self.router, ConferenceRouter):
             return  # an imported file: the programme times, not "now", matter
-        now = datetime.now()
+        now = now or datetime.now()
         self._write(now, f"=== {text} {now:%Y-%m-%d %H:%M:%S} ===\n")
 
     # ------------------------------------------------------------ capture
@@ -665,6 +724,11 @@ class Recording:
 
     def _worker(self):
         while (job := self.jobs.get()) is not None:
+            while self.loading and not self.loaded.wait(0.2) and self.loading.is_alive():
+                pass
+            if self.loading and not self.loaded.is_set():  # stopped without a model: the spool keeps the sound for later
+                self.unwritten = self.unwritten or bool(job[3:] and job[3])
+                continue
             self._write_down(*job)
         self._spool("close")
 
@@ -819,7 +883,7 @@ class Recording:
     def _quiet(self) -> int:
         """Minutes without a word, once there are many. A conference has breaks, so there it means nothing."""
         minutes = int((time.time() - self.last_words) / 60)
-        return minutes if minutes >= QUIET_MIN and isinstance(self.router, MeetingRouter) else 0
+        return minutes if minutes >= QUIET_MIN and not self.no_model and isinstance(self.router, MeetingRouter) else 0
 
     def _low_disk(self) -> str | None:
         try:
@@ -832,7 +896,7 @@ class Recording:
         return {
             **self.router.info(self.cfg.meetings),
             "started": self.started.isoformat(timespec="seconds"),
-            "error": self.error or self._low_disk(),
+            "error": self.error or self._model_error() or self._low_disk(),
             "quiet_minutes": self._quiet(),
             "sources": {s: self._source_state(s) for s in self.sources},
             "screen": {"on": bool(self.screen and self.screen.poll() is None), "count": self.screen_count,
