@@ -54,12 +54,12 @@ class Daemon:
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
         self.work_lock = threading.Lock()  # one conference_work at a time (scheduler vs stop)
         # After a restart/reboot, pick up conferences that still have work pending.
-        for c in conference.all_conferences(cfg):
-            try:
-                if c.meta().get("recorded_days"):
-                    self.watch.add(c.root)
-            except (OSError, ValueError) as e:  # one unreadable conference must not keep the recorder from starting
-                log(f"skipped {c.root}: {e}")
+        damaged = []
+        for c in conference.all_conferences(cfg, damaged):
+            if c.meta().get("recorded_days"):
+                self.watch.add(c.root)
+        for root in damaged:
+            log(f"skipped {root}: its conference.json or schedule.json cannot be read")
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     def _recover(self):

@@ -306,8 +306,11 @@ def main(argv=None):
             warn = conference.risky_location(c.root)
             print(f"Adopted {c.root} as '{c.name}' ({len(c.talks())} talks)" + (f"\nNote: {warn}" if warn else ""))
         else:
-            for c in conference.all_conferences(cfg):
+            damaged = []
+            for c in conference.all_conferences(cfg, damaged):
                 print(f"{c.name}  ({len(c.talks())} talks, {', '.join(c.days()) or 'no schedule'})  {c.root}")
+            for root in damaged:
+                print(f"Skipped {root}: its conference.json or schedule.json is damaged.")
     elif a.cmd == "schedule":
         c = conference.find(cfg, a.conference) or sys.exit("No conference; run: keepalong conference new NAME")
         if a.action == "import":

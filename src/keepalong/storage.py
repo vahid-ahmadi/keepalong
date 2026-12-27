@@ -146,6 +146,13 @@ def notes_path(folder: Path) -> Path:
     return legacy if legacy.exists() and not p.exists() else p
 
 
+def _conference_name(conf: Path) -> str:
+    try:
+        return json.loads((conf / "conference.json").read_text())["name"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return conf.name
+
+
 def summary_info(folder: Path, root: Path | None = None) -> dict:
     meta = read_meta(folder) if (folder / "meta.json").exists() else {}
     text = lines(folder)
@@ -154,7 +161,7 @@ def summary_info(folder: Path, root: Path | None = None) -> dict:
     return {
         "id": ident(root, folder) if root else folder.name,
         "context": "conference" if conf else meta.get("context", "meeting"),
-        "conference": json.loads((conf / "conference.json").read_text()).get("name") if conf else None,
+        "conference": _conference_name(conf) if conf else None,
         "title": meta.get("title") or folder.name,
         "start": meta.get("start"),
         "end": meta.get("end"),

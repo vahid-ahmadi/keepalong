@@ -162,3 +162,31 @@ def test_current_talk_names_both_during_overrun(conf):
     t = c.current_talk(at("10:17:00"))
     assert t["speaker"].startswith("Adrien") and t["overrunning"]
     assert t["scheduled_now"]["speaker"].startswith("Sebastian")
+
+
+@pytest.mark.parametrize("name", ["conference.json", "schedule.json"])
+@pytest.mark.parametrize("text", ['{"name": "Wor', "", "[1]", "null", "5", '[{"title": "no date"}]'])
+def test_a_damaged_conference_does_not_stop_the_others(conf, name, text):
+    from keepalong import storage
+    from keepalong.daemon import Daemon
+    cfg, c = conf
+    bad = conference.create(cfg, "Broken", DAY)
+    bad.set_schedule(PROGRAMME)
+    file = bad.root / name
+    file.write_text(text)
+    damaged = []
+    names = [x.name for x in conference.all_conferences(cfg, damaged)]
+    assert names == ["Test Workshop"] and damaged == [bad.root]
+    assert conference.find(cfg, "Test").root == c.root and conference.find(cfg, "Broken") is None
+    Daemon(cfg)
+    assert storage.summary_info(bad.root / conference.BREAKS)["context"] == "conference"
+    assert file.read_text() == text  # nobody wrote over it: it can still be repaired
+
+
+@pytest.mark.parametrize("text", ["{", "null", "5", "[1]"])
+def test_a_damaged_list_of_conferences_is_made_again(conf, text):
+    cfg, c = conf
+    conference.REGISTRY.write_text(text)
+    assert [x.name for x in conference.all_conferences(cfg)] == ["Test Workshop"]
+    conference.register(c.root, c.name)
+    assert conference.registry() == {"Test Workshop": str(c.root)}

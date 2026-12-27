@@ -15,7 +15,7 @@ def cfg(tmp_path, monkeypatch):
     monkeypatch.setattr("keepalong.config.SUPPORT", tmp_path / "s")
     monkeypatch.setattr("keepalong.config.CONFIG_FILE", tmp_path / "s/config.json")
     monkeypatch.setattr("keepalong.daemon.LOG_DIR", tmp_path / "log")
-    monkeypatch.setattr(conference, "all_conferences", lambda c: [])
+    monkeypatch.setattr(conference, "all_conferences", lambda *_: [])
     monkeypatch.setattr(conference, "registry", dict)  # never the conferences on this Mac
     monkeypatch.setattr(conference, "REGISTRY", tmp_path / "conferences.json")  # and never write to its list of them
     monkeypatch.setattr("keepalong.config.agent_bin", lambda name: name)  # nor its agents

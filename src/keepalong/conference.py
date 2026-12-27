@@ -73,17 +73,21 @@ def surname(speaker: str) -> str:
 # ------------------------------------------------------------------ registry
 
 def registry() -> dict[str, str]:
-    return json.loads(REGISTRY.read_text()) if REGISTRY.exists() else {}
+    try:
+        return dict(json.loads(REGISTRY.read_text()))
+    except (OSError, ValueError, TypeError):  # none yet, or damaged: those in the recordings folder are found without it
+        return {}
 
 
 def register(conf_root: Path, name: str):
     reg = registry()
     reg[name] = str(conf_root)
     REGISTRY.parent.mkdir(parents=True, exist_ok=True)
-    REGISTRY.write_text(json.dumps(reg, indent=2, ensure_ascii=False) + "\n")
+    _atomic_write(REGISTRY, json.dumps(reg, indent=2, ensure_ascii=False) + "\n")
 
 
-def all_conferences(cfg: Config) -> list["Conference"]:
+def all_conferences(cfg: Config, damaged: list[Path] | None = None) -> list["Conference"]:
+    """Those that can be read. The others are left as they are, and added to `damaged`: one must not stop the rest."""
     seen, out = set(), []
     paths = [Path(p) for p in registry().values()]
     try:
@@ -93,7 +97,14 @@ def all_conferences(cfg: Config) -> list["Conference"]:
     for p in paths:
         if p.exists() and p.resolve() not in seen:
             seen.add(p.resolve())
-            out.append(Conference(p))
+            try:
+                c = Conference(p)
+                c.talks()
+            except (OSError, ValueError, TypeError, AttributeError, KeyError):
+                if damaged is not None:
+                    damaged.append(p)
+            else:
+                out.append(c)
     return out
 
 
