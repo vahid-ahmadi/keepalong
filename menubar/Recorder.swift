@@ -455,8 +455,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         a.window.level = .popUpMenu
         NSApp.activate(ignoringOtherApps: true)
         guard a.runModal() == .alertFirstButtonReturn else { return }
+        if me.stringValue != mine { await send("/name", ["name": me.stringValue], "Saving…") }
         await send("/words", ["words": field.stringValue.components(separatedBy: CharacterSet(charactersIn: ",;\n"))], "Saving…")
-        if message == nil, me.stringValue != mine { await send("/name", ["name": me.stringValue], "Saving…") }
         tell()
     }
 

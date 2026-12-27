@@ -219,7 +219,7 @@ class Daemon:
     def set_name(self, value: str) -> dict:
         """Your name, for notes and answers about calls. Empty: they say "the user"."""
         saved = load()
-        saved.my_name = self.cfg.my_name = " ".join(str(value).split())[:60]
+        saved.my_name = self.cfg.my_name = " ".join(str(value or "").split())[:60]
         saved.save()
         return {"ok": True, "my_name": saved.my_name}
 

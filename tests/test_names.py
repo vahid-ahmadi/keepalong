@@ -68,6 +68,7 @@ def test_a_talk_may_be_named_by_its_title(cfg):
     cfg.my_name = "Marie Curie"
     who = notes.who_is_who(cfg, {"title": "01 09.30 Smith - Rain"})
     assert "the title gives the speaker" in who and "Curie" not in who
+    assert "the title gives" not in notes.who_is_who(cfg, {"title": "1-1 with Smith", "context": "meeting"})
 
 
 def test_links_and_copied_text_never_hold_your_name(cfg):
@@ -86,7 +87,7 @@ def test_your_name_is_saved_shown_and_forgotten(cfg):
     assert d.set_name("  Marie\n Curie ") == {"ok": True, "my_name": "Marie Curie"}
     assert d.status()["my_name"] == settings.load().my_name == "Marie Curie"
     assert settings.load().words == ["polonium"]
-    d.set_name("")
+    d.set_name(None)
     assert d.status()["my_name"] == settings.load().my_name == ""
 
 

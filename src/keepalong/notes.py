@@ -78,7 +78,9 @@ def who_is_who(cfg: Config, meta: dict) -> str:
     elif kinds or meta.get("source_file"):  # a webinar or a file: everyone has the same label
         who = ""
     else:  # a talk, which has no such record; its title can name the speaker
-        who, clear = '"Mic" is the room or the user, "Call" is the other side. ', clear + ", or the title gives the speaker"
+        who = '"Mic" is the room or the user, "Call" is the other side. '
+        if meta.get("context") != "meeting":
+            clear += ", or the title gives the speaker"
     return (f"{who}Name a person only when the transcript makes it clear: {clear}. Otherwise write \"someone\", in the "
             "language you write in. Never guess: a name that is only mentioned does not say who is speaking.")
 
