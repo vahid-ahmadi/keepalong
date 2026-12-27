@@ -123,9 +123,9 @@ def save(folder: Path, markdown: str, owned: list[str]) -> Path:
 
 def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> Path:
     when = (meta.get("start") or "")[:16].replace("T", " ")
-    prompt = MEETING_PROMPT.format(title=meta.get("title", folder.name), when=when,
+    prompt = who_is_who(cfg, meta) + "\n" + MEETING_PROMPT.format(title=meta.get("title", folder.name), when=when,
                                    data=providers.data_block(transcript))
-    return _write(folder, providers.complete(cfg, _in_language(cfg, f"{who_is_who(cfg, meta)}\n{prompt}")), MEETING_SECTIONS,
+    return _write(folder, providers.complete(cfg, _in_language(cfg, prompt)), MEETING_SECTIONS,
                   header=f"# {meta.get('title', folder.name)}\n*{when}*\n")
 
 
