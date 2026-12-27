@@ -1,6 +1,6 @@
 ---
 name: keepalong
-description: Use when the user asks about a talk, call, meeting or conference that the Keepalong Mac app recorded or is recording now - to follow it live, explain what was said, search past recordings, or write notes from the transcript. Triggers - "what did the speaker just say", "explain this talk", "what did we decide in the call", "action items from yesterday's meeting", "search my Keepalong recordings", "summarize the talk".
+description: Use when the user asks about one talk, call, meeting or conference that the Keepalong Mac app recorded or is recording now - to follow it live, explain what was said, search past recordings, or write notes from the transcript. Triggers - "what did the speaker just say", "explain this talk", "what did we decide in the call", "action items from yesterday's meeting", "search my Keepalong recordings", "summarize the talk".
 ---
 
 # Keepalong recordings
