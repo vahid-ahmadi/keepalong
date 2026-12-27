@@ -20,7 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from . import conference as conf_mod
-from . import agents, notes, storage
+from . import agents, notes, storage, todo
 from .client import DaemonDown, call
 from .config import SUPPORT, load
 
@@ -213,11 +213,42 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
     def save_notes(markdown: str, meeting: str | None = None) -> dict:
         """Save notes you wrote. '## ' sections replace the same sections in notes.md (the header
         and '## My questions' are kept); without sections the file is replaced. Meetings: Summary,
-        Key points, Action items, Open questions. Talks: Summary, Key points."""
+        Key points, Action items (each "- [ ] who does what (by when)"), Open questions. Talks: Summary,
+        Key points. Items the user has ticked stay ticked."""
         return {"saved": str(notes.save(_meeting(meeting), markdown, []))}
 
     if control:  # writing notes is not offered over read-only HTTP
         tool("Save notes", CHANGES)(save_notes)
+
+    @tool("List action items", READS)
+    def list_action_items(days: int = todo.DAYS, include_done: bool = False, meeting: str | None = None) -> list[dict]:
+        """Open action items from the notes of every recording of the last `days` days and from the conferences'
+        follow-ups, newest first. meeting: only this one, whatever its date: the id or part of it of a recording,
+        or a conference for its follow-ups."""
+        cfg = _cfg()
+        ref = None
+        if meeting:  # one id: a recording, or a conference if the words are in its name and not in the talk's
+            c, m, words = conf_mod.find(cfg, meeting), storage.find(cfg.meetings, meeting), meeting.lower()
+            if c and (not m or words in (c.name.lower(), c.root.name.lower())
+                      or c.root in m.parents and words not in str(m.relative_to(c.root)).lower() and storage.ident(cfg.meetings, m) != meeting):
+                m = c.root
+            if not m:
+                raise ToolError(f"Nothing matches {meeting!r}; see list_meetings and list_conferences.")
+            ref = storage.ident(cfg.meetings, m)
+        return [{k: i[k] for k in ("meeting", "title", "date", "text", "done")}
+                for i in todo.items(cfg, None if ref else days, include_done) if ref in (None, i["meeting"])]
+
+    if control:
+        @tool("Tick an action item", CHANGES)
+        def complete_action_item(meeting: str, text: str, done: bool = True) -> dict:
+            """Tick an action item in the notes, or take the tick away with done=False. Only when the user says so.
+            meeting and text: exactly as list_action_items gives them."""
+            try:
+                if todo.set_done(_cfg(), meeting, text, done):
+                    return {"ok": True}
+            except OSError as e:
+                raise ToolError(f"The notes can't be changed: {e.strerror}.")
+            raise ToolError("No such item; see list_action_items for its exact meeting and text.")
 
     # ---------------------------------------------------------------- conferences
     @tool("List conferences", READS)

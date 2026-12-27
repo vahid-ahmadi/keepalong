@@ -165,6 +165,7 @@ struct Panel: View {
                 if r.asking != nil, !r.recording { askCard } else { actions }
                 notices
                 if r.current != nil { recording }
+                if !r.recording, r.open > 0 { todos }
                 ai
                 if !r.recording { responsibly }
             }
@@ -213,6 +214,17 @@ struct Panel: View {
                     .overlay(alignment: .top) { Divider().padding(.horizontal, 4) }.padding(.top, 8)
             }
         }.modifier(Card())
+    }
+
+    var todos: some View {
+        Button { TodoWindow.show(r); close() } label: {
+            HStack(spacing: 6) {
+                Label("Action Items", systemImage: "checklist")
+                Spacer()
+                Text("\(r.open)").font(.system(size: 12).monospacedDigit()).opacity(0.6)
+            }
+        }.buttonStyle(Row()).help("What people said they would do, from the notes of the last 30 days")
+            .accessibilityLabel("Action Items, \(r.open) open").padding(.horizontal, 6).padding(.top, 7)
     }
 
     var pictureTile: some View {
