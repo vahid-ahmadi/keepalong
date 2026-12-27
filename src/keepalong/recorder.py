@@ -199,8 +199,8 @@ class Recording:
             self.router.write(when, line)
             if self.error and not self.audio_lost:
                 self.error = None  # it works again
-        except (OSError, ValueError) as e:  # ValueError: a damaged file of the conference
-            self.error = f"The transcript can't be saved in {self.folder}: {getattr(e, 'strerror', None) or e}. Stop, then check the folder and the disk."
+        except OSError as e:
+            self.error = f"The transcript can't be saved in {self.folder}: {e.strerror or e}. Stop, then check the folder and the disk."
             self.log(f"lost a line: {e}")
 
     def label(self, src: str) -> str:
