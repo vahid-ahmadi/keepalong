@@ -1,19 +1,88 @@
 name: release
 # Push a tag such as v0.4.0 (the version in pyproject.toml) to build the app and put it in a GitHub release.
+# Started by hand (Run workflow), it does the same but publishes nothing: the app is kept with the run for a week.
+# With the secrets listed in docs/TECHNICAL.md the app is signed and checked by Apple. Without them it is as always.
+# This is the only workflow that may name a secret, and nothing in a pull request can start it.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
   app:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)" = "$GITHUB_REF_NAME"
+      # Fixed versions: these run in the same place as the certificate.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          enable-cache: false
+      - if: github.event_name == 'push'
+        run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)" = "$GITHUB_REF_NAME"
       - run: uv run pytest -q
+      # Before the certificate is here: other people's code is fetched and compiled now, and the signed build reuses it.
       - run: packaging/build.sh "$RUNNER_TEMP/release"
-      - run: gh release create "$GITHUB_REF_NAME" --generate-notes "$RUNNER_TEMP"/release/Keepalong.dmg "$RUNNER_TEMP"/release/Keepalong.zip
+      - name: Get the certificate ready
+        id: sign
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          REQUIRE_SIGNING: ${{ vars.REQUIRE_SIGNING }}
+        run: |
+          if [ -z "$P12$P12_PASSWORD$NOTARY_KEY$NOTARY_KEY_ID$NOTARY_ISSUER" ]; then
+            [ "$REQUIRE_SIGNING" != 1 ] || { echo "::error::REQUIRE_SIGNING is 1, but the signing secrets are missing."; exit 1; }
+            echo "::notice::No certificate, so this build is not signed and macOS will warn people who download it."
+            exit 0
+          fi
+          for V in P12 P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID; do
+            [ -n "${!V}" ] || { echo "::error::Some signing secrets are set, but not the one for $V."; exit 1; }
+          done
+          umask 077
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          PASSWORD="$(openssl rand -hex 24)"
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          printf '%s' "$P12" | base64 -D > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -f pkcs12 -k "$KEYCHAIN" -P "$P12_PASSWORD" -x -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" "$HOME/Library/Keychains/login.keychain-db"
+          FOUND="$(security find-identity -v -p codesigning "$KEYCHAIN")"
+          IDENTITY="$(sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p' <<< "$FOUND" | head -1)"
+          [ -n "$IDENTITY" ] || { echo "::error::DEVELOPER_ID_P12 holds no valid Developer ID Application certificate."; exit 1; }
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+      - if: steps.sign.outputs.identity
+        run: packaging/build.sh "$RUNNER_TEMP/release"
+        env:
+          KEEPALONG_SIGN: ${{ steps.sign.outputs.identity }}
+          KEEPALONG_REQUIRE_NOTARY: "1"
+          NOTARY_KEY_PATH: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+      - name: Remove the certificate
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
+          if [ -f "$RUNNER_TEMP/signing.keychain-db" ]; then security delete-keychain "$RUNNER_TEMP/signing.keychain-db"; fi
+      - if: steps.sign.outputs.identity
+        run: packaging/check.sh "$RUNNER_TEMP/release/Keepalong.zip" "$RUNNER_TEMP/release/Keepalong.dmg"
+        env:
+          KEEPALONG_REQUIRE_NOTARY: "1"
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: Keepalong-rehearsal
+          path: |
+            ${{ runner.temp }}/release/Keepalong.dmg
+            ${{ runner.temp }}/release/Keepalong.zip
+          retention-days: 7
+      - if: github.event_name == 'push'
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes "$RUNNER_TEMP"/release/Keepalong.dmg "$RUNNER_TEMP"/release/Keepalong.zip
         env:
           GH_TOKEN: ${{ github.token }}
