@@ -6,6 +6,7 @@ Mercan began 12:19:15 (a 38 s handover). Lines here are synthetic.
 """
 import json
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -266,7 +267,11 @@ def test_talks_imported_in_any_order_get_their_notes_and_an_unrecorded_one_no_er
     from keepalong import providers
     from keepalong.daemon import Daemon, Recording
     cfg, c = conf
-    cfg.model, cfg.asks_first, cfg.language = "ggml-large-v3-turbo-q5_0.bin", True, "en"
+    model, sound = Path(cfg.meetings_dir) / "ggml-large-v3-turbo-q5_0.bin", Path(cfg.meetings_dir) / "x.m4a"
+    for p in (model, sound):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.touch()
+    cfg.model, cfg.asks_first, cfg.language = str(model), True, "en"
     written = []
     monkeypatch.setattr(providers, "available", lambda cfg: True)
     monkeypatch.setattr(notes, "generate_talk", lambda cfg, folder, e, text: written.append(e["speaker"].split()[1]))
@@ -280,7 +285,7 @@ def test_talks_imported_in_any_order_get_their_notes_and_an_unrecorded_one_no_er
     monkeypatch.setattr(Recording, "start", start)
     monkeypatch.setattr(Recording, "stop", lambda self: None)
     for t, speaker in (("10:30", "Dyrda"), ("09:40", "Bilal"), ("12:30", "Mercan")):
-        assert d.transcribe_file("x.m4a", None, True, "Test", f"{DAY}T{t}")["ok"]
+        assert d.transcribe_file(str(sound), None, True, "Test", f"{DAY}T{t}")["ok"]
         for _ in range(200):
             if d.jobs.get(c.root.name) == "transcribed" and speaker in written and not d.work_lock.locked():
                 break

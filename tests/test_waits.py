@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -230,3 +231,23 @@ def test_an_agent_does_not_get_the_tools_back_after_an_uninstall(tmp_path):
     wait(lambda: claude() == ["remove", "done"])
     time.sleep(1)
     assert claude() == ["remove", "done"]
+
+
+def test_a_second_start_says_that_it_records_already(tmp_path):
+    d = Daemon.__new__(Daemon)
+    d.cfg, d.whisper, d.lock = Config(meetings_dir=str(tmp_path), asks_first=True, language="en"), None, threading.RLock()
+    d.rec = SimpleNamespace(status=lambda: {"title": "Budget", "error": None})
+    r = d._start("Call", ["mic"])
+    assert not r["ok"] and r["error"] == "Already recording." and r["title"] == "Budget"
+
+
+def test_a_file_that_is_not_there_or_no_speech_model_leaves_no_empty_recording(tmp_path):
+    d = Daemon.__new__(Daemon)
+    model = tmp_path / "ggml-large-v3-turbo-q5_0.bin"
+    d.cfg = Config(meetings_dir=str(tmp_path / "m"), engine="whisper", model=str(model), language="en")
+    memo = tmp_path / "memo.m4a"
+    memo.touch()
+    assert "no speech model" in d.transcribe_file(str(memo))["error"]
+    model.touch()
+    assert "no file at" in d.transcribe_file(str(tmp_path / "gone.m4a"))["error"]
+    assert not list((tmp_path / "m").glob("*"))

@@ -643,7 +643,7 @@ class Daemon:
                 pass  # no helper: said below, with what to do
         with self.lock:
             if self.rec:
-                return {"ok": False, "error": "Already recording.", **self.rec.status()}
+                return {**self.rec.status(), "ok": False, "error": "Already recording."}
             if not self.cfg.asks_first:
                 return {"ok": False, "confirm": True, "error": "Keepalong does not tell other people that you record. Before the first "
                         "recording, open Keepalong, press Record and confirm that you will ask everyone each time. In Terminal: "
@@ -890,7 +890,15 @@ class Daemon:
         if do_summary is None:
             do_summary = providers.automatic(self.cfg)
         language, error = self._language(language)
-        if error:
+        try:
+            os.stat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            error = error or f"There is no file at {path}."
+        except OSError:
+            pass  # said when it is read
+        if engines.name(self.cfg) == "none":
+            error = error or "There is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again."
+        if error:  # before a folder is made: it would stay in the list, empty
             return {"ok": False, "error": error}
         if conf_ref is not None:
             c = conference.find(self.cfg, conf_ref)
