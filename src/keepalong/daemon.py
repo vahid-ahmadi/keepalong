@@ -786,6 +786,7 @@ def serve(cfg: Config | None = None):
         threading.Thread(target=srv.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, on_term)
     log(f"daemon listening on 127.0.0.1:{cfg.daemon_port}; meetings in {cfg.meetings}")
+    d._prepare()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
