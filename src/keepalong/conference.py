@@ -690,9 +690,18 @@ class Conference:
         p = self.root / e["folder"] / "transcript.txt"
         return p.read_text() if p.exists() else ""
 
+    def has_words(self, e: dict) -> bool:
+        return any(LINE_T.match(l) for l in self.talk_transcript(e).splitlines())
+
+    def reopen(self, talks: list[dict]):
+        """These got their first words after a later talk was finished: they still need an end, and notes."""
+        old = tuple(k for e in talks for k in (f"settle:{e['folder']}|", f"settle-end:{e['folder']}", f"settle-start:{e['folder']}"))
+        if old:
+            self.update(lambda m: m.update(jobs={k: v for k, v in m["jobs"].items() if not k.startswith(old)}))
+
     def generate_talk_notes(self, cfg: Config, e: dict) -> Path:
         text = self.talk_transcript(e)
-        if not any(LINE_T.match(l) for l in text.splitlines()):
+        if not self.has_words(e):
             raise ValueError(f"No transcript lines for {e['folder']}.")
         p = notes.generate_talk(cfg, self.root / e["folder"], e, text)
         self.update(lambda m: m["jobs"].__setitem__(f"notes:{e['folder']}", datetime.now().isoformat(timespec="seconds")))

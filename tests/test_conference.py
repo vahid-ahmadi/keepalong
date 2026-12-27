@@ -258,3 +258,33 @@ def test_a_number_as_a_title(conf):
     assert c.talks()[0]["title"] == "1984" and c.talks()[0]["speaker"] == ""
     rec = Recording(cfg, Daemon(cfg).whisper, ConferenceRouter(c), ["mic"], log=lambda m: None)
     assert "1984" in rec._hint(at("09:40:00"))
+
+
+def test_talks_imported_in_any_order_get_their_notes_and_an_unrecorded_one_no_error(conf, monkeypatch):
+    import time
+
+    from keepalong import providers
+    from keepalong.daemon import Daemon, Recording
+    cfg, c = conf
+    cfg.model, cfg.asks_first, cfg.language = "ggml-large-v3-turbo-q5_0.bin", True, "en"
+    written = []
+    monkeypatch.setattr(providers, "available", lambda cfg: True)
+    monkeypatch.setattr(notes, "generate_talk", lambda cfg, folder, e, text: written.append(e["speaker"].split()[1]))
+    monkeypatch.setattr(conference.Conference, "digest", lambda *a: None)
+    d = Daemon(cfg)
+
+    def start(rec):  # the words of the file, without a speech program
+        when = rec.file_start
+        c.append(when, f"[{when:%H:%M:%S}] Audio: Rents rose in the north.\n")
+        rec.threads = [type("T", (), {"join": lambda self: None})()]
+    monkeypatch.setattr(Recording, "start", start)
+    monkeypatch.setattr(Recording, "stop", lambda self: None)
+    for t, speaker in (("10:30", "Dyrda"), ("09:40", "Bilal"), ("12:30", "Mercan")):
+        assert d.transcribe_file("x.m4a", None, True, "Test", f"{DAY}T{t}")["ok"]
+        for _ in range(200):
+            if d.jobs.get(c.root.name) == "transcribed" and speaker in written and not d.work_lock.locked():
+                break
+            time.sleep(0.02)
+        d.jobs.pop(c.root.name, None)
+    assert written == ["Dyrda", "Bilal", "Mercan"]
+    assert not [v for v in d.jobs.values() if "failed" in v]

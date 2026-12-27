@@ -573,7 +573,7 @@ class Daemon:
                 continue
             # Final settle: (re)write notes. Early settle on stop: only if there are none yet.
             if notes_on and providers.available(self.cfg) and kind in ("pair", "end") and \
-                    (due or f"notes:{e['folder']}" not in c.meta().get("jobs", {})):
+                    (due or f"notes:{e['folder']}" not in c.meta().get("jobs", {})) and c.has_words(e):
                 key = storage.ident(self.cfg.meetings, c.root / e["folder"])
                 self.jobs[key] = "writing notes"
                 try:
@@ -646,6 +646,7 @@ class Daemon:
             if start:
                 rec.file_start = datetime.fromisoformat(start)
             try:
+                silent = [e for e in router.conf.talks() if not router.conf.has_words(e)] if conf_ref is not None else []
                 rec.start()
                 rec.threads[0].join()
                 rec.stop()
@@ -656,6 +657,7 @@ class Daemon:
                     raise RuntimeError("; ".join(rec.errors.values()))
                 self.jobs[key] = "transcribed"
                 if isinstance(router, ConferenceRouter):
+                    router.conf.reopen([e for e in silent if router.conf.has_words(e)])
                     self.conference_work(router.conf, force=True, notes_on=do_summary)
                 elif do_summary:
                     self._meeting_notes(folder)
