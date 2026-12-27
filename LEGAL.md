@@ -21,8 +21,8 @@ well-known paid streaming services out of video, and won't start a webinar recor
 can't check your rights for you.
 
 **Your data.** Recordings, transcripts, notes and pictures are saved in a folder on your Mac, and speech is turned into text there.
-The sound itself is kept only if you turn on Save Audio, or if a video you film fails, and a video holds its own sound. Otherwise the
-last sentences wait in a private file on your Mac until they are written down, and then it is deleted. If Keepalong is cut off, it
+The sound itself is kept only if you turn on Save Audio, or if a video you film fails, and a video holds its own sound. While you
+record, the last sentences wait in a private file on your Mac until they are written down, and then it is deleted. If Keepalong is cut off, it
 writes them down when it starts again. What it cannot write down is deleted after 7 days at the latest, while Keepalong runs.
 Keepalong's contributors never receive any of it. There are no accounts, adverts or tracking, and Keepalong does not identify
 people by their voice. Things leave your Mac only in these cases:

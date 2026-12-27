@@ -121,7 +121,8 @@ def test_sound_waits_in_a_private_file_and_is_gone_after_stop(cfg):
     r = Recording(cfg, w, MeetingRouter(storage.new_meeting(cfg.meetings, "T")), ["mic"], log=lambda m: None)
     r.start()
     wait(lambda: len(r.spool.sounds()) >= 3)
-    assert all(p.stat().st_mode & 0o777 == 0o600 for p in r.spool.sounds())
+    assert {p.stat().st_mode & 0o777 for p in r.spool.folder.iterdir()} == {0o600}
+    wait(lambda: "[Excluded]" in subprocess.run(["tmutil", "isexcluded", str(cfg.pending)], capture_output=True, text=True).stdout)
     assert {p.stat().st_mode & 0o777 for p in (cfg.pending, r.spool.folder)} == {0o700}
     assert sorted(p.name for p in r.folder.iterdir()) == ["meta.json", "transcript.txt"]  # none of it in the meeting
     first = r.spool.sounds()[0]
@@ -199,7 +200,8 @@ def test_what_a_crash_left_is_written_at_its_time(cfg):
     wait(lambda: not d.jobs)
     assert storage.lines(r.folder) == ["[10:00:00] Mic: Hello there.", "[10:00:04] Mic: Rents rose in the north.",
                                        "[10:00:09] Call: Good morning all.", "[10:00:12] Call: Trains run late."]
-    assert storage.read_meta(r.folder)["interrupted"]
+    meta = storage.read_meta(r.folder)
+    assert meta["interrupted"] and meta["end"] == at(12).isoformat()  # not when the last line before the crash was saved
     assert (r.folder / "transcript.txt").stat().st_mtime == old  # still not the latest recording
 
 
@@ -288,6 +290,24 @@ def test_around_midnight(cfg):
     assert [l[1:9] for l in storage.lines(r.folder)] == ["23:59:50", "23:59:58", "00:00:05", "00:00:10"]
 
 
+@pytest.mark.parametrize("rows, late, place", [
+    (["08:00:00", "21:00:00"], "08:00:30", 1),  # a long day
+    (["08:00:00"], "10:30:00", 1), (["08:00:00"], "21:30:00", 1),  # nobody spoke for hours
+    (["22:00:00", "00:00:05"], "23:59:58", 1), (["22:00:00", "23:59:50"], "00:00:10", 2), (["22:00:00"], "03:00:00", 1),
+    (["10:00:01", "10:00:09"], "10:00:00", 0)])  # the other source began a moment earlier
+def test_a_late_line_finds_its_place(rows, late, place):
+    text = [f"[{t}] Mic: Words.\n" for t in rows]
+    new = f"[{late}] Mic: Late.\n"
+    assert storage.corrected("".join(text), "", new) == "".join([*text[:place], new, *text[place:]])
+
+
+def test_the_same_words_much_later_that_day_do_not_hide_a_late_line(cfg):
+    r = meeting(cfg, "[10:00:00] Mic: Hello there.\n[23:30:00] Mic: Please close the greenhouse door.\n")
+    left_behind(cfg, r, [(at(4), "Mic", "Please close the greenhouse door.")])
+    daemon(cfg)._write_leftovers()
+    assert [l[1:9] for l in storage.lines(r.folder)] == ["10:00:00", "10:00:04", "23:30:00"]
+
+
 def test_a_conference_recorded_again_gets_the_late_line_in_its_place(cfg):
     day = NOW.date().isoformat()
     c = conference.create(cfg, "Workshop", day)
@@ -352,6 +372,38 @@ def test_sound_older_than_a_week_is_deleted_even_when_nothing_else_works(cfg):
     d._write_leftovers()
     assert [Spool.about(p)[0].date() for p in s.sounds()] == [(datetime.now() - timedelta(days=6)).date()]
     assert len(storage.lines(r.folder)) == 1
+
+
+def test_old_sound_is_deleted_everywhere_before_anything_waits(cfg, capsys):
+    r = meeting(cfg)
+    for n in range(3):  # whichever comes first has something newer to wait for
+        left_behind(cfg, r, [(datetime.now() - timedelta(days=8, minutes=n), "Mic", "Old."), (datetime.now() - timedelta(hours=n + 1), "Mic", "")])
+    d = daemon(cfg)
+    waits = []
+    d._wait_for_quiet = lambda key: waits.append(len(list(cfg.pending.rglob("*.pcm"))))
+    d._write_leftovers()
+    assert waits[0] == 3 and pending(cfg) == []
+    assert "wrote down" not in capsys.readouterr().out  # there were no words in it
+    left_behind(cfg, r, [(at(4), "Mic", "Rents rose.")])
+    d._write_leftovers()
+    assert "wrote down 1 more" in capsys.readouterr().out
+
+
+def test_time_machine_never_holds_up_a_recording(cfg, monkeypatch):
+    real, asked = subprocess.run, []
+
+    def run(cmd, *a, **k):
+        if "tmutil" not in cmd[0]:
+            return real(cmd, *a, **k)
+        asked.append(cmd[-1])
+        time.sleep(3)
+        raise FileNotFoundError(cmd[0])
+    monkeypatch.setattr(subprocess, "run", run)
+    began = time.monotonic()
+    s = Spool.make(cfg.pending, folder="x")
+    assert time.monotonic() - began < 1 and s.fd
+    wait(lambda: asked == [str(cfg.pending)])
+    s.close()
 
 
 def test_without_a_speech_model_the_sound_is_kept_until_there_is_one(cfg):
@@ -428,13 +480,13 @@ def test_the_sound_of_a_recorder_that_lives_is_not_touched(cfg):
 
 # ------------------------------------------------------------------ saved audio
 
-def test_saved_audio_that_a_crash_left_open_is_made_whole_and_small(cfg):
+def test_saved_audio_that_a_crash_left_is_made_small(cfg):
     c = conference.create(cfg, "Workshop", NOW.date().isoformat())
     r, second = meeting(cfg), bytes(range(256)) * 125
     wavs = [r.folder / "audio-mic.wav", c.root / "audio-system-2026-01-05-100000.wav"]
     for wav in wavs:
-        wav.write_bytes(bytes(44) + second * 2 + b"x")  # the start was never written, the end was cut
-    (r.folder / "audio-system.wav").write_bytes(b"")
+        with wave.open(str(wav), "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000), w.writeframes(second * 2)
     own = [r.folder / "audio-my song.wav", c.root / "audio-mic.wav"]  # not Keepalong's
     for p in own:
         p.write_bytes(b"mine")
@@ -444,19 +496,17 @@ def test_saved_audio_that_a_crash_left_open_is_made_whole_and_small(cfg):
     for wav in wavs:
         told = subprocess.run(["afinfo", str(wav.with_suffix(".m4a"))], capture_output=True, text=True).stdout
         assert abs(float(re.search(r"estimated duration: ([\d.]+)", told)[1]) - 2) < 0.2
-    assert not (r.folder / "audio-system.wav").exists() and all(p.read_bytes() == b"mine" for p in own)
+    assert all(p.read_bytes() == b"mine" for p in own)
 
 
 def test_saved_audio_that_cannot_be_made_small_is_kept(cfg, monkeypatch):
     r = meeting(cfg)
     wav = r.folder / "audio-mic.wav"
-    wav.write_bytes(bytes(44) + b"ab" * 16000)
+    wav.write_bytes(b"sound")
     monkeypatch.setenv("PATH", str(cfg.meetings))  # no afconvert
     d = daemon(cfg)
-    d._mend_audio([wav])
-    assert not d.jobs
-    with wave.open(str(wav)) as w:
-        assert w.readframes(99999) == b"ab" * 16000
+    d._shrink_audio([wav])
+    assert not d.jobs and wav.read_bytes() == b"sound"
 
 
 # ------------------------------------------------------------------ for real

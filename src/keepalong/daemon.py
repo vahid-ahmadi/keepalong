@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import agents, conference, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
-from .recorder import ConferenceRouter, MeetingRouter, Recording, Spool, mend, shrink
+from .recorder import ConferenceRouter, MeetingRouter, Recording, Spool, shrink
 from .transcribe import RATE, Segmenter
 
 TOKEN_FILE = SUPPORT / "token"
@@ -84,22 +84,21 @@ class Daemon:
                 log(f"could not close {folder.name}: {e}")
 
         def run():
-            self._mend_audio(wavs)
+            self._shrink_audio(wavs)
             while True:
                 self._write_leftovers()
                 time.sleep(3600)  # for what could not be written yet: no speech model, a drive that is away
         threading.Thread(target=run, daemon=True).start()
 
-    def _mend_audio(self, wavs: list[Path]):
-        """Saved audio that a crash left open is made whole, and as small as after a normal stop."""
+    def _shrink_audio(self, wavs: list[Path]):
+        """Saved audio that a crash left is made as small as after a normal stop."""
         for wav in wavs:
             key = f"{storage.ident(self.cfg.meetings, wav.parent)}, saved audio"
             self.jobs[key] = "finishing"
             try:
-                mend(wav)
                 shrink(wav, log)
             except OSError as e:
-                log(f"could not mend {wav}: {e}")
+                log(f"could not make {wav} smaller: {e}")
             finally:
                 self._job_done(key)
 
@@ -111,26 +110,33 @@ class Daemon:
                 self.whisper.stop()
 
     def _write_leftovers(self):
-        """Write down the sound that recordings left behind. One under way holds the lock of its own."""
+        """Write down the sound that recordings left behind."""
+        self._each_spool(self._delete_old)  # all of it first: writing down can wait for hours
+        self._each_spool(self._catch_up)
+
+    def _each_spool(self, do):
+        """Only those left behind: a recording under way holds the lock of its own."""
         for folder in sorted(self.cfg.pending.glob("*")):
             try:
                 spool = Spool(folder)
             except OSError:
                 continue
             try:
-                self._catch_up(spool)
+                do(spool)
             except Exception as e:  # it is kept, and tried again later
                 log(f"sound in {folder} could not be written down yet: {e}")
             finally:
                 spool.close()
 
-    def _catch_up(self, spool: Spool):
+    def _delete_old(self, spool: Spool):
         oldest = datetime.now() - timedelta(days=KEEP_DAYS)
         old = [f for f in spool.sounds() if Spool.about(f)[0] < oldest]
         for f in old:
             spool.done(f)
         if old:
             log(f"deleted {len(old)} sounds that could not be written down in {KEEP_DAYS} days")
+
+    def _catch_up(self, spool: Spool):
         if not spool.sounds():
             return
         router = self._router_of(spool.known)
@@ -160,7 +166,8 @@ class Daemon:
                     os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
         finally:
             self._job_done(key)
-        log(f"wrote down what was left of {router.folder.name}")
+            if rec.recovered:
+                log(f"wrote down {rec.recovered} more lines of {router.folder.name}")
 
     def _router_of(self, known: dict):
         """Where the lines of an interrupted recording go. None: it was deleted."""
@@ -910,7 +917,6 @@ def serve(cfg: Config | None = None):
             d.stop(False, wait=True)
         for t in d.finishing:  # a recording stopped a moment ago still has lines to write and files to close
             t.join(110)
-        d.whisper.ensure = lambda *_: threading.Event().wait()  # what still waits is written down next time
         d.whisper.stop()
 
 

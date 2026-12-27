@@ -10,7 +10,6 @@ import os
 import queue
 import select
 import shutil
-import struct
 import subprocess
 import threading
 import time
@@ -22,7 +21,7 @@ from urllib.parse import quote, unquote
 
 from . import languages, storage
 from .config import SUPPORT, Config
-from .transcribe import FRAME, RATE, SENTENCE_END, Cleaner, Segmenter, Whisper, to_wav
+from .transcribe import FRAME, RATE, SENTENCE_END, Cleaner, Segmenter, Whisper
 
 PROBE_S = (2.5, 5.0, 9.0)  # until the language is known, listen in on a long utterance after this much speech
 MAC_LANGUAGES = languages.of_this_mac()
@@ -33,18 +32,6 @@ LOW_DISK = 500_000_000
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
 PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
 CORRECT_S = 120  # lines this recent are rewritten if they turn out to be in another language
-
-
-def mend(wav: Path):
-    """Make a sound file that a crash left open whole again: its first 44 bytes say how long it is."""
-    size = wav.stat().st_size
-    if size <= 44:  # nothing was recorded yet
-        return wav.unlink()
-    head = bytearray(to_wav(b""))
-    struct.pack_into("<I", head, 4, size - 8)
-    struct.pack_into("<I", head, 40, (size - 44) // 2 * 2)
-    with wav.open("r+b") as f:
-        f.write(head)
 
 
 def shrink(wav: Path, log=print):
@@ -97,6 +84,12 @@ class MeetingRouter:
     def finish(self):
         storage.update_meta(self.folder, end=datetime.now().isoformat(timespec="seconds"))
 
+    def reached(self, when: datetime):
+        """A late line was said after the end that was guessed when the recording was cut off."""
+        end = storage.read_meta(self.folder).get("end")
+        if end and datetime.fromisoformat(end) < when:
+            storage.update_meta(self.folder, end=when.isoformat(timespec="seconds"))
+
     def info(self, root: Path) -> dict:
         return {"context": "meeting", "meeting": storage.ident(root, self.folder), "path": str(self.folder),
                 "title": storage.read_meta(self.folder).get("title")}
@@ -126,12 +119,25 @@ class ConferenceRouter:
     def finish(self):
         pass
 
+    def reached(self, when: datetime):
+        pass
+
     def info(self, root: Path) -> dict:
         talk = self.conf.current_talk()
         cur = self.conf.route(datetime.now())
         return {"context": "conference", "conference": self.conf.name, "path": str(self.conf.root),
                 "meeting": storage.ident(root, cur), "title": talk.get("title") if talk else cur.name,
                 "current_talk": talk}
+
+
+def no_backup(folder: Path):
+    """Ask Time Machine to leave the folder out. Nobody waits for it, and without it the recording is as good."""
+    def run():
+        try:
+            subprocess.run(["/usr/bin/tmutil", "addexclusion", str(folder)], capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    threading.Thread(target=run, daemon=True).start()
 
 
 class Spool:
@@ -158,6 +164,7 @@ class Spool:
         """One per recording, not per folder: the parts of a conference share theirs."""
         folder = root / hashlib.sha256(f"{info['folder']} {datetime.now().isoformat()}".encode()).hexdigest()[:12]
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        no_backup(root)
         folder.mkdir(mode=0o700)
         spool = cls(folder)
         spool.know(**info)
@@ -166,7 +173,10 @@ class Spool:
     def know(self, heard: str | None = None, **info):
         """What is needed to write the sound down later. `heard` is the language spoken."""
         self.known.update(info, heard=heard)
-        storage.write_atomic(self.folder / "info.json", json.dumps(self.known, ensure_ascii=False))
+        tmp = self.folder / ".info.json.tmp"
+        tmp.unlink(missing_ok=True)
+        self._save(tmp, json.dumps(self.known).encode())
+        tmp.replace(self.folder / "info.json")
 
     @staticmethod
     def _save(p: Path, data: bytes):
@@ -241,6 +251,7 @@ class Recording:
         self.spool: Spool | None = None
         self.spool_failed = False
         self.late = False  # writing down what a crash left behind: lines go to their place, not to the end
+        self.recovered = 0
         self.cleaner = Cleaner(echo=self.label("mic"))
         self.written: deque = deque(maxlen=12)  # [when, label, sentences] of the latest lines
         self.procs: dict[str, subprocess.Popen] = {}
@@ -339,6 +350,8 @@ class Recording:
             self.router.write(when, "" if self.late else line)
             if self.late:
                 self.router.correct(when, "", line)
+                self.router.reached(when)
+                self.recovered += 1
             if self.error and not self.audio_lost:
                 self.error = None  # it works again
             return True
@@ -643,7 +656,7 @@ class Recording:
             self._audio(mic).unlink(missing_ok=True)
 
     def _shrink_audio(self):
-        """Saved audio is written as WAV, which can be mended after a crash, and made smaller at the end."""
+        """Saved audio is written as WAV, which survives a crash, and made smaller at the end."""
         for src in self.wavs:
             shrink(self._audio(src), self.log)
 
@@ -710,6 +723,7 @@ class Recording:
         if line:  # the words are known; the crash came just before or just after they were written
             if line in text:
                 self.router.correct(when, "", "")  # a conference files it in two places: finish the second
+                self.router.reached(when)
                 self.spool.done(file)
             elif self._write(when, line):
                 self.spool.done(file)
@@ -722,14 +736,14 @@ class Recording:
     def _remember(self, when: datetime, text: str):
         """The lines around a sound, so that an echo of one of them is not written down as well."""
         self.cleaner, self.written, rows = Cleaner(echo=self.cleaner.echo), deque(maxlen=12), deque(maxlen=12)
+        since = storage.clock(text)
         for row in text.splitlines():
             m = storage.LINE.match(row)
             if not m or m[2] == "Note":
                 continue
-            at = datetime.combine(when.date(), datetime.strptime(m[1], "%H:%M:%S").time())
-            at -= timedelta(days=round((at - when) / timedelta(days=1)))  # across midnight
-            if at <= when + timedelta(seconds=12):
-                rows.append((at, m[2], m[3]))
+            apart = since(row) - since(f"[{when:%H:%M:%S}] ")
+            if apart <= 12:
+                rows.append((when + timedelta(seconds=apart), m[2], m[3]))
         for at, label, said in rows:
             self.cleaner.sentences(said, label, at)
             self.written.append([at, label, [s for x in SENTENCE_END.split(said) if (s := x.strip())]])
