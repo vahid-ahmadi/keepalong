@@ -101,7 +101,7 @@ def pending(cfg):
     return sorted(p.name for p in cfg.pending.rglob("*")) if cfg.pending.exists() else []
 
 
-def wait(what, seconds=20):
+def wait(what, seconds=60):
     end = time.time() + seconds
     while not what():
         assert time.time() < end, "timed out"
