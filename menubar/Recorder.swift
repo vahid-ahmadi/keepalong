@@ -127,6 +127,15 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         return f
     }()
 
+    /// A crash ended the last recording, and it does not go on by itself. Said until the next one starts.
+    nonisolated static func cutOff(_ s: [String: Any]?) -> String? {
+        guard s?["recording"] as? Bool != true, let cut = s?["cut_off"] as? [String: Any] else { return nil }
+        let title = cut["title"] as? String ?? "", end = (cut["end"] as? String).flatMap { stamp.date(from: String($0.prefix(19))) }
+        let clock = end.map { String(stamp.string(from: $0).dropFirst(11).prefix(5)) }
+        let day = end.map { Calendar.current.isDateInToday($0) ? "" : " on \($0.formatted(.dateTime.day().month(.abbreviated)))" } ?? ""
+        return "The recording\(title.isEmpty ? "" : " of “\(title)”") broke off\(clock.map { " at \($0)" } ?? "")\(day). Press Record to start again."
+    }
+
     func refresh() async {
         let s = await call("/status")
         if s == nil, busy != nil { return }  // it is busy starting or stopping, not off
@@ -167,6 +176,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         if let quiet = s?["quiet_minutes"] as? Int, quiet > 0 {
             problems.append("Nothing has been said for \(quiet) minutes, and Keepalong is still recording.")
         }
+        if let cut = Self.cutOff(s) { problems.append(cut) }
         words = s?["words"] as? [String] ?? []
         if let error = screen?["error"] as? String { problems.append("Screen: \(error)") }
         if let error = film?["error"] as? String { problems.append("Video: \(error)") }
@@ -192,6 +202,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         if visible, looked.timeIntervalSinceNow < -15 { look() }
         pictures = current.map { Transcript.pictures(URL(fileURLWithPath: $0)).count } ?? 0
         writeWidget()
+        Notify.look(s, self)
     }
 
     /// Clears the lines from the menu until someone speaks again. The transcript itself is not touched.

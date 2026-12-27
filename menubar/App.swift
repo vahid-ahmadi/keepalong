@@ -1,5 +1,5 @@
 // Keepalong in the menu bar. It only talks to the recorder on 127.0.0.1, so it needs no permissions,
-// except for the calendar if someone turns that on.
+// except for the calendar if someone turns that on, and for its notices (Notify.swift).
 //   Keepalong --snapshot DIR    draws the window in its main states to PNG files (docs and tests)
 import AppKit
 import Combine
@@ -60,6 +60,9 @@ enum Brand {
         draw()  // at once: without a picture the icon has no width, and setting up can take a while
         // Another app's menu does not take the focus, so also close on any click elsewhere.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.box.close() }
+        Notify.start(recorder, show: { [weak self] in if let self, !self.box.isVisible { self.show() } },
+                     answered: { [weak self] in self?.greet = false },  // the click says what to open
+                     opening: { [weak self] in self?.greet == true })
         Task {
             guard await Installer.prepare() else { return NSApp.terminate(nil) }
             ready = true
@@ -254,8 +257,15 @@ enum Brand {
     shot("write-notes") { r in r.notesBy = "Claude Code"; r.hasNotes = false; r.askNotes = nil }
     shot("write-notes-pictures", dark: true) { r in r.notesBy = "Claude Code"; r.hasNotes = false; r.askNotes = nil; r.pictures = 3 }
     shot("quiet") { r in seminar(r); r.problems = ["Nothing has been said for 34 minutes, and Keepalong is still recording."] }
+    let cut = { (title: String, end: String) in Recorder.cutOff(["recording": false, "cut_off": ["meeting": "A", "title": title, "end": end]]) }
+    let ended = Recorder.stamp.string(from: .now).prefix(10) + "T10:42:10"
+    precondition(cut("Planning", String(ended)) == "The recording of “Planning” broke off at 10:42. Press Record to start again.", "a recording that was cut off is told wrongly")
+    precondition(cut("", "") == "The recording broke off. Press Record to start again." && cut("Planning", "2020-01-05T10:42:10")?.contains("10:42 on ") == true)
+    precondition(Recorder.cutOff(["recording": false]) == nil && Recorder.cutOff(nil) == nil, "nothing was cut off")
+    shot("cut-off") { r in r.problems = [cut("Talk: working from home", String(ended))!] }
     shot("calendar-ask") { r in r.calendar = nil }
     shot("icon-hidden") { r in r.iconHidden = true }
+    Notify.check()
     let screen = NSRect(x: 0, y: 0, width: 1728, height: 1117), right = NSRect(x: 956, y: 1085, width: 772, height: 32)
     func seen(_ x: CGFloat, _ y: CGFloat = 1084, _ w: CGFloat = 34, _ s: NSRect? = screen, _ notch: NSRect? = right) -> Bool {
         App.shown(NSRect(x: x, y: y, width: w, height: 33), screen: s, rightOfNotch: notch) != nil

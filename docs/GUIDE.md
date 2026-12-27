@@ -94,6 +94,10 @@ another app that has one, or look in System Settings under **Menu Bar** (macOS 2
 
 The icon opens when you log in. Nothing records until you start it. *Settings > Open at Login* turns that off.
 
+While its window is closed, Keepalong can tell you, without a sound and at most once per recording each, that something may not be
+recorded, that nobody has spoken for 30 minutes (with a button to stop), that a crash ended the recording, or that the notes
+are ready. macOS asks whether you want these after your first recording. Change it in **System Settings > Notifications**.
+
 The same from a terminal: `keepalong ask "What did they decide?"`, `keepalong ask` (by
 voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`, `keepalong video on`, `keepalong folder ~/Talks`.
 
