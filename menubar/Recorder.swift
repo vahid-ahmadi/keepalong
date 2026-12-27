@@ -332,7 +332,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         busy = "Stopping…"
         let reply = await call("/stop", [:])
         busy = nil  // here too: an AI or a command may have started it, and then nothing in this window waits for the answer
-        message = reply?["ok"] as? Bool != true ? "The recorder did not answer. Try Stop again."
+        message = reply?["ok"] as? Bool != true ? reply?["error"] as? String ?? "The recorder did not answer. Try Stop again."
             : reply?["meeting"] == nil ? reply?["note"] as? String : nil  // with a meeting it had begun, and is kept
         await refresh()
     }
