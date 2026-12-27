@@ -42,14 +42,16 @@ if [ -z "${KEEPALONG_NO_SERVICE:-}" ]; then # set in tests: leave this Mac's own
   "$KA" service install # stops the old recorder first
   "$KA" menubar login --app "$APP"
   PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-  if command -v claude >/dev/null; then
-    claude mcp remove -s user keepalong >/dev/null 2>&1 || true
-    claude mcp add -s user keepalong -- "$KA-mcp" >/dev/null 2>&1 || true
-  fi
-  if command -v codex >/dev/null; then
-    codex mcp remove keepalong >/dev/null 2>&1 || true
-    codex mcp add keepalong -- "$KA-mcp" >/dev/null 2>&1 || true
-  fi
+  {  # the app opens only when this script has ended, and an agent can be slow, or hang
+    if command -v claude >/dev/null; then
+      claude mcp remove -s user keepalong || true
+      claude mcp add -s user keepalong -- "$KA-mcp" || true
+    fi
+    if command -v codex >/dev/null; then
+      codex mcp remove keepalong || true
+      codex mcp add keepalong -- "$KA-mcp" || true
+    fi
+  } >/dev/null 2>&1 &
 fi
 rm -rf "${HOME_DIR:?}/runtime.old"
 echo "$BUILD" > "$HOME_DIR/runtime/version"

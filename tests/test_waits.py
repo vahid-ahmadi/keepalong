@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -121,3 +122,19 @@ def test_the_wait_ends_before_the_terminal_and_an_ai_give_up():
     from inspect import signature
     from keepalong import client
     assert signature(engines.Apple.ensure).parameters["wait"].default < signature(client.call).parameters["timeout"].default - 5
+
+
+def test_an_agent_that_hangs_does_not_keep_the_app_from_opening(tmp_path):
+    """The app waits for setup.sh, and for whoever holds its output. Only the lines about the agents are run here."""
+    setup = (Path(__file__).parents[1] / "packaging/setup.sh").read_text()
+    lines = setup[setup.index('  PATH="$HOME/.local/bin'):setup.index("\nfi\nrm -rf")]
+    assert "service" not in lines and "menubar" not in lines  # nothing here touches the recorder of this Mac
+    for agent in ("claude", "codex"):
+        script(tmp_path / ".local/bin" / agent, f'for n in $(seq 150); do [ -e "{tmp_path}/go" ] && break; sleep 0.1; done\n'
+                                                f'echo {agent} $2 >> "{tmp_path}/did"\n')
+    env = {"HOME": str(tmp_path), "KEEPALONG_NO_SERVICE": "1", "PATH": "/usr/bin:/bin", "KA": "/nowhere/keepalong"}
+    subprocess.run(["/bin/bash", "-c", "set -euo pipefail\n" + lines], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                   timeout=10, check=True)
+    assert not (tmp_path / "did").exists()
+    (tmp_path / "go").touch()
+    wait(lambda: (tmp_path / "did").exists() and (tmp_path / "did").read_text() == "claude remove\nclaude add\ncodex remove\ncodex add\n")
