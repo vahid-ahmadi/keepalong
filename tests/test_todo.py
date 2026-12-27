@@ -237,6 +237,9 @@ def test_ticks_survive_the_move_from_the_earlier_name(cfg, monkeypatch):
     monkeypatch.setattr(providers, "complete", lambda cfg, prompt: "## Action items\n- [ ] A\n- [ ] B\n")
     notes.generate_meeting(cfg, f, storage.read_meta(f), "x")
     assert texts(cfg) == ["B"] and len(texts(cfg, include_done=True)) == 2
+    (f / "notes.md").unlink()
+    notes.save(f, "# Mine\n\n## Action items\n- [ ] A\n- [ ] C\n", [])  # the same, written by the user's AI
+    assert (f / "notes.md").read_text() == "# Mine\n\n## Action items\n- [x] A\n- [ ] C\n"
 
 
 @pytest.mark.parametrize("old,new,result", [

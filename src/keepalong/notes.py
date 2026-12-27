@@ -98,10 +98,11 @@ def save(folder: Path, markdown: str, owned: list[str]) -> Path:
     with todo.locked(folder):
         current = p.read_text() if p.exists() else ""
         new = sections(markdown)
+        kept = _keep_ticks(folder, new)
         if new and current:  # written whole or not at all: your own sections are in this file too
-            storage.write_atomic(p, replace_sections(current, _keep_ticks(folder, new), list(new)))
+            storage.write_atomic(p, replace_sections(current, kept, list(new)))
         else:
-            storage.write_atomic(p, markdown.strip() + "\n")
+            storage.write_atomic(p, markdown.strip() + "\n" if kept == new else replace_sections(markdown, kept, [todo.HEADING]))
     return p
 
 
