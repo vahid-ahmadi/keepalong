@@ -478,6 +478,94 @@ def test_the_sound_of_a_recorder_that_lives_is_not_touched(cfg):
     assert pending(cfg) == [] and len(storage.lines(r.folder)) == 2
 
 
+# ------------------------------------------------------------------ what the window says
+
+def ago(minutes):
+    return (datetime.now() - timedelta(minutes=minutes)).replace(microsecond=0)
+
+
+def broken_off(cfg, title, minutes):
+    folder = storage.new_meeting(cfg.meetings, title)
+    (folder / "transcript.txt").write_text("[10:00:00] Mic: Hello there.\n")
+    os.utime(folder / "transcript.txt", (ago(minutes).timestamp(),) * 2)
+    return folder
+
+
+def test_a_recording_that_just_broke_off_is_said_until_the_next_one(cfg):
+    assert daemon(cfg).status()["cut_off"] is None
+    broken_off(cfg, "Older", 9)
+    folder = broken_off(cfg, "Budget", 3)
+    end = datetime.fromtimestamp((folder / "transcript.txt").stat().st_mtime).isoformat()
+    left_behind(cfg, MeetingRouter(folder), [(ago(2), "Mic", "Rents rose.")])
+    d = daemon(cfg)
+    d._each_spool = lambda do: None
+    d._recover()
+    assert d.status()["cut_off"] == {"meeting": folder.name, "title": "Budget", "end": end}
+    del d._each_spool
+    d._write_leftovers()
+    assert d.status()["cut_off"]["end"] == storage.read_meta(folder)["end"] > end  # its last line came later
+    good, d.whisper.ensure = d.whisper.ensure, lambda *a: 1 / 0
+    assert not d.start("Call", ["mic"])["ok"] and d.status()["cut_off"]  # nothing started
+    d.whisper.ensure = good
+    d.whisper.identify = lambda *a: ("", "en", True)
+    assert d.start("Call", ["mic"])["ok"] and d.status()["cut_off"] is None
+    d.stop(wait=True)
+    assert d.status()["cut_off"] is None
+
+
+def test_an_old_or_deleted_or_finished_recording_is_not_said(cfg):
+    broken_off(cfg, "Old", 16)
+    storage.update_meta(broken_off(cfg, "Finished", 1), end=ago(1).isoformat())
+    d = daemon(cfg)
+    d._recover()
+    assert d.status()["cut_off"] is None
+    folder = broken_off(cfg, "Budget", 14)
+    d = daemon(cfg)
+    d._recover()
+    assert d.status()["cut_off"]["title"] == "Budget"
+    shutil.rmtree(folder)
+    assert d.status()["cut_off"] is None
+
+
+def test_a_conference_that_just_broke_off_is_said(cfg):
+    c = conference.create(cfg, "Workshop", ago(5).date().isoformat())
+    r = ConferenceRouter(c)
+    r.write(ago(5), f"=== Started (Mic) {ago(5):%Y-%m-%d %H:%M:%S} ===\n")
+    r.write(ago(4), f"[{ago(4):%H:%M:%S}] Mic: Cards hold the pattern.\n")
+    d = daemon(cfg)
+    d._recover()
+    said = d.status()["cut_off"]
+    assert (said["meeting"], said["title"]) == (f"{c.root.name}/{conference.BREAKS}", "Workshop")
+    assert abs(datetime.fromisoformat(said["end"]) - ago(4)) < timedelta(seconds=20)
+    left_behind(cfg, r, [(ago(3), "Mic", "Any weaver can change them.")])
+    d._write_leftovers()
+    assert abs(datetime.fromisoformat(d.status()["cut_off"]["end"]) - ago(3)) < timedelta(seconds=20)
+    r.write(ago(2), f"=== Stopped {ago(2):%Y-%m-%d %H:%M:%S} ===\n")
+    d = daemon(cfg)
+    d._recover()
+    assert d.status()["cut_off"] is None
+    c.sched_file.write_text("{")  # a damaged one does not keep the recorder from starting
+    daemon(cfg)._recover()
+
+
+def test_work_after_a_crash_is_said_in_plain_words_and_holds_up_an_update(cfg, monkeypatch):
+    r = meeting(cfg)
+    seen = []
+    d = daemon(cfg)
+    monkeypatch.setattr("keepalong.daemon.shrink", lambda *a: seen.append(d.status()["job"]))
+    d._shrink_audio([r.folder / "audio-mic.wav"])
+    assert seen == [""]  # there is work, so an update waits, but there is nothing to show
+    d.jobs["X"] = "notes failed: no answer"
+    d._shrink_audio([r.folder / "audio-mic.wav"])
+    assert seen[1] == "X: notes failed: no answer"
+    d.jobs.clear()
+    left_behind(cfg, r, [(at(4), "Mic", "Rents rose.")])
+    say = d.whisper.identify
+    d.whisper.identify = lambda *a: (seen.append(d.status()["job"]), say(*a))[1]
+    d._write_leftovers()
+    assert seen[2] == "Writing down the last sentences of Budget" and d.status()["job"] is None
+
+
 # ------------------------------------------------------------------ saved audio
 
 def test_saved_audio_that_a_crash_left_is_made_small(cfg):
@@ -596,7 +684,9 @@ def test_a_recorder_that_is_killed_writes_the_rest_down_when_it_starts_again(tmp
         lines = said(folder)
         assert [re.search(r"sentence (\d+)", l)[1] for l in lines] == [str(n + 1) for n in range(len(left) + 1)]
         assert [l[1:9] for l in lines[1:]] == [f"{when:%H:%M:%S}" for when, _ in left]
-        assert storage.read_meta(folder)["interrupted"] and call("/status")["job"] is None
+        meta = storage.read_meta(folder)
+        assert meta["interrupted"] and call("/status")["job"] is None
+        assert call("/status")["cut_off"] == {"meeting": folder.name, "title": "Call", "end": meta["end"]}
         assert sorted(p.name for p in folder.iterdir()) == ["meta.json", "transcript.txt"]
     except BaseException:
         print((home / "log").read_text())
