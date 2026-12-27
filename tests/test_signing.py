@@ -148,11 +148,11 @@ def test_apples_answer_decides(app, fake, answer, good):
     assert any(c.startswith("notarytool log 7") for c in calls()) is bool(answer)
 
 
-def test_a_release_that_must_be_checked_does_not_start_without_the_keys(tmp_path):
+def test_a_release_that_must_be_checked_does_not_start_without_the_keys(tmp_path, fake):
+    fake("mkdir", "exit 9")  # the first thing a build does; if this breaks, the test should not build the app
     for env in ({}, {"KEEPALONG_SIGN": "A"}, {"KEEPALONG_SIGN": "A", "NOTARY_KEY_PATH": "k", "NOTARY_KEY_ID": "i"}):
-        r = run(PACKAGING / "build.sh", tmp_path / "out", KEEPALONG_REQUIRE_NOTARY="1", **env)
+        r = run(PACKAGING / "build.sh", tmp_path / "out", KEEPALONG_REQUIRE_NOTARY="1", PATH=fake.path, **env)
         assert r.returncode == 1 and "missing" in r.stderr
-        assert not (tmp_path / "out").exists()
 
 
 def test_a_pull_request_cannot_reach_the_keys():
