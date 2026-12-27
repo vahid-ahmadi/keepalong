@@ -605,3 +605,10 @@ def test_a_recorder_that_is_killed_writes_the_rest_down_when_it_starts_again(tmp
             except (ProcessLookupError, PermissionError):
                 pass
             p.wait()
+
+
+def test_a_morning_file_added_to_an_afternoon_goes_first():
+    text = "[14:00:00] Mic: a\n[23:59:50] Mic: b\n[00:10:00] Mic: c\n"
+    assert storage.corrected(text, "", "[09:30:00] Mic: new\n") == "[09:30:00] Mic: new\n" + text
+    assert storage.corrected(text, "", "[00:05:00] Mic: new\n").splitlines()[2] == "[00:05:00] Mic: new"
+    assert storage.corrected(text, "", "[08:00:00] Mic: new\n").splitlines()[-1] == "[08:00:00] Mic: new"
