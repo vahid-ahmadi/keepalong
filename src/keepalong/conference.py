@@ -70,12 +70,57 @@ def surname(speaker: str) -> str:
     return name.split()[-1] if name else "Talk"
 
 
+# ------------------------------------------------------------------ files that a crash or an edit by hand can damage
+
+class Damaged(ValueError):
+    def __init__(self, p: Path):
+        super().__init__(f"A file of this conference is damaged: {p}. Repair it, or move it to another folder.")
+
+
+def _check_registry(d) -> bool:
+    return all(isinstance(p, str) for p in d.values())
+
+
+def _check_meta(m) -> bool:
+    return (isinstance(m.get("name", ""), str) and isinstance(m.get("recorded_days", []), list)
+            and all(isinstance(b, dict) for b in m.get("boundaries", {}).values()))
+
+
+def _check_schedule(entries) -> bool:
+    for e in entries:
+        for t in (e["start"], e["end"]):
+            datetime.fromisoformat(f"{e['date']}T{_hm(t)}")
+    return all(isinstance(e["folder"], str) for e in entries if e.get("kind", "talk") == "talk")
+
+
+def _read(p: Path, check):
+    text = p.read_text(errors="replace")
+    try:
+        data = json.loads(text)
+        if not check(data):
+            raise ValueError("not what this file should hold")
+    except (ValueError, TypeError, KeyError, AttributeError) as e:
+        raise Damaged(p) from e
+    return data
+
+
+def _save(p: Path, check, text: str):
+    """A damaged file is put aside and not written over: it can still be repaired."""
+    try:
+        _read(p, check)
+    except Damaged:
+        p.replace(p.with_name(p.name + ".damaged"))
+    except OSError:
+        pass
+    _atomic_write(p, text)
+
+
 # ------------------------------------------------------------------ registry
 
 def registry() -> dict[str, str]:
     try:
-        return dict(json.loads(REGISTRY.read_text()))
-    except (OSError, ValueError, TypeError):  # none yet, or damaged: those in the recordings folder are found without it
+        return _read(REGISTRY, _check_registry)
+    except (OSError, Damaged):  # none yet, or damaged: those in the recordings folder are found without it
         return {}
 
 
@@ -83,7 +128,7 @@ def register(conf_root: Path, name: str):
     reg = registry()
     reg[name] = str(conf_root)
     REGISTRY.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(REGISTRY, json.dumps(reg, indent=2, ensure_ascii=False) + "\n")
+    _save(REGISTRY, _check_registry, json.dumps(reg, indent=2, ensure_ascii=False) + "\n")
 
 
 def all_conferences(cfg: Config, damaged: list[Path] | None = None) -> list["Conference"]:
@@ -100,7 +145,7 @@ def all_conferences(cfg: Config, damaged: list[Path] | None = None) -> list["Con
             try:
                 c = Conference(p)
                 c.talks()
-            except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            except (OSError, Damaged):
                 if damaged is not None:
                     damaged.append(p)
             else:
@@ -109,13 +154,19 @@ def all_conferences(cfg: Config, damaged: list[Path] | None = None) -> list["Con
 
 
 def find(cfg: Config, ref: str | None) -> "Conference | None":
-    confs = all_conferences(cfg)
+    damaged = []
+    confs = all_conferences(cfg, damaged)
     if not ref:
-        return max(confs, key=lambda c: c.root.stat().st_mtime, default=None)
+        newest = max([c.root for c in confs] + damaged, key=lambda p: p.stat().st_mtime, default=None)
+        if newest in damaged:  # never another one instead: things would be written to the wrong conference
+            raise Damaged(newest)
+        return next((c for c in confs if c.root == newest), None)
     for c in confs:
         if ref in (c.name, c.root.name, str(c.root)):
             return c
     hits = [c for c in confs if ref.lower() in c.name.lower() or ref.lower() in c.root.name.lower()]
+    if not hits and (bad := next((p for p in damaged if ref == str(p) or ref.lower() in p.name.lower()), None)):
+        raise Damaged(bad)
     return hits[0] if hits else None
 
 
@@ -166,14 +217,26 @@ class Conference:
         self.root = Path(root)
         self.meta_file = self.root / "conference.json"
         self.sched_file = self.root / "schedule.json"
+        self._good: dict[Path, str] = {}
         self._recorded = set(self.meta().get("recorded_days", [])) if self.meta_file.exists() else set()
 
     # ---- metadata
     def meta(self) -> dict:
-        return json.loads(self.meta_file.read_text()) if self.meta_file.exists() else {"name": self.root.name}
+        return self._load(self.meta_file, _check_meta) if self.meta_file.exists() else {"name": self.root.name}
+
+    def _load(self, p: Path, check):
+        """What was read last if the file is damaged meanwhile: a recording must go on, and above all stop."""
+        try:
+            data = _read(p, check)
+        except Damaged:
+            if p not in self._good:
+                raise
+            return json.loads(self._good[p])
+        self._good[p] = json.dumps(data)
+        return data
 
     def save_meta(self, m: dict):
-        _atomic_write(self.meta_file, json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+        _save(self.meta_file, _check_meta, json.dumps(m, indent=2, ensure_ascii=False) + "\n")
 
     def update(self, fn):
         with LOCK:
@@ -193,7 +256,7 @@ class Conference:
         if not self.sched_file.exists():
             return []
         out = []
-        for e in json.loads(self.sched_file.read_text()):
+        for e in self._load(self.sched_file, _check_schedule):
             e = dict(e)
             e.setdefault("title", e.get("paper", ""))
             e.setdefault("kind", "talk")
@@ -280,7 +343,7 @@ class Conference:
             (folder / "transcript.txt").touch()
             if not (folder / "notes.md").exists():
                 (folder / "notes.md").write_text(self.notes_header(e))
-        _atomic_write(self.sched_file, json.dumps(merged, indent=1, ensure_ascii=False) + "\n")
+        _save(self.sched_file, _check_schedule, json.dumps(merged, indent=1, ensure_ascii=False) + "\n")
         (self.root / BREAKS).mkdir(exist_ok=True)
         (self.root / BREAKS / "transcript.txt").touch()
         return merged

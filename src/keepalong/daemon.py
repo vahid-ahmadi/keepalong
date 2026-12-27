@@ -462,7 +462,11 @@ class Daemon:
         if not rec:
             return {"ok": False, "error": "Not recording."}
         want = do_summary if do_summary is not None else providers.automatic(self.cfg)
-        info = rec.router.info(self.cfg.meetings)
+        try:
+            info = rec.router.info(self.cfg.meetings)
+        except Exception as e:  # whatever is wrong with the folder, the microphone must go off
+            log(f"stop: {e}")
+            info = {"meeting": rec.router.folder.name}
         name = info["meeting"]
 
         def finish():
@@ -597,7 +601,7 @@ class Daemon:
                             and not c.pending_settlements(datetime.now() + timedelta(days=1)) and not c.digest_due(datetime.now() + timedelta(days=1)):
                         self.watch.discard(root)
                 except Exception as e:
-                    log(f"scheduler error: {e}")
+                    log(f"scheduler error in {root.name}: {e}")
 
     def refile(self, conf_ref, day) -> dict:
         c = conference.find(self.cfg, conf_ref)

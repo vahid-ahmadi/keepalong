@@ -47,8 +47,11 @@ def screen_file(folder: Path) -> Path | None:
     conf = next((p for p in [folder, *folder.parents] if (p / "conference.json").exists()), None)
     if not conf:
         return folder / "screen.txt"
-    from .conference import Conference
-    entry = next((e for e in Conference(conf).talks() if (conf / e["folder"]) == folder), None)
+    from .conference import Conference, Damaged
+    try:
+        entry = next((e for e in Conference(conf).talks() if (conf / e["folder"]) == folder), None)
+    except Damaged:
+        entry = None
     days = sorted((conf / "Screen").glob("*/screen.txt"))
     if entry:
         return conf / "Screen" / entry["date"] / "screen.txt"

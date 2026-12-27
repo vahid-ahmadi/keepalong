@@ -165,7 +165,8 @@ def test_current_talk_names_both_during_overrun(conf):
 
 
 @pytest.mark.parametrize("name", ["conference.json", "schedule.json"])
-@pytest.mark.parametrize("text", ['{"name": "Wor', "", "[1]", "null", "5", '[{"title": "no date"}]'])
+@pytest.mark.parametrize("text", ['{"name": "Wor', "", "[1]", "null", "5", '[{"title": "no date"}]',
+                                  '{"name": null}', '{"name": "Broken", "boundaries": {"x": 1}}'])
 def test_a_damaged_conference_does_not_stop_the_others(conf, name, text):
     from keepalong import storage
     from keepalong.daemon import Daemon
@@ -177,7 +178,10 @@ def test_a_damaged_conference_does_not_stop_the_others(conf, name, text):
     damaged = []
     names = [x.name for x in conference.all_conferences(cfg, damaged)]
     assert names == ["Test Workshop"] and damaged == [bad.root]
-    assert conference.find(cfg, "Test").root == c.root and conference.find(cfg, "Broken") is None
+    assert conference.find(cfg, "Test").root == c.root
+    for ref in ("Broken", None):  # None is the newest: never another one instead
+        with pytest.raises(ValueError, match="Broken"):
+            conference.find(cfg, ref)
     Daemon(cfg)
     assert storage.summary_info(bad.root / conference.BREAKS)["context"] == "conference"
     assert file.read_text() == text  # nobody wrote over it: it can still be repaired
@@ -190,3 +194,37 @@ def test_a_damaged_list_of_conferences_is_made_again(conf, text):
     assert [x.name for x in conference.all_conferences(cfg)] == ["Test Workshop"]
     conference.register(c.root, c.name)
     assert conference.registry() == {"Test Workshop": str(c.root)}
+    assert conference.REGISTRY.with_name("conferences.json.damaged").read_text() == text
+
+
+@pytest.mark.parametrize("name", ["conference.json", "schedule.json"])
+def test_a_file_damaged_during_a_recording_changes_nothing(conf, name):
+    from keepalong import storage
+    from keepalong.daemon import Daemon
+    from keepalong.recorder import ConferenceRouter, Recording
+    cfg, c = conf
+    d = Daemon(cfg)
+    router = ConferenceRouter(c)
+    router.write(at("09:40:00"), "[09:40:00] Mic: Before.\n")
+    d.rec = Recording(cfg, d.whisper, router, ["mic"], log=lambda m: None)
+    stopped = []
+    d.rec.stop = lambda: stopped.append(1)
+    (c.root / name).write_text('{"na')
+    router.write(at("10:30:00"), "[10:30:00] Mic: After.\n")
+    assert "After" in (c.root / c.talks(DAY)[1]["folder"] / "transcript.txt").read_text()
+    c.set_boundary("Dyrda", "10:20:00", None)  # writes conference.json, so that one is good again
+    assert conference.Conference(c.root).meta() == c.meta()
+    assert (c.root / f"{name}.damaged").exists() == (name == "conference.json")
+    assert d.stop(do_summary=False, wait=True)["ok"] and stopped == [1]
+
+
+def test_stop_stops_whatever_is_wrong_with_the_folder(conf, monkeypatch):
+    from keepalong.daemon import Daemon
+    from keepalong.recorder import ConferenceRouter, Recording
+    cfg, c = conf
+    d = Daemon(cfg)
+    d.rec = Recording(cfg, d.whisper, ConferenceRouter(c), ["mic"], log=lambda m: None)
+    stopped = []
+    d.rec.stop = lambda: stopped.append(1)
+    monkeypatch.setattr(ConferenceRouter, "info", lambda *_: 1 / 0)
+    assert d.stop(do_summary=False, wait=True)["ok"] and stopped == [1]
