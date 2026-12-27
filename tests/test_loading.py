@@ -173,6 +173,7 @@ def test_stop_while_loading_ends_the_start(slow, monkeypatch):
     first = threading.Thread(target=lambda: replies.append(d.start("Call", ["mic"])))
     first.start()
     wait(lambda: [p for p in pending(d.cfg) if p.endswith(".pcm")])
+    assert d.status()["starting"] and not d.status()["recording"]  # the window shows Stop
     new, began = d.beginning, time.monotonic()
     r = d.stop()
     assert r["ok"] and "stopped before it began" in r["note"] and time.monotonic() - began < 3
@@ -180,6 +181,7 @@ def test_stop_while_loading_ends_the_start(slow, monkeypatch):
     assert not replies[0]["ok"] and "stopped before it began" in replies[0]["error"]
     assert all(p.poll() is not None for p in new.procs.values()) and not d.rec
     assert pending(d.cfg) == [] and not list(d.cfg.meetings.iterdir()) and not d.cfg.under_way.exists()
+    assert not d.status()["starting"]
     loaded.touch()
     assert d.start("Call", ["mic"])["ok"] and d.stop(wait=True)["ok"]  # the next one is not ended
 

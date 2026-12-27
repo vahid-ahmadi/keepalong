@@ -972,9 +972,10 @@ class Daemon:
         with self._look():
             rec, new = self.rec, self.beginning  # once: they can change meanwhile
             job = self._job()
-            if new and new.threads and not rec:
+            starting = bool(new and new.threads and not rec)
+            if starting:
                 job = f"Starting. The {'sound' if new.sources == ['system'] else 'microphone'} is already on."
-            s = {"recording": bool(rec), "cut_off": self._cut_off(), "job": job, "meetings_dir": str(self.cfg.meetings),
+            s = {"recording": bool(rec), "starting": starting, "cut_off": self._cut_off(), "job": job, "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "words": self.cfg.words, "my_name": self.cfg.my_name,
