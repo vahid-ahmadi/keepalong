@@ -1,10 +1,10 @@
-// Three silent notices, for what someone should know while the window is closed. Each comes at most once per recording,
+// Four silent notices, for what someone should know while the window is closed. Each comes at most once per recording,
 // and goes away by itself when it is no longer true. macOS has the switch to turn them off.
 import AppKit
 import UserNotifications
 
 @MainActor final class Notify: NSObject, UNUserNotificationCenterDelegate {
-    enum Kind: String, CaseIterable { case trouble, quiet, notes }
+    enum Kind: String, CaseIterable { case trouble, quiet, stopped, notes }
 
     /// The recording under way, or the one just made, and what was already said about it.
     struct Memory {
@@ -13,6 +13,7 @@ import UserNotifications
         var live = false
         var trouble = 0  // answers in a row that said something is not being recorded
         var quiet = 0  // minutes
+        var cut: String?  // a crash ended it: what the window says about that
         var now: Set<Kind> = [], told: Set<Kind> = []
     }
 
@@ -33,9 +34,11 @@ import UserNotifications
         }
         m.trouble = m.live && trouble ? m.trouble + 1 : 0
         m.quiet = m.live ? s["quiet_minutes"] as? Int ?? 0 : 0
+        m.cut = Recorder.cutOff(s)
         m.now = []
         if m.trouble > 0 { m.now.insert(.trouble) }
         if m.quiet > 0 { m.now.insert(.quiet) }
+        if m.cut != nil { m.now.insert(.stopped) }
         if !m.live, let id = m.meeting, (s["jobs"] as? [String: String])?[id] == "notes done" { m.now.insert(.notes) }
         let sure = m.now.filter { $0 != .trouble || m.trouble >= patience }  // a passing hiccup must not use up the one notice
         let new = Kind.allCases.filter { sure.contains($0) && !m.told.contains($0) }
@@ -47,6 +50,7 @@ import UserNotifications
         switch kind {
         case .trouble: ("Something may not be recorded", "Click to see what is wrong.")
         case .quiet: ("Still recording?", "Nothing has been said for \(m.quiet) minutes.")
+        case .stopped: ("Recording stopped", m.cut ?? "")
         case .notes: ("Notes are ready", m.title)
         }
     }
@@ -59,21 +63,23 @@ import UserNotifications
     // MARK: showing them
 
     private static var shared: Notify?  // nil, and so silent, until the app itself starts it
-    private let center: UNUserNotificationCenter, r: Recorder, show: () -> Void, answered: () -> Void
+    private let center: UNUserNotificationCenter, r: Recorder, show: () -> Void, answered: () -> Void, opening: () -> Bool
     private var memory = Memory(), shown: Set<Kind> = []
 
     /// Shows no question yet: macOS already asks for the microphone and the Mac's sound at the first start.
     /// `answered`: someone clicked a notice, which can also be what opened the app.
-    static func start(_ r: Recorder, show: @escaping () -> Void, answered: @escaping () -> Void) {
+    /// `opening`: the window is about to open by itself.
+    static func start(_ r: Recorder, show: @escaping () -> Void, answered: @escaping () -> Void, opening: @escaping () -> Bool) {
         guard usable(id: Bundle.main.bundleIdentifier, path: Bundle.main.bundlePath, args: CommandLine.arguments) else { return }
-        shared = Notify(r, show, answered)
+        shared = Notify(r, show, answered, opening)
     }
 
-    private init(_ r: Recorder, _ show: @escaping () -> Void, _ answered: @escaping () -> Void) {
+    private init(_ r: Recorder, _ show: @escaping () -> Void, _ answered: @escaping () -> Void, _ opening: @escaping () -> Bool) {
         center = .current()
         self.r = r
         self.show = show
         self.answered = answered
+        self.opening = opening
         super.init()
         center.delegate = self
         center.setNotificationCategories([UNNotificationCategory(identifier: Kind.quiet.rawValue, actions: [
@@ -81,7 +87,7 @@ import UserNotifications
         center.removeAllDeliveredNotifications()  // about an earlier run
     }
 
-    static func look(_ s: [String: Any]?, _ r: Recorder) { shared?.look(s, r.trouble, r.visible) }
+    static func look(_ s: [String: Any]?, _ r: Recorder) { if let shared { shared.look(s, r.trouble, r.visible || shared.opening()) } }
 
     private func look(_ s: [String: Any]?, _ trouble: Bool, _ open: Bool) {
         let was = memory.live, new = Self.due(&memory, s, trouble: trouble, open: open)
@@ -90,7 +96,7 @@ import UserNotifications
             center.removeDeliveredNotifications(withIdentifiers: over.map(\.rawValue))
             shown.subtract(over)
         }
-        if was, !memory.live { ask() }
+        if was, !memory.live, memory.cut == nil { ask() }  // a crash is not the moment
         for kind in new {
             let c = UNMutableNotificationContent()
             (c.title, c.body) = Self.words(kind, memory)
@@ -176,6 +182,19 @@ extension Notify {
         precondition(run(written) == [] && run(good + times(1, status(nil, jobs: ["B": "notes done"]))) == [], "only the recording just made")
         precondition(run(good + stopped + times(1, status("11:00", jobs: ["A": "notes done"]))) == [], "no notes of the last meeting during the next")
         precondition(run(times(1, status(context: "conference")) + written) == [], "a conference says nothing about notes")
+        let cut = ["meeting": "A", "title": "Call", "end": "2026-01-05T10:42:10"]
+        func crashed(_ n: Int, open: Bool = false) -> [(s: [String: Any]?, trouble: Bool, open: Bool)] {
+            times(n, ["recording": false, "jobs": [String: String](), "cut_off": cut], open: open)
+        }
+        precondition(run(good + gone + crashed(5) + gone + crashed(5)) == [.stopped] && run(crashed(3)) == [.stopped], "a crash is said once")
+        precondition(run(good + crashed(1, open: true) + crashed(3)) == [], "the window already told of the crash")
+        precondition(run(good + crashed(1) + times(3, status("11:00")) + crashed(3)) == [.stopped, .stopped], "the next recording can be cut off too")
+        precondition(run(good + stopped + times(3, ["recording": false, "cut_off": NSNull()])) == [], "a normal stop says nothing")
+        m = Memory()
+        _ = due(&m, crashed(1)[0].s, trouble: false, open: false)
+        precondition(words(.stopped, m).title == "Recording stopped" && words(.stopped, m).text == Recorder.cutOff(["cut_off": cut]))
+        _ = due(&m, status("11:00").merging(["cut_off": cut]) { $1 }, trouble: false, open: false)
+        precondition(m.cut == nil && m.now == [], "it goes away when a recording starts")
         precondition(words(.quiet, Memory(quiet: 30)).text == "Nothing has been said for 30 minutes." && words(.notes, Memory(title: "Call")).text == "Call")
         precondition(usable(id: "x", path: "/Applications/Keepalong.app", args: ["Keepalong"]), "the app may show notices")
         precondition(!usable(id: nil, path: "/Applications/Keepalong.app", args: []) && !usable(id: "x", path: "/usr/local/bin", args: [])

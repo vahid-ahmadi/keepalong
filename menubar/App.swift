@@ -61,7 +61,8 @@ enum Brand {
         // Another app's menu does not take the focus, so also close on any click elsewhere.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.box.close() }
         Notify.start(recorder, show: { [weak self] in if let self, !self.box.isVisible { self.show() } },
-                     answered: { [weak self] in self?.greet = false })  // the click says what to open
+                     answered: { [weak self] in self?.greet = false },  // the click says what to open
+                     opening: { [weak self] in self?.greet == true })
         Task {
             guard await Installer.prepare() else { return NSApp.terminate(nil) }
             ready = true
@@ -256,6 +257,12 @@ enum Brand {
     shot("write-notes") { r in r.notesBy = "Claude Code"; r.hasNotes = false; r.askNotes = nil }
     shot("write-notes-pictures", dark: true) { r in r.notesBy = "Claude Code"; r.hasNotes = false; r.askNotes = nil; r.pictures = 3 }
     shot("quiet") { r in seminar(r); r.problems = ["Nothing has been said for 34 minutes, and Keepalong is still recording."] }
+    let cut = { (title: String, end: String) in Recorder.cutOff(["recording": false, "cut_off": ["meeting": "A", "title": title, "end": end]]) }
+    let ended = Recorder.stamp.string(from: .now).prefix(10) + "T10:42:10"
+    precondition(cut("Planning", String(ended)) == "“Planning” stopped at 10:42. Record again to go on.", "a recording that was cut off is told wrongly")
+    precondition(cut("", "") == "The recording stopped. Record again to go on." && cut("Planning", "2020-01-05T10:42:10")?.contains("10:42 on ") == true)
+    precondition(Recorder.cutOff(["recording": false]) == nil && Recorder.cutOff(nil) == nil, "nothing was cut off")
+    shot("cut-off") { r in r.problems = [cut("Talk: working from home", String(ended))!] }
     shot("calendar-ask") { r in r.calendar = nil }
     shot("icon-hidden") { r in r.iconHidden = true }
     Notify.check()

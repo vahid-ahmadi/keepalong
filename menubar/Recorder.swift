@@ -117,6 +117,15 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         return f
     }()
 
+    /// A crash ended the last recording, and it does not go on by itself. Said until the next one starts.
+    nonisolated static func cutOff(_ s: [String: Any]?) -> String? {
+        guard s?["recording"] as? Bool != true, let cut = s?["cut_off"] as? [String: Any] else { return nil }
+        let title = cut["title"] as? String ?? "", end = (cut["end"] as? String).flatMap { stamp.date(from: String($0.prefix(19))) }
+        let clock = end.map { String(stamp.string(from: $0).dropFirst(11).prefix(5)) }
+        let day = end.map { Calendar.current.isDateInToday($0) ? "" : " on \($0.formatted(.dateTime.day().month(.abbreviated)))" } ?? ""
+        return "\(title.isEmpty ? "The recording" : "“\(title)”") stopped\(clock.map { " at \($0)" } ?? "")\(day). Record again to go on."
+    }
+
     func refresh() async {
         let s = await call("/status")
         if s == nil, busy != nil { return }  // it is busy starting or stopping, not off
@@ -161,6 +170,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         if let error = screen?["error"] as? String { problems.append("Screen: \(error)") }
         if let error = film?["error"] as? String { problems.append("Video: \(error)") }
         if film?["protected"] as? Bool == true { problems.append("A paid streaming service is open. Its window and the sound the Mac plays are left out of the video.") }
+        if let cut = Self.cutOff(s) { problems.append(cut) }
         job = s?["job"] as? String
         if running, languages.isEmpty, let l = await call("/languages") {
             languages = l["languages"] as? [String: String] ?? [:]
