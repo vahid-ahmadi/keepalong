@@ -19,7 +19,7 @@ from test_spool import Real, Says, cfg, daemon, kill, left_behind, pending, said
 
 from keepalong import agents, conference, storage
 from keepalong.daemon import Daemon
-from keepalong.recorder import MeetingRouter, Recording
+from keepalong.recorder import CalledOff, MeetingRouter, Recording
 from keepalong.transcribe import Whisper
 
 
@@ -167,6 +167,15 @@ def test_stop_while_loading_ends_the_start(slow, monkeypatch):
     assert pending(d.cfg) == [] and not list(d.cfg.meetings.iterdir()) and not d.cfg.under_way.exists()
     loaded.touch()
     assert d.start("Call", ["mic"])["ok"] and d.stop(wait=True)["ok"]  # the next one is not ended
+
+
+def test_stopped_before_the_microphone_was_on_it_stays_off(slow):
+    d, loaded, on = slow
+    rec = Recording(d.cfg, d.whisper, MeetingRouter(storage.new_meeting(d.cfg.meetings, "Call")), ["mic"])
+    rec.called_off.set()
+    with pytest.raises(CalledOff):
+        rec.start()
+    assert not rec.threads and not on.exists()
 
 
 def test_an_error_after_the_microphone_is_on_keeps_nothing(slow, monkeypatch):

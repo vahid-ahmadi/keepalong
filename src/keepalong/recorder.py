@@ -306,7 +306,7 @@ class Recording:
         self.loading = threading.Thread(target=self._load, daemon=True)
         self.loading.start()
         self.loading.join(0.1)  # a model that is missing is known at once: then the microphone stays off
-        if not self.no_model:  # the first words are heard while the model loads, and written down after that
+        if not self.no_model and not self.called_off.is_set():  # the first words are heard while the model loads, and written down after that
             if self.cfg.spool and live:  # a file is still there after a crash
                 try:
                     self.spool = Spool.make(self.cfg.pending, folder=str(self.folder), context=self.router.context,
