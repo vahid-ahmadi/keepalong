@@ -56,8 +56,9 @@ KEEPALONG_SIGN="Developer ID Application: NAME (TEAMID)" KEEPALONG_NOTARY_PROFIL
 packaging/check.sh DIR/Keepalong.zip DIR/Keepalong.dmg
 ```
 
-A release on GitHub is signed when the repository has all five secrets. Before the first tag, try it with
-`gh workflow run release.yml`, which publishes nothing.
+A release on GitHub is signed when the repository has these secrets. Before the first tag, try it with
+`gh workflow run release.yml`, which publishes nothing. After the first signed release, set `gh variable set REQUIRE_SIGNING --body 1`:
+a release then fails if the secrets are missing.
 
 ```bash
 base64 -i certificate.p12 | gh secret set DEVELOPER_ID_P12
@@ -66,6 +67,8 @@ gh secret set NOTARY_KEY < AuthKey_XXXX.p8
 gh secret set NOTARY_KEY_ID
 gh secret set NOTARY_ISSUER
 ```
+
+The issuer belongs to a team key. With an individual App Store Connect key, leave out `--issuer` and `NOTARY_ISSUER`.
 
 `KEEPALONG_HARDENED=1` applies the same strict rules without a certificate; each pull request is tested that way. The first signed
 update replaces the recording helpers once, so macOS asks for their permissions again.

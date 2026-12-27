@@ -13,41 +13,32 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest -q
       - run: bash -n install.sh get.sh packaging/build.sh packaging/setup.sh packaging/check.sh packaging/sign.sh packaging/signed.sh
+      # The strict rules of a signed release, without a certificate: a right that is missing shows up here.
+      - run: packaging/build.sh "$RUNNER_TEMP/release" && mv "$RUNNER_TEMP"/release/Keepalong.zip "$RUNNER_TEMP"/release/Keepalong-hardened.zip
+        env:
+          KEEPALONG_HARDENED: "1"
       - run: packaging/build.sh "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@v4
         with:
           name: Keepalong
-          path: ${{ runner.temp }}/release/Keepalong.zip
-          retention-days: 7
-  # The strict rules of a signed release, without a certificate: a right that is missing shows up here.
-  hardened:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: packaging/build.sh "$RUNNER_TEMP/release"
-        env:
-          KEEPALONG_HARDENED: "1"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Keepalong-hardened
-          path: ${{ runner.temp }}/release/Keepalong.zip
+          path: ${{ runner.temp }}/release/*.zip
           retention-days: 7
   # The same finished apps on each macOS that GitHub has.
   runs-on-macos:
-    needs: [test, hardened]
+    needs: test
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, macos-26, xcode-27]  # the last one is macOS 27
-        app: [Keepalong, Keepalong-hardened]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ matrix.app }}
+          name: Keepalong
       - run: packaging/check.sh Keepalong.zip
+      - if: ${{ !cancelled() }}
+        run: packaging/check.sh Keepalong-hardened.zip
         env:
-          KEEPALONG_HARDENED: ${{ matrix.app == 'Keepalong-hardened' && '1' || '' }}
+          KEEPALONG_HARDENED: "1"

@@ -15,7 +15,10 @@ list() { # a file for two kinds of Mac gets a line for each kind too, which is n
 notarize() {
   local FILE="$1" SEND="$1" W ID STATUS KEY
   if [ -n "${KEEPALONG_NOTARY_PROFILE:-}" ]; then KEY=(--keychain-profile "$KEEPALONG_NOTARY_PROFILE")
-  else KEY=(--key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"); fi
+  else
+    KEY=(--key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID")
+    [ -z "${NOTARY_ISSUER:-}" ] || KEY+=(--issuer "$NOTARY_ISSUER")  # a team's key has one, a person's own key does not
+  fi
   W="$(mktemp -d)"
   if [ -d "$FILE" ]; then SEND="$W/app.zip"; ditto -ck --keepParent "$FILE" "$SEND"; fi
   echo "Apple is checking $(basename "$FILE")"

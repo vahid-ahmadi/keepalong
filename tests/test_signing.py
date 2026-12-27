@@ -148,9 +148,18 @@ def test_apples_answer_decides(app, fake, answer, good):
     assert any(c.startswith("notarytool log 7") for c in calls()) is bool(answer)
 
 
+@on_a_mac
+@pytest.mark.parametrize("issuer", ["", "u"])
+def test_only_a_team_key_has_an_issuer(app, fake, issuer):
+    calls = fake("xcrun", """[ "$2" != submit ] || echo '{"id": "7", "status": "Accepted"}'""")
+    r = run(PACKAGING / "sign.sh", "--notarize", app, NOTARY_KEY_PATH="k", NOTARY_KEY_ID="i", NOTARY_ISSUER=issuer, PATH=fake.path)
+    assert r.returncode == 0, r.stderr
+    assert all(("--issuer u" if issuer else "--key-id i") in c and ("--issuer" in c) is bool(issuer) for c in calls() if "notarytool" in c)
+
+
 def test_a_release_that_must_be_checked_does_not_start_without_the_keys(tmp_path, fake):
     fake("mkdir", "exit 9")  # the first thing a build does; if this breaks, the test should not build the app
-    for env in ({}, {"KEEPALONG_SIGN": "A"}, {"KEEPALONG_SIGN": "A", "NOTARY_KEY_PATH": "k", "NOTARY_KEY_ID": "i"}):
+    for env in ({}, {"KEEPALONG_SIGN": "A"}, {"KEEPALONG_SIGN": "A", "NOTARY_KEY_PATH": "k", "NOTARY_ISSUER": "u"}):
         r = run(PACKAGING / "build.sh", tmp_path / "out", KEEPALONG_REQUIRE_NOTARY="1", PATH=fake.path, **env)
         assert r.returncode == 1 and "missing" in r.stderr
 
@@ -165,6 +174,8 @@ def test_a_pull_request_cannot_reach_the_keys():
             on = text.split("\non:\n")[1].split("\npermissions:")[0]
             assert re.findall(r"^  (\w+):", on, re.M) == ["push", "workflow_dispatch"] and 'tags: ["v*"]' in on and "branches" not in on
             uses = re.findall(r"uses: (\S+)", text)
+            # Nothing is compiled for the first time beside the certificate.
+            assert text.index("packaging/build.sh") < text.index("secrets.")
             assert uses and all(re.search(r"@[0-9a-f]{40}$", u) for u in uses)
         else:
             assert "secrets" not in text, file.name

@@ -21,6 +21,8 @@ jobs:
       - if: github.event_name == 'push'
         run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)" = "$GITHUB_REF_NAME"
       - run: uv run pytest -q
+      # Before the certificate is here: other people's code is fetched and compiled now, and the signed build reuses it.
+      - run: packaging/build.sh "$RUNNER_TEMP/release"
       - name: Get the certificate ready
         id: sign
         env:
@@ -29,12 +31,14 @@ jobs:
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          REQUIRE_SIGNING: ${{ vars.REQUIRE_SIGNING }}
         run: |
           if [ -z "$P12$P12_PASSWORD$NOTARY_KEY$NOTARY_KEY_ID$NOTARY_ISSUER" ]; then
+            [ "$REQUIRE_SIGNING" != 1 ] || { echo "::error::REQUIRE_SIGNING is 1, but the signing secrets are missing."; exit 1; }
             echo "::notice::No certificate, so this build is not signed and macOS will warn people who download it."
             exit 0
           fi
-          for V in P12 P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER; do
+          for V in P12 P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID; do
             [ -n "${!V}" ] || { echo "::error::Some signing secrets are set, but not the one for $V."; exit 1; }
           done
           umask 077
@@ -45,7 +49,7 @@ jobs:
           security create-keychain -p "$PASSWORD" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/certificate.p12" -f pkcs12 -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/certificate.p12" -f pkcs12 -k "$KEYCHAIN" -P "$P12_PASSWORD" -x -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/certificate.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$PASSWORD" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN" "$HOME/Library/Keychains/login.keychain-db"
@@ -53,11 +57,12 @@ jobs:
           IDENTITY="$(sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p' <<< "$FOUND" | head -1)"
           [ -n "$IDENTITY" ] || { echo "::error::DEVELOPER_ID_P12 holds no valid Developer ID Application certificate."; exit 1; }
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
-      - run: packaging/build.sh "$RUNNER_TEMP/release"
+      - if: steps.sign.outputs.identity
+        run: packaging/build.sh "$RUNNER_TEMP/release"
         env:
           KEEPALONG_SIGN: ${{ steps.sign.outputs.identity }}
-          KEEPALONG_REQUIRE_NOTARY: ${{ steps.sign.outputs.identity && '1' }}
-          NOTARY_KEY_PATH: ${{ steps.sign.outputs.identity && format('{0}/notary.p8', runner.temp) }}
+          KEEPALONG_REQUIRE_NOTARY: "1"
+          NOTARY_KEY_PATH: ${{ runner.temp }}/notary.p8
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
       - name: Remove the certificate
