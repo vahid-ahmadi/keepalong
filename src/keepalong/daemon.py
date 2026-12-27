@@ -237,6 +237,8 @@ class Daemon:
             same = [c for c in conference.all_conferences(self.cfg) if c.root == folder or c.name == known["conference"]]
             if same:
                 return ConferenceRouter(min(same, key=lambda c: c.root != folder))
+            if folder.is_dir():
+                raise ValueError(f"the conference {folder} cannot be read now")  # not gone: the sound is kept until it can
         elif folder.is_dir() and storage.read_meta(folder).get("start") in (known["start"], None):
             return MeetingRouter(folder)
         elif known["start"]:  # renamed since

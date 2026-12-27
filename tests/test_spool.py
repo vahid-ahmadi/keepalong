@@ -822,3 +822,15 @@ def test_sound_is_not_skipped_because_another_program_was_just_starting(cfg):
     s.close()
     Spool(s.folder).close()
     os.close(copy)
+
+
+def test_the_sound_of_a_conference_that_cannot_be_read_now_is_kept(cfg, monkeypatch):
+    c = conference.create(cfg, "Workshop", NOW.date().isoformat())
+    r = ConferenceRouter(c)
+    left_behind(cfg, r, [(at(4), "Mic", "Rents rose in the north.")])
+    with monkeypatch.context() as m:
+        m.setattr(conference, "all_conferences", lambda *_: [])  # as when its file is damaged
+        daemon(cfg)._write_leftovers()
+    assert any(p.endswith(".pcm") for p in pending(cfg)) and "Rents" not in r.text(NOW)
+    daemon(cfg)._write_leftovers()
+    assert "[10:00:04] Mic: Rents rose in the north." in r.text(NOW) and pending(cfg) == []
