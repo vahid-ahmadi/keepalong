@@ -350,18 +350,6 @@ class Conference:
         d.mkdir(parents=True, exist_ok=True)
         return d / "full-transcript.txt"
 
-    def unfinished(self) -> datetime | None:
-        """When the last line was said, if the last recording of today, or since yesterday, was never stopped."""
-        open_, last = False, None
-        for ago in (1, 0):
-            day = (date.today() - timedelta(days=ago)).isoformat()
-            log = self.day_dir(day) / "full-transcript.txt"
-            for line in log.read_text().splitlines() if log.exists() else []:
-                if line.startswith(("=== Started ", "=== Stopped ")):
-                    open_ = line.startswith("=== Started ")
-                last = line_time(line, day) or last
-        return last if open_ else None
-
     def ensure_raw_log(self, day: str) -> bool:
         """For a day recorded before keepalong (an adopted folder), build the raw log once
         from the talk transcripts, so boundaries can be refiled. Returns True if a log exists."""

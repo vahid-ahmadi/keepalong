@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import traceback
+from contextlib import suppress
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -31,7 +32,8 @@ from .transcribe import RATE, Segmenter
 
 TOKEN_FILE = SUPPORT / "token"
 AUDIO = re.compile(r"audio-(mic|system|device)(-\d{4}-\d\d-\d\d-\d{6})?\.wav")  # as recorder._audio names them
-CUT_OFF = timedelta(minutes=15)  # a recording that broke off longer ago than this is no news
+BEAT = 30  # seconds between two signs of life while recording
+NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
 LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
 SAVED_AUDIO = "Saved audio of "  # and one it does not show
 KEEP_DAYS = 7  # sound that could not be written down is deleted after this long
@@ -57,7 +59,6 @@ class Daemon:
         self.whisper = engines.make(cfg, self.whisper_log)
         self.rec: Recording | None = None
         self.lock = threading.RLock()
-        self.cut_off: tuple[Path, str, str] | None = None  # (folder, title of a talk, end) of what a crash just broke off
         self.jobs: dict[str, str] = {}  # background jobs: target -> state
         self.finishing: list[threading.Thread] = []  # recordings still being transcribed and filed
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
@@ -74,13 +75,8 @@ class Daemon:
     def _recover(self):
         """Close recordings that a crash or a power cut left open, and write down the sound they left."""
         wavs = []  # listed now, before a new recording can start one of its own
-        cut = []
+        broken_off = self._broken_off()
         for c in conference.all_conferences(self.cfg):
-            try:
-                if last := c.unfinished():
-                    cut.append((last, c.route(last), (c.current_talk(last) or {}).get("title") or c.name))
-            except (OSError, ValueError, KeyError) as e:
-                log(f"could not look at {c.root}: {e}")
             wavs += [p for p in c.root.glob("audio-*.wav") if (m := AUDIO.fullmatch(p.name)) and m[2]]
         for folder in storage.meetings(self.cfg.meetings)[:20]:
             meta = storage.read_meta(folder)
@@ -91,19 +87,24 @@ class Daemon:
                 last = datetime.fromtimestamp((folder / "transcript.txt").stat().st_mtime)
                 storage.update_meta(folder, end=last.isoformat(timespec="seconds"), interrupted=True)
                 log(f"closed {folder.name}, which was interrupted")
-                cut.append((last, folder, ""))
             except OSError as e:
                 log(f"could not close {folder.name}: {e}")
-        last, folder, title = max(cut, default=(datetime.min, None, ""))
-        if datetime.now() - last < CUT_OFF:
-            self.cut_off = folder, title, last.isoformat(timespec="seconds")
 
         def run():
             self._shrink_audio(wavs)
+            self._write_leftovers()
+            if broken_off:
+                self._late_notes(broken_off[0])
             while True:
-                self._write_leftovers()
                 time.sleep(3600)  # for what could not be written yet: no speech model, a drive that is away
+                self._write_leftovers()
         threading.Thread(target=run, daemon=True).start()
+
+    def _late_notes(self, folder: Path):
+        """The notes that a recording would have got when it stopped. Conferences get theirs from the scheduler."""
+        if storage.read_meta(folder).get("context") == "meeting" and providers.automatic(self.cfg) and agents.spoken(folder) \
+                and not storage.notes_path(folder).exists():
+            self._meeting_notes(folder)
 
     def _shrink_audio(self, wavs: list[Path]):
         """Saved audio that a crash left is made as small as after a normal stop."""
@@ -178,7 +179,6 @@ class Daemon:
                 rec.whisper.ensure(language)
                 dates = {p: p.stat() for p in router.folder.rglob("transcript.txt")}
                 rec.catch_up(f)
-                self._later_end(router)
                 for p, s in dates.items():  # the newest transcript is the latest recording, and this one is not
                     os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
         finally:
@@ -186,21 +186,48 @@ class Daemon:
             if rec.recovered:
                 log(f"wrote down {rec.recovered} more lines of {router.folder.name}")
 
-    def _later_end(self, router):
-        """A conference has no end of its own on the disk, so what is said about it follows its lines."""
-        if isinstance(router, ConferenceRouter) and (last := router.conf.unfinished()):
-            with self.lock:
-                if self.cut_off and router.folder in self.cut_off[0].parents:
-                    self.cut_off = *self.cut_off[:2], last.isoformat(timespec="seconds")
+    def _keep_mark(self, rec: Recording):
+        """Say on the disk that something is recorded, and until when, for the case that this recorder dies."""
+        p = self.cfg.under_way
+        try:
+            p.unlink(missing_ok=True)
+            p.touch(0o600)
+            p.write_text(json.dumps({"folder": str(rec.folder), "title": rec.router.info(self.cfg.meetings)["title"],
+                                     "start": rec.started.isoformat(timespec="seconds")}))
+        except OSError as e:
+            log(f"a crash would not be told: {e}")
+
+        def run():
+            while True:
+                time.sleep(BEAT)
+                with self.lock:
+                    if self.rec is not rec:
+                        return
+                    with suppress(OSError):
+                        os.utime(p)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _broken_off(self) -> tuple[Path, str, datetime] | None:
+        """(folder, title, end) of the recording during which the last recorder died, until the next one starts."""
+        if self.rec or not self.cfg.under_way.exists():
+            return None
+        try:
+            end = datetime.fromtimestamp(self.cfg.under_way.stat().st_mtime)
+            known = json.loads(self.cfg.under_way.read_text())
+            folder, title = Path(known["folder"]), known["title"]
+            if datetime.now() - end > NEWS or not folder.is_dir():
+                return None
+            if (folder / "conference.json").exists():
+                c = conference.Conference(folder)
+                folder, title = c.route(end), (c.current_talk(end) or {}).get("title") or c.name
+            return folder, title or folder.name, end
+        except Exception:  # a damaged file is no reason to fail. The window asks all the time, so no line in the log
+            return None
 
     def _cut_off(self) -> dict | None:
-        """The recording that a crash just broke off, until the next one starts."""
-        folder, title, end = self.cut_off or (None, "", "")
-        if not folder or not folder.is_dir():
-            return None
-        meta = storage.read_meta(folder)
-        return {"meeting": storage.ident(self.cfg.meetings, folder), "title": title or meta.get("title") or folder.name,
-                "end": max(end, meta.get("end") or "")}
+        folder, title, end = self._broken_off() or (None, "", None)
+        return folder and {"meeting": storage.ident(self.cfg.meetings, folder), "title": title,
+                           "end": end.isoformat(timespec="seconds")}
 
     def _router_of(self, known: dict):
         """Where the lines of an interrupted recording go. None: it was deleted."""
@@ -606,7 +633,8 @@ class Daemon:
                     rec.stop()
                 return {"ok": False, "error": f"The recording could not start: {e}. Run keepalong doctor in Terminal to "
                                               "see what is missing."}
-            self.rec, self.cut_off = rec, None
+            self.rec = rec
+            self._keep_mark(rec)
             log(f"recording ({router.context}) -> {router.folder}")
             return {"ok": True, **rec.status()}
 
@@ -614,6 +642,9 @@ class Daemon:
         """Stop capture now; finishing queued audio and notes run in the background."""
         with self.lock:
             rec, self.rec = self.rec, None
+            if rec:  # whatever happens from here on, the recording did not break off
+                with suppress(OSError):
+                    self.cfg.under_way.unlink()
         if not rec:
             return {"ok": False, "error": "Not recording."}
         want = do_summary if do_summary is not None else providers.automatic(self.cfg)
@@ -943,7 +974,10 @@ def serve(cfg: Config | None = None):
             pass
 
     srv = Server(("127.0.0.1", cfg.daemon_port), Handler)
-    d._recover()  # only now: the port is ours, so no other recorder is running
+    try:
+        d._recover()  # only now: the port is ours, so no other recorder is running
+    except Exception:  # nothing left behind may keep the next recording from starting
+        log(traceback.format_exc())
 
     # launchd stops us with SIGTERM: finish the recording cleanly.
     def on_term(*_):

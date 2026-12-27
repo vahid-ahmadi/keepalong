@@ -42,6 +42,13 @@ class Says:
         return pcm.decode().strip(), "en", True
 
 
+def only_stand_ins(*programs):
+    """Never the real microphone or screen: a script begins with #!, the real ones do not."""
+    for p in programs:
+        with open(p, "rb") as f:
+            assert f.read(2) == b"#!", f"{p} is not a stand-in"
+
+
 class Crash(BaseException):
     """The process ends here."""
 
@@ -59,7 +66,12 @@ def cfg(tmp_path, monkeypatch):
     mic = tmp_path / "capture"  # two seconds of loud noise, then silence until it is stopped
     mic.write_text("#!/bin/sh\nhead -c 64000 /dev/urandom\nexec sleep 30\n")
     mic.chmod(0o755)
-    return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/false", capture_bin=str(mic), language="en",
+    screen = tmp_path / "screen"
+    screen.write_text("#!/bin/sh\nexit 1\n")
+    screen.chmod(0o755)
+    real = Recording.start
+    monkeypatch.setattr(Recording, "start", lambda self: (only_stand_ins(self.cfg.capture_bin, self.cfg.screen_bin), real(self))[1])
+    return Config(meetings_dir=str(tmp_path / "m"), screen_bin=str(screen), capture_bin=str(mic), language="en",
                   asks_first=True, max_utterance_s=0.6, auto_summarize=False, summary={"provider": "none"})
 
 
@@ -482,72 +494,95 @@ def test_the_sound_of_a_recorder_that_lives_is_not_touched(cfg):
 
 # ------------------------------------------------------------------ what the window says
 
-def ago(minutes):
-    return (datetime.now() - timedelta(minutes=minutes)).replace(microsecond=0)
+def died(cfg, folder, title="Budget", hours=0.0):
+    """What a recorder that was killed leaves: the file that it kept alive."""
+    cfg.under_way.parent.mkdir(exist_ok=True)
+    cfg.under_way.write_text(json.dumps({"folder": str(folder), "title": title, "start": NOW.isoformat()}))
+    os.utime(cfg.under_way, (time.time() - hours * 3600,) * 2)
 
 
-def broken_off(cfg, title, minutes):
-    folder = storage.new_meeting(cfg.meetings, title)
-    (folder / "transcript.txt").write_text("[10:00:00] Mic: Hello there.\n")
-    os.utime(folder / "transcript.txt", (ago(minutes).timestamp(),) * 2)
-    return folder
-
-
-def test_a_recording_that_just_broke_off_is_said_until_the_next_one(cfg):
-    assert daemon(cfg).status()["cut_off"] is None
-    broken_off(cfg, "Older", 9)
-    folder = broken_off(cfg, "Budget", 3)
-    end = datetime.fromtimestamp((folder / "transcript.txt").stat().st_mtime).isoformat()
-    left_behind(cfg, MeetingRouter(folder), [(ago(2), "Mic", "Rents rose.")])
+def test_what_broke_off_is_said_until_something_is_recorded(cfg):
+    folder = meeting(cfg).folder
+    os.utime(folder / "transcript.txt", (1, 1))  # nobody had said a word for long
+    died(cfg, folder, hours=11.9)
+    end = datetime.fromtimestamp(cfg.under_way.stat().st_mtime).isoformat(timespec="seconds")
     d = daemon(cfg)
-    d._each_spool = lambda do: None
     d._recover()
     assert d.status()["cut_off"] == {"meeting": folder.name, "title": "Budget", "end": end}
-    del d._each_spool
-    d._write_leftovers()
-    assert d.status()["cut_off"]["end"] == storage.read_meta(folder)["end"] > end  # its last line came later
     good, d.whisper.ensure = d.whisper.ensure, lambda *a: 1 / 0
     assert not d.start("Call", ["mic"])["ok"] and d.status()["cut_off"]  # nothing started
     d.whisper.ensure = good
     d.whisper.identify = lambda *a: ("", "en", True)
     assert d.start("Call", ["mic"])["ok"] and d.status()["cut_off"] is None
+    assert cfg.under_way.stat().st_mode & 0o777 == 0o600
     d.stop(wait=True)
-    assert d.status()["cut_off"] is None
+    assert d.status()["cut_off"] is None and not cfg.under_way.exists()
 
 
-def test_an_old_or_deleted_or_finished_recording_is_not_said(cfg):
-    broken_off(cfg, "Old", 16)
-    storage.update_meta(broken_off(cfg, "Finished", 1), end=ago(1).isoformat())
-    d = daemon(cfg)
-    d._recover()
-    assert d.status()["cut_off"] is None
-    folder = broken_off(cfg, "Budget", 14)
-    d = daemon(cfg)
-    d._recover()
-    assert d.status()["cut_off"]["title"] == "Budget"
+def test_what_is_old_or_deleted_or_damaged_is_not_said(cfg):
+    folder = meeting(cfg).folder
+    died(cfg, folder, hours=12.1)
+    assert daemon(cfg).status()["cut_off"] is None
+    died(cfg, folder)
+    assert daemon(cfg).status()["cut_off"]
     shutil.rmtree(folder)
-    assert d.status()["cut_off"] is None
+    assert daemon(cfg).status()["cut_off"] is None
+    c = conference.create(cfg, "Workshop", NOW.date().isoformat())
+    died(cfg, c.root)
+    assert daemon(cfg).status()["cut_off"]["title"] == "Workshop"
+    for schedule in ("{", "[1]", '[{"start": "x"}]'):
+        c.sched_file.write_text(schedule)
+        d = daemon(cfg)
+        d._recover()
+        assert d.status()["cut_off"] is None
+    for text in ("", "{", "[]", "{}", '{"folder": 1, "title": 2}'):
+        cfg.under_way.write_text(text)
+        d = daemon(cfg)
+        d._recover()
+        assert d.status()["cut_off"] is None
 
 
-def test_a_conference_that_just_broke_off_is_said(cfg):
-    c = conference.create(cfg, "Workshop", ago(5).date().isoformat())
-    r = ConferenceRouter(c)
-    r.write(ago(5), f"=== Started (Mic) {ago(5):%Y-%m-%d %H:%M:%S} ===\n")
-    r.write(ago(4), f"[{ago(4):%H:%M:%S}] Mic: Cards hold the pattern.\n")
+def test_the_file_is_kept_alive_and_gone_before_the_backlog_is_written(cfg, monkeypatch):
+    monkeypatch.setattr("keepalong.daemon.BEAT", 0.05)
     d = daemon(cfg)
-    d._recover()
-    said = d.status()["cut_off"]
-    assert (said["meeting"], said["title"]) == (f"{c.root.name}/{conference.BREAKS}", "Workshop")
-    assert abs(datetime.fromisoformat(said["end"]) - ago(4)) < timedelta(seconds=20)
-    left_behind(cfg, r, [(ago(3), "Mic", "Any weaver can change them.")])
-    d._write_leftovers()
-    assert abs(datetime.fromisoformat(d.status()["cut_off"]["end"]) - ago(3)) < timedelta(seconds=20)
-    r.write(ago(2), f"=== Stopped {ago(2):%Y-%m-%d %H:%M:%S} ===\n")
+    stopping = []
+    d.whisper.identify = lambda *a: (time.sleep(0.05), stopping.append(cfg.under_way.exists()) if not d.rec else None, ("", "en", True))[-1]
+    assert d.start("Call", ["mic"])["ok"]
+    os.utime(cfg.under_way, (1, 1))
+    wait(lambda: cfg.under_way.stat().st_mtime > time.time() - 5)
+    wait(lambda: d.rec.jobs.qsize())
+    d.stop(wait=True)
+    time.sleep(0.2)
+    assert stopping and not any(stopping) and not cfg.under_way.exists()
+
+
+def test_a_file_that_cannot_be_written_does_not_stop_a_recording(cfg):
+    cfg.under_way.mkdir(parents=True)
     d = daemon(cfg)
+    d.whisper.identify = lambda *a: ("", "en", True)
+    assert d.start("Call", ["mic"])["ok"] and d.stop(wait=True)["ok"]
+
+
+@pytest.mark.parametrize("auto, notes, asked", [(True, False, 1), (None, False, 0), (False, False, 0), (True, True, 0)])
+def test_a_recording_that_broke_off_gets_the_notes_it_would_have_got(cfg, monkeypatch, auto, notes, asked):
+    r, later, sent = meeting(cfg), meeting(cfg), []
+    monkeypatch.setattr(providers, "complete", lambda cfg, prompt, **k: sent.append(prompt) or "## Summary\nRents rose.\n")
+    cfg.auto_summarize, cfg.summary = auto, {"provider": "anthropic"}
+    left_behind(cfg, r, [(at(4), "Mic", "Rents rose in the north.")])
+    if notes:
+        (r.folder / "notes.md").write_text("Mine.")
+    died(cfg, r.folder)
+    d = daemon(cfg)
+    d._shrink_audio = lambda wavs: None
+    done = []
+    real = d._late_notes
+    d._late_notes = lambda folder: (real(folder), done.append(folder))
     d._recover()
-    assert d.status()["cut_off"] is None
-    c.sched_file.write_text("{")  # a damaged one does not keep the recorder from starting
-    daemon(cfg)._recover()
+    wait(lambda: done)
+    assert len(sent) == asked and all("Rents rose in the north." in p for p in sent)  # with its last sentence
+    assert (r.folder / "notes.md").exists() == bool(asked or notes) and not (later.folder / "notes.md").exists()
+    if notes:
+        assert (r.folder / "notes.md").read_text() == "Mine."
 
 
 def test_work_after_a_crash_is_said_in_plain_words_and_holds_up_an_update(cfg, monkeypatch):
@@ -624,82 +659,145 @@ time.sleep(60)
 """
 
 
-@pytest.mark.parametrize("how", [signal.SIGKILL, signal.SIGTERM])
-def test_a_recorder_that_is_killed_writes_the_rest_down_when_it_starts_again(tmp_path, how):
-    home, support = tmp_path / "h", tmp_path / "h/s"
-    support.mkdir(parents=True)
-    for name, code in (("speech", HEAR), ("capture", SPEAK)):
-        (home / name).write_text(f"#!{sys.executable}\n{code}")
-        (home / name).chmod(0o755)
-    (home / "slow").touch()
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    (support / "config.json").write_text(json.dumps({
-        "engine": "apple", "speech_bin": str(home / "speech"), "capture_bin": str(home / "capture"), "screen_bin": "/usr/bin/false",
-        "language": "en", "asks_first": True, "auto_summarize": False, "summary": {"provider": "none"}}))
-    env = {**os.environ, "HOME": str(home), "KEEPALONG_HOME": str(support), "KEEPALONG_MEETINGS": str(home / "m"),
-           "KEEPALONG_PORT": str(port), "KEEPALONG_NO_SERVICE": "1"}
-    started = []
+class Real:
+    """A recorder of its own, as a process, with scripts for the microphone, the screen and the speech program."""
 
-    def run():
-        with (home / "log").open("ab") as log:
-            started.append(subprocess.Popen([sys.executable, "-m", "keepalong.daemon"], env=env, stdout=log, stderr=log,
-                                            start_new_session=True))
-        return started[-1]
+    def __init__(self, home):
+        self.home, self.support, self.started = home, home / "s", []
+        self.support.mkdir(parents=True)
+        for name, code in (("speech", HEAR), ("capture", SPEAK), ("screen", "raise SystemExit(1)")):
+            (home / name).write_text(f"#!{sys.executable}\n{code}")
+            (home / name).chmod(0o755)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        (self.support / "config.json").write_text(json.dumps({
+            "engine": "apple", **{f"{name}_bin": str(home / name) for name in ("speech", "capture", "screen")},
+            "language": "en", "asks_first": True, "auto_summarize": False, "summary": {"provider": "none"}}))
 
-    def call(path, body=None):
-        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", None if body is None else json.dumps(body).encode(),
-                                     {"X-Token": (support / "token").read_text().strip()})
-        return json.load(urllib.request.urlopen(req, timeout=20))
+    def run(self):
+        env = {**os.environ, "HOME": str(self.home), "KEEPALONG_HOME": str(self.support), "KEEPALONG_NO_SERVICE": "1",
+               "KEEPALONG_MEETINGS": str(self.home / "m"), "KEEPALONG_PORT": str(self.port)}
+        with (self.home / "log").open("ab") as log:
+            self.started.append(subprocess.Popen([sys.executable, "-m", "keepalong.daemon"], env=env, stdout=log, stderr=log,
+                                                 start_new_session=True))
+        return self.started[-1]
 
-    def up():
-        try:
-            return call("/status")["meetings_dir"]
-        except OSError:
-            return False
+    def up(self):
+        p = self.run()
 
-    def waiting():
-        return sorted((support / "pending").rglob("*.pcm"))
-
-    def said(folder):
-        return [l for l in storage.lines(folder) if l.startswith("[")]
-
-    try:
-        first = run()
-        wait(up)
-        folder = storage.Path(call("/start", {"title": "Call", "sources": ["mic"]})["path"])
-        wait(lambda: len(waiting()) >= 4 and said(folder))
-        second = run()  # by accident, while the first is at work
-        assert second.wait(20) != 0 and len(waiting()) >= 4 and len(said(folder)) == 1
-        if how == signal.SIGTERM:  # an update, or logging out: launchd waits only so long
-            first.send_signal(how)
-            time.sleep(0.5)
-        first.kill()
-        first.wait()
-        left = [Spool.about(p) for p in waiting()]
-        assert len(said(folder)) == 1 and len(left) >= 4
-        (home / "slow").unlink()
-        run()
-        wait(lambda: not waiting())
-        wait(lambda: not list((support / "pending").iterdir()))
-        lines = said(folder)
-        assert [re.search(r"sentence (\d+)", l)[1] for l in lines] == [str(n + 1) for n in range(len(left) + 1)]
-        assert [l[1:9] for l in lines[1:]] == [f"{when:%H:%M:%S}" for when, _ in left]
-        meta = storage.read_meta(folder)
-        assert meta["interrupted"] and call("/status")["job"] is None
-        assert call("/status")["cut_off"] == {"meeting": folder.name, "title": "Call", "end": meta["end"]}
-        assert sorted(p.name for p in folder.iterdir()) == ["meta.json", "transcript.txt"]
-    except BaseException:
-        print((home / "log").read_text())
-        raise
-    finally:
-        for p in started:
+        def answers():
             try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-            p.wait()
+                return self.call("/status")
+            except OSError:
+                assert p.poll() is None
+        wait(answers, 60)
+        return p
+
+    def call(self, path, body=None):
+        if path == "/start":
+            used = json.loads((self.support / "config.json").read_text())
+            only_stand_ins(used["capture_bin"], used["screen_bin"])
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", None if body is None else json.dumps(body).encode(),
+                                     {"X-Token": (self.support / "token").read_text().strip()})
+        return json.load(urllib.request.urlopen(req, timeout=60))
+
+    def record(self, **body):
+        r = self.call("/start", {"title": "Call", "sources": ["mic"], **body})
+        assert r["ok"], r
+        return storage.Path(r["path"])
+
+    def cut_off(self):
+        return self.call("/status")["cut_off"]
+
+    def waiting(self):
+        return sorted((self.support / "pending").rglob("*.pcm"))
+
+
+def kill(p):
+    p.kill()
+    p.wait()
+
+
+@pytest.fixture
+def real(tmp_path):
+    r = Real(tmp_path / "h")
+    yield r
+    print((r.home / "log").read_text())
+    for p in r.started:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        p.wait()
+
+
+def said(folder):
+    return [l for l in storage.lines(folder) if l.startswith("[")]
+
+
+@pytest.mark.parametrize("how", ["killed", "a Mac that restarts", "stopped"])
+def test_a_recorder_that_is_killed_writes_the_rest_down_when_it_starts_again(real, how):
+    (real.home / "slow").touch()
+    first = real.up()
+    folder = real.record()
+    wait(lambda: len(real.waiting()) >= 4 and said(folder), 60)
+    second = real.run()  # by accident, while the first is at work
+    assert second.wait(60) != 0 and len(real.waiting()) >= 4 and len(said(folder)) == 1
+    if how == "stopped":
+        assert real.call("/stop", {})["ok"]
+    elif how != "killed":  # also an update, or logging out: launchd waits only so long
+        first.send_signal(signal.SIGTERM)
+        wait(lambda: not (real.support / "recording.json").exists())
+    time.sleep(0.5)
+    kill(first)
+    left = [Spool.about(p) for p in real.waiting()]
+    assert len(said(folder)) == 1 and len(left) >= 4
+    (real.home / "slow").unlink()
+    real.up()
+    wait(lambda: not real.waiting(), 60)
+    wait(lambda: not list((real.support / "pending").iterdir()))
+    lines = said(folder)
+    assert [re.search(r"sentence (\d+)", l)[1] for l in lines] == [str(n + 1) for n in range(len(left) + 1)]
+    assert [l[1:9] for l in lines[1:]] == [f"{when:%H:%M:%S}" for when, _ in left]
+    assert storage.read_meta(folder)["interrupted"]
+    wait(lambda: real.call("/status")["job"] is None)
+    assert bool(real.cut_off()) == (how == "killed")  # the others were asked to stop, and only had not finished
+    assert sorted(p.name for p in folder.iterdir()) == ["meta.json", "transcript.txt"]
+
+
+@pytest.mark.parametrize("context", ["meeting", "conference"])
+def test_what_broke_off_is_said_after_each_restart_until_the_next_recording(real, context):
+    body = {}
+    p = real.up()
+    if context == "conference":
+        root = real.home / "m/Workshop"
+        root.mkdir(parents=True)
+        (root / "conference.json").write_text(json.dumps({"name": "Workshop", "start_date": "2026-01-05"}))
+        (root / conference.BREAKS).mkdir()
+        body = {"context": "conference", "conference": "Workshop"}
+    folder = real.record(**body)
+    kill(p)
+    for log in folder.rglob("*transcript.txt"):
+        os.utime(log, (time.time() - 1200,) * 2)  # nobody had said a word for 20 minutes
+    p = real.up()
+    first = real.cut_off()
+    where = ("Call", folder.name) if context == "meeting" else ("Workshop", f"Workshop/{conference.BREAKS}")
+    assert (first["title"], first["meeting"]) == where
+    assert datetime.now() - datetime.fromisoformat(first["end"]) < timedelta(minutes=5)
+    kill(p)
+    p = real.up()
+    assert real.cut_off() == first
+    p.terminate()  # an update
+    p.wait()
+    p = real.up()
+    assert real.cut_off() == first
+    real.record(**body)
+    assert real.cut_off() is None
+    real.call("/stop", {"wait": True})
+    kill(p)
+    real.up()
+    assert real.cut_off() is None
 
 
 def test_a_morning_file_added_to_an_afternoon_goes_first():

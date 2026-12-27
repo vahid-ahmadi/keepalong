@@ -10,7 +10,6 @@ from pathlib import Path
 APP = "keepalong"
 SUPPORT = Path(os.environ.get("KEEPALONG_HOME", Path.home() / "Library/Application Support" / APP))
 CONFIG_FILE = SUPPORT / "config.json"
-STATE_FILE = SUPPORT / "state.json"  # what the daemon is doing right now
 LOG_DIR = Path.home() / "Library/Logs" / APP
 
 
@@ -86,6 +85,11 @@ class Config:
     @property
     def whisper_socket(self) -> Path:
         return SUPPORT / "whisper.sock"
+
+    @property
+    def under_way(self) -> Path:
+        """What is being recorded. Still there at the start: the last recorder died while it recorded."""
+        return SUPPORT / "recording.json"
 
     @property
     def pending(self) -> Path:
