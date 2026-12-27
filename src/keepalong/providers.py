@@ -28,6 +28,7 @@ import subprocess
 import tempfile
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .config import SUPPORT, Config
 
@@ -161,5 +162,8 @@ def complete_json(cfg: Config, prompt: str, timeout: int = 300):
 def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", **headers}, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    # A model on this Mac is reached directly; the cloud goes through the proxy, if there is one.
+    local = urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
+    opener = urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if local else []))
+    with opener.open(req, timeout=timeout) as r:
         return json.loads(r.read())
