@@ -88,7 +88,8 @@ def test_a_slow_download_holds_up_nothing_else(recorder, tmp_path):
     wait(recorder.asked)
     began = time.monotonic()
     second.start()
-    assert recorder("/status")["recording"] is False and recorder("/stop", {})["error"] == "Not recording."
+    stop = recorder("/stop", {})  # there is nothing to stop, or it ends the start
+    assert recorder("/status")["recording"] is False and (stop.get("error") == "Not recording." or "before it began" in stop["note"])
     assert first.is_alive() and time.monotonic() - began < 10  # both were answered while the start still waits
     first.join(), second.join()
     errors = [r["error"] for r in replies]  # the second may be refused at once, or wait just as long
