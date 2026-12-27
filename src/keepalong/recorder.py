@@ -10,6 +10,7 @@ import os
 import queue
 import select
 import shutil
+import struct
 import subprocess
 import threading
 import time
@@ -21,7 +22,7 @@ from urllib.parse import quote, unquote
 
 from . import languages, storage
 from .config import SUPPORT, Config
-from .transcribe import FRAME, RATE, SENTENCE_END, Cleaner, Segmenter, Whisper
+from .transcribe import FRAME, RATE, SENTENCE_END, Cleaner, Segmenter, Whisper, to_wav
 
 PROBE_S = (2.5, 5.0, 9.0)  # until the language is known, listen in on a long utterance after this much speech
 MAC_LANGUAGES = languages.of_this_mac()
@@ -32,6 +33,32 @@ LOW_DISK = 500_000_000
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
 PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
 CORRECT_S = 120  # lines this recent are rewritten if they turn out to be in another language
+
+
+def mend(wav: Path):
+    """Make a sound file that a crash left open whole again: its first 44 bytes say how long it is."""
+    size = wav.stat().st_size
+    if size <= 44:  # nothing was recorded yet
+        return wav.unlink()
+    head = bytearray(to_wav(b""))
+    struct.pack_into("<I", head, 4, size - 8)
+    struct.pack_into("<I", head, 40, (size - 44) // 2 * 2)
+    with wav.open("r+b") as f:
+        f.write(head)
+
+
+def shrink(wav: Path, log=print):
+    """Keep a sound file as M4A: about an eighth of the size."""
+    if not wav.exists():
+        return
+    small = wav.with_suffix(".m4a")
+    r = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "32000", str(wav), str(small)],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and small.exists() and small.stat().st_size:
+        wav.unlink()
+    else:
+        small.unlink(missing_ok=True)
+        log(f"[audio] kept {wav.name}: {r.stderr.strip()}")
 
 
 class MeetingRouter:
@@ -616,19 +643,9 @@ class Recording:
             self._audio(mic).unlink(missing_ok=True)
 
     def _shrink_audio(self):
-        """Saved audio is written as WAV, which survives a crash, then kept as M4A: about an eighth of the size."""
+        """Saved audio is written as WAV, which can be mended after a crash, and made smaller at the end."""
         for src in self.wavs:
-            wav = self._audio(src)
-            if not wav.exists():
-                continue
-            small = wav.with_suffix(".m4a")
-            r = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "32000", str(wav), str(small)],
-                               capture_output=True, text=True)
-            if r.returncode == 0 and small.exists() and small.stat().st_size:
-                wav.unlink()
-            else:
-                small.unlink(missing_ok=True)
-                self.log(f"[audio] kept {wav.name}: {r.stderr.strip()}")
+            shrink(self._audio(src), self.log)
 
     # ------------------------------------------------------------ transcription
 

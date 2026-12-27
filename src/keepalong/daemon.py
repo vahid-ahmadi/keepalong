@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -24,10 +25,11 @@ from pathlib import Path
 
 from . import agents, conference, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
-from .recorder import ConferenceRouter, MeetingRouter, Recording, Spool
+from .recorder import ConferenceRouter, MeetingRouter, Recording, Spool, mend, shrink
 from .transcribe import RATE, Segmenter
 
 TOKEN_FILE = SUPPORT / "token"
+AUDIO = re.compile(r"audio-(mic|system|device)(-\d{4}-\d\d-\d\d-\d{6})?\.wav")  # as recorder._audio names them
 KEEP_DAYS = 7  # sound that could not be written down is deleted after this long
 
 
@@ -66,11 +68,15 @@ class Daemon:
 
     def _recover(self):
         """Close recordings that a crash or a power cut left open, and write down the sound they left."""
+        wavs = []  # listed now, before a new recording can start one of its own
+        for c in conference.all_conferences(self.cfg):
+            wavs += [p for p in c.root.glob("audio-*.wav") if (m := AUDIO.fullmatch(p.name)) and m[2]]
         for folder in storage.meetings(self.cfg.meetings)[:20]:
             meta = storage.read_meta(folder)
             if not meta.get("start") or meta.get("end") or "source_file" in meta or meta.get("context") != "meeting":
                 continue
             try:
+                wavs += [p for p in folder.glob("audio-*.wav") if AUDIO.fullmatch(p.name)]
                 last = datetime.fromtimestamp((folder / "transcript.txt").stat().st_mtime)
                 storage.update_meta(folder, end=last.isoformat(timespec="seconds"), interrupted=True)
                 log(f"closed {folder.name}, which was interrupted")
@@ -78,10 +84,31 @@ class Daemon:
                 log(f"could not close {folder.name}: {e}")
 
         def run():
+            self._mend_audio(wavs)
             while True:
                 self._write_leftovers()
                 time.sleep(3600)  # for what could not be written yet: no speech model, a drive that is away
         threading.Thread(target=run, daemon=True).start()
+
+    def _mend_audio(self, wavs: list[Path]):
+        """Saved audio that a crash left open is made whole, and as small as after a normal stop."""
+        for wav in wavs:
+            key = f"{storage.ident(self.cfg.meetings, wav.parent)}, saved audio"
+            self.jobs[key] = "finishing"
+            try:
+                mend(wav)
+                shrink(wav, log)
+            except OSError as e:
+                log(f"could not mend {wav}: {e}")
+            finally:
+                self._job_done(key)
+
+    def _job_done(self, key: str):
+        """A job after a crash is over. The speech program goes too, unless something else needs it."""
+        with self.lock:
+            self.jobs.pop(key, None)
+            if not self.rec and not any(self._busy(v) for v in self.jobs.values()):
+                self.whisper.stop()
 
     def _write_leftovers(self):
         """Write down the sound that recordings left behind. One under way holds the lock of its own."""
@@ -132,10 +159,7 @@ class Daemon:
                 for p, s in dates.items():  # the newest transcript is the latest recording, and this one is not
                     os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
         finally:
-            with self.lock:
-                self.jobs.pop(key, None)
-                if not self.rec and not any(self._busy(v) for v in self.jobs.values()):
-                    self.whisper.stop()
+            self._job_done(key)
         log(f"wrote down what was left of {router.folder.name}")
 
     def _router_of(self, known: dict):

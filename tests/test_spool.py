@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import wave
 from datetime import datetime, timedelta
 
 import pytest
@@ -411,6 +412,39 @@ def test_a_recording_under_way_is_left_alone_and_comes_first(cfg):
     d.stop(wait=True)
     wait(lambda: len(storage.lines(r.folder)) == 2)
     wait(lambda: pending(cfg) == [])
+
+
+# ------------------------------------------------------------------ saved audio
+
+def test_saved_audio_that_a_crash_left_open_is_made_whole_and_small(cfg):
+    c = conference.create(cfg, "Workshop", NOW.date().isoformat())
+    r, second = meeting(cfg), bytes(range(256)) * 125
+    wavs = [r.folder / "audio-mic.wav", c.root / "audio-system-2026-01-05-100000.wav"]
+    for wav in wavs:
+        wav.write_bytes(bytes(44) + second * 2 + b"x")  # the start was never written, the end was cut
+    (r.folder / "audio-system.wav").write_bytes(b"")
+    own = [r.folder / "audio-my song.wav", c.root / "audio-mic.wav"]  # not Keepalong's
+    for p in own:
+        p.write_bytes(b"mine")
+    d = daemon(cfg)
+    d._recover()
+    wait(lambda: not any(w.exists() for w in wavs) and not d.jobs)
+    for wav in wavs:
+        told = subprocess.run(["afinfo", str(wav.with_suffix(".m4a"))], capture_output=True, text=True).stdout
+        assert abs(float(re.search(r"estimated duration: ([\d.]+)", told)[1]) - 2) < 0.2
+    assert not (r.folder / "audio-system.wav").exists() and all(p.read_bytes() == b"mine" for p in own)
+
+
+def test_saved_audio_that_cannot_be_made_small_is_kept(cfg, monkeypatch):
+    r = meeting(cfg)
+    wav = r.folder / "audio-mic.wav"
+    wav.write_bytes(bytes(44) + b"ab" * 16000)
+    monkeypatch.setenv("PATH", str(cfg.meetings))  # no afconvert
+    d = daemon(cfg)
+    d._mend_audio([wav])
+    assert not d.jobs
+    with wave.open(str(wav)) as w:
+        assert w.readframes(99999) == b"ab" * 16000
 
 
 # ------------------------------------------------------------------ for real
