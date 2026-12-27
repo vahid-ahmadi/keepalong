@@ -126,7 +126,7 @@ class Daemon:
 
         def run():
             try:
-                engine.ensure(self.cfg.language)
+                engine.ensure(self.cfg.language, 600)
             except Exception as e:
                 log(f"languages: {e}")
         threading.Thread(target=run, daemon=True).start()
@@ -642,6 +642,8 @@ class Daemon:
             if start:
                 rec.file_start = datetime.fromisoformat(start)
             try:
+                if isinstance(self.whisper, engines.Apple):
+                    self.whisper.ensure(language, 600)  # nobody waits for a file, so a slow download may take its time
                 rec.start()
                 rec.threads[0].join()
                 rec.stop()

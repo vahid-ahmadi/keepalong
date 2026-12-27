@@ -88,6 +88,7 @@ class Apple:
         self.cfg, self.log = cfg, log
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self.fetching = threading.Lock()
         self.fetched: set[str] = set()
 
     def spoken(self) -> list[str]:
@@ -100,24 +101,39 @@ class Apple:
 
     def get(self, codes: list[str]) -> None:
         """Have macOS fetch the models of these languages. At once when they are there already."""
-        missing = [c for c in codes if c not in self.fetched]
         errors = []
-        for c in missing:  # one by one, so one that fails does not cost the others
-            r = subprocess.run([self.cfg.speech_bin, "get", c], capture_output=True, text=True, timeout=600)
-            if r.returncode == 0:
-                self.fetched.add(c)
-            else:
-                errors.append(r.stderr.strip())
+        with self.fetching:
+            for c in [c for c in codes if c not in self.fetched]:  # one by one, so one that fails does not cost the others
+                r = subprocess.run([self.cfg.speech_bin, "get", c], capture_output=True, text=True, timeout=600)
+                if r.returncode == 0:
+                    self.fetched.add(c)
+                else:
+                    errors.append(r.stderr.strip())
         if errors and not self.fetched & set(codes):
             raise RuntimeError(f"{errors[0].rstrip('.')}. Check the internet connection and try again, or choose a Whisper model in "
                                "Settings > Speech Model")
 
-    def ensure(self, language: str = AUTO) -> None:
+    def ensure(self, language: str = AUTO, wait: float = 20) -> None:
+        """Ready to write, with one language at least; the others may follow. Someone is waiting, and the terminal and
+        an AI give up after 30 s, so a slow download goes on by itself: no recording may start after they were told no."""
         codes = self.spoken() if language == AUTO else [language]
         if not codes:
             raise RuntimeError("none of the chosen languages are known to the speech model built into macOS. Change them in "
                                "Settings > Language, or choose a Whisper model in Settings > Speech Model")
-        self.get(codes)
+        failed = []
+
+        def run():
+            try:
+                self.get(codes)
+            except Exception as e:
+                failed.append(e)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(wait)
+        if failed:
+            raise failed[0]
+        if t.is_alive() and not self.fetched & set(codes):
+            raise RuntimeError("macOS is still fetching the speech model for your language. Try again in a few minutes")
 
     def stop(self) -> None:
         with self.lock:
@@ -131,7 +147,8 @@ class Apple:
                     proc.wait()
 
     def _infer(self, pcm: bytes, codes: list[str]) -> list[dict]:
-        self.get(codes)
+        if not self.fetched & set(codes):  # one that is still on its way must not hold up the others
+            self.get(codes)
         with self.lock:
             if not self.proc or self.proc.poll() is not None:
                 self.proc = subprocess.Popen([self.cfg.speech_bin, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
