@@ -1,11 +1,18 @@
 """The microphone does not wait for the speech model, and what is said meanwhile is not lost.
 The microphone and the speech program are scripts; no speech model is used."""
 import json
+import os
+import shutil
+import signal
+import sys
+import tempfile
 import threading
+import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
-from test_spool import Says, cfg, daemon, kill, pending, real, said, wait  # noqa: F401 (cfg and real are fixtures)
+from test_spool import Real, Says, cfg, daemon, kill, pending, said, wait  # noqa: F401 (cfg is a fixture)
 
 from keepalong import agents, conference, storage
 from keepalong.transcribe import Whisper
@@ -68,6 +75,22 @@ def test_a_refused_start_leaves_nothing(slow, monkeypatch, context):
     r = d.start("Call", ["mic"], context=context, conf_ref=c and c.name)
     assert not r["ok"] and "whisper-server exited" in r["error"] and seen and not d.rec
     assert pending(d.cfg) == [] and not d.cfg.under_way.exists() and sorted(d.cfg.meetings.rglob("*")) == before
+
+
+def test_the_window_and_a_second_start_do_not_wait_for_the_model(slow, monkeypatch):
+    d, loaded, on = slow
+    monkeypatch.setattr("keepalong.recorder.LOAD_S", 20)
+    replies = []
+    first = threading.Thread(target=lambda: replies.append(d.start("Call", ["mic"])))
+    first.start()
+    wait(on.exists)
+    began = time.monotonic()
+    assert d.status()["recording"] is False and d.live()["recording"] is False
+    assert "starting already" in d.start("Another", ["mic"])["error"]
+    assert not replies and time.monotonic() - began < 5
+    loaded.touch()
+    first.join()
+    assert replies[0]["ok"] and d.status()["recording"] and d.stop(wait=True)["ok"]
 
 
 def test_a_missing_model_leaves_the_microphone_off(slow):
@@ -136,12 +159,53 @@ def test_a_server_that_is_still_loading_is_waited_for_not_taken_as_ready(tmp_pat
         w.stop()
 
 
+# whisper-server, but it loads until the file `loaded` is there, and reads the number from how loud the sound is.
+SERVER = """
+import array, json, os, socket, sys, time
+while not os.path.exists(os.environ["HOME"] + "/loaded"):
+    time.sleep(0.1)
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[sys.argv.index("--host") + 1])
+s.listen()
+while True:
+    c, _ = s.accept()
+    f = c.makefile("rb")
+    size = 0
+    while (row := f.readline()) not in (b"\\r\\n", b""):
+        if row.lower().startswith(b"content-length:"):
+            size = int(row.split(b":")[1])
+    body = f.read(size)
+    sound = body.partition(b"RIFF")[2].partition(b"data")[2][4:].partition(b"\\r\\n--")[0]
+    n = max(array.array("h", sound[:len(sound) // 2 * 2]), default=0) // 1000
+    reply = json.dumps({"text": f" This is sentence {n}."}).encode()
+    c.sendall(b"HTTP/1.1 200 OK\\r\\nConnection: close\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(reply) + reply)
+    f.close(), c.close()
+"""
+
+
+@pytest.fixture
+def whisper():
+    """A recorder of its own with the server above, in a short folder: the name of a socket may not be long."""
+    home = Path(tempfile.mkdtemp(prefix="ka", dir="/tmp"))
+    r = Real(home / "h")
+    (r.home / "server").write_text(f"#!{sys.executable}\n{SERVER}")
+    (r.home / "server").chmod(0o755)
+    (r.home / "model").touch()
+    config = r.support / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "engine": "whisper", "whisper_server": str(r.home / "server"),
+                                  "model": str(r.home / "model")}))
+    yield r
+    for p in r.started:  # the server is in the group of its recorder
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+    print((r.home / "log").read_text())
+    shutil.rmtree(home, ignore_errors=True)
+
+
 @pytest.mark.parametrize("context", ["meeting", "conference"])
-def test_killed_while_the_model_is_loading(real, context):  # noqa: F811
-    speech = real.home / "speech"
-    speech.write_text(speech.read_text().replace(
-        'sys.exit(0)', 'subprocess.run(["/bin/sh", "-c", "until [ -e $HOME/loaded ]; do sleep 0.1; done"]); sys.exit(0)').replace(
-        "import array", "import subprocess, array"))
+def test_killed_while_the_model_is_loading(whisper, context):
+    real = whisper
     p = real.up()
     body = {}
     if context == "conference":

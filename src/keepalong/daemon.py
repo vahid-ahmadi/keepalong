@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 import traceback
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -53,6 +53,8 @@ def log(msg: str):
 
 
 class Daemon:
+    starting = threading.Lock()  # held while a recording starts, which can wait for the speech model
+
     def __init__(self, cfg: Config):
         self.cfg = cfg
         LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -480,7 +482,7 @@ class Daemon:
 
     def _current(self, ref=None) -> tuple[Path | None, bool]:
         """(folder, live): the recording under way, or the one asked for, or the latest."""
-        with self.lock:
+        with self._look():
             live = self.rec.router.info(self.cfg.meetings)["meeting"] if self.rec and not ref else None
         return storage.find(self.cfg.meetings, live or ref), bool(live)
 
@@ -591,7 +593,20 @@ class Daemon:
             return None
         return r.stdout.strip() if r.returncode == 0 else None
 
-    def start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
+    def _look(self):
+        """For what only reads. While a recording starts there is none yet, and the window must not wait for it."""
+        return nullcontext() if self.starting.locked() else self.lock
+
+    def start(self, *args, **kwargs) -> dict:
+        """One at a time: a second one that waited its turn could begin after its caller was told no."""
+        if not self.starting.acquire(blocking=False):
+            return {"ok": False, "error": "A recording is starting already."}
+        try:
+            return self._start(*args, **kwargs)
+        finally:
+            self.starting.release()
+
+    def _start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
         language, error = self._language(language)
         if error:
             return {"ok": False, "error": error}
@@ -879,7 +894,7 @@ class Daemon:
 
     def status(self) -> dict:
         self.cfg.find_agents()
-        with self.lock:
+        with self._look():
             s = {"recording": bool(self.rec), "cut_off": self._cut_off(), "job": self._job(), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
