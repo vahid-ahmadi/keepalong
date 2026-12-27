@@ -37,10 +37,10 @@ import UserNotifications
         if m.trouble > 0 { m.now.insert(.trouble) }
         if m.quiet > 0 { m.now.insert(.quiet) }
         if !m.live, let id = m.meeting, (s["jobs"] as? [String: String])?[id] == "notes done" { m.now.insert(.notes) }
-        if open { m.told.formUnion(m.now); return [] }  // the window says it
-        let new = Kind.allCases.filter { m.now.contains($0) && !m.told.contains($0) && ($0 != .trouble || m.trouble >= patience) }
-        m.told.formUnion(new)
-        return new
+        let sure = m.now.filter { $0 != .trouble || m.trouble >= patience }  // a passing hiccup must not use up the one notice
+        let new = Kind.allCases.filter { sure.contains($0) && !m.told.contains($0) }
+        m.told.formUnion(sure)
+        return open ? [] : new  // open, the window says it
     }
 
     static func words(_ kind: Kind, _ m: Memory) -> (title: String, text: String) {
@@ -59,19 +59,21 @@ import UserNotifications
     // MARK: showing them
 
     private static var shared: Notify?  // nil, and so silent, until the app itself starts it
-    private let center: UNUserNotificationCenter, r: Recorder, show: () -> Void
+    private let center: UNUserNotificationCenter, r: Recorder, show: () -> Void, answered: () -> Void
     private var memory = Memory(), shown: Set<Kind> = []
 
     /// Shows no question yet: macOS already asks for the microphone and the Mac's sound at the first start.
-    static func start(_ r: Recorder, show: @escaping () -> Void) {
+    /// `answered`: someone clicked a notice, which can also be what opened the app.
+    static func start(_ r: Recorder, show: @escaping () -> Void, answered: @escaping () -> Void) {
         guard usable(id: Bundle.main.bundleIdentifier, path: Bundle.main.bundlePath, args: CommandLine.arguments) else { return }
-        shared = Notify(r, show)
+        shared = Notify(r, show, answered)
     }
 
-    private init(_ r: Recorder, _ show: @escaping () -> Void) {
+    private init(_ r: Recorder, _ show: @escaping () -> Void, _ answered: @escaping () -> Void) {
         center = .current()
         self.r = r
         self.show = show
+        self.answered = answered
         super.init()
         center.delegate = self
         center.setNotificationCategories([UNNotificationCategory(identifier: Kind.quiet.rawValue, actions: [
@@ -109,6 +111,7 @@ import UserNotifications
     }
 
     private func clicked(_ kind: Kind?, _ action: String, _ started: String, _ folder: String) async {
+        answered()
         switch kind {
         case .quiet where action == "stop":
             await r.refresh()
@@ -163,7 +166,8 @@ extension Notify {
         _ = due(&m, nil, trouble: false, open: false)
         precondition(m.live && m.now == [.quiet], "a missed answer is not a stop: macOS must not ask, and the notice stays")
         precondition(run(bad + stopped + times(patience, status("11:00"), trouble: true)) == [.trouble, .trouble], "the next recording has its own notices")
-        precondition(run(times(1, status(), trouble: true, open: true) + bad) == [], "the window already said it")
+        precondition(run(times(patience, status(), trouble: true, open: true) + bad) == [], "the window already said it")
+        precondition(run(times(1, status(), trouble: true, open: true) + good + bad) == [.trouble], "a hiccup seen in the window must not silence real trouble")
         precondition(run(quiet + times(9, status(quiet: 31)) + good + quiet) == [.quiet], "silence is said once")
         precondition(run(times(1, status(quiet: 30), open: true) + quiet) == [], "the window already told of the silence")
         precondition(run(good + stopped + written) == [.notes], "notes are said once")

@@ -60,7 +60,8 @@ enum Brand {
         draw()  // at once: without a picture the icon has no width, and setting up can take a while
         // Another app's menu does not take the focus, so also close on any click elsewhere.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.box.close() }
-        Notify.start(recorder) { [weak self] in if let self, !self.box.isVisible { self.show() } }
+        Notify.start(recorder, show: { [weak self] in if let self, !self.box.isVisible { self.show() } },
+                     answered: { [weak self] in self?.greet = false })  // the click says what to open
         Task {
             guard await Installer.prepare() else { return NSApp.terminate(nil) }
             ready = true
