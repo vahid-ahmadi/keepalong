@@ -65,7 +65,10 @@ def _meeting(ref):
 
 
 def _conf(ref):
-    c = conf_mod.find(_cfg(), ref)
+    try:
+        c = conf_mod.find(_cfg(), ref)
+    except ValueError as e:  # its file is damaged
+        raise ToolError(str(e))
     if not c:
         raise ToolError(f"No conference matches {ref!r}; see list_conferences." if ref
                         else "No conference yet; use create_conference.")

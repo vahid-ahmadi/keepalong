@@ -162,3 +162,129 @@ def test_current_talk_names_both_during_overrun(conf):
     t = c.current_talk(at("10:17:00"))
     assert t["speaker"].startswith("Adrien") and t["overrunning"]
     assert t["scheduled_now"]["speaker"].startswith("Sebastian")
+
+
+@pytest.mark.parametrize("name", ["conference.json", "schedule.json"])
+@pytest.mark.parametrize("text", ['{"name": "Wor', "", "[1]", "null", "5", '[{"title": "no date"}]',
+                                  '{"name": null}', '{"name": "Broken", "boundaries": {"x": 1}}'])
+def test_a_damaged_conference_does_not_stop_the_others(conf, name, text):
+    from keepalong import storage
+    from keepalong.daemon import Daemon
+    cfg, c = conf
+    bad = conference.create(cfg, "Broken", DAY)
+    bad.set_schedule(PROGRAMME)
+    file = bad.root / name
+    file.write_text(text)
+    damaged = []
+    names = [x.name for x in conference.all_conferences(cfg, damaged)]
+    assert names == ["Test Workshop"] and damaged == [bad.root]
+    assert conference.find(cfg, "Test").root == c.root
+    for ref in ("Broken", None):  # None is the newest: never another one instead
+        with pytest.raises(ValueError, match="Broken"):
+            conference.find(cfg, ref)
+    Daemon(cfg)
+    assert storage.summary_info(bad.root / conference.BREAKS)["context"] == "conference"
+    assert file.read_text() == text  # nobody wrote over it: it can still be repaired
+
+
+@pytest.mark.parametrize("text", ["{", "null", "5", "[1]"])
+def test_a_damaged_list_of_conferences_is_made_again(conf, text):
+    cfg, c = conf
+    conference.REGISTRY.write_text(text)
+    assert [x.name for x in conference.all_conferences(cfg)] == ["Test Workshop"]
+    conference.register(c.root, c.name)
+    assert conference.registry() == {"Test Workshop": str(c.root)}
+    assert conference.REGISTRY.with_name("conferences.json.damaged").read_text() == text
+
+
+@pytest.mark.parametrize("name", ["conference.json", "schedule.json"])
+def test_a_file_damaged_during_a_recording_changes_nothing(conf, name):
+    from keepalong import storage
+    from keepalong.daemon import Daemon
+    from keepalong.recorder import ConferenceRouter, Recording
+    cfg, c = conf
+    d = Daemon(cfg)
+    router = ConferenceRouter(c)
+    router.write(at("09:40:00"), "[09:40:00] Mic: Before.\n")
+    d.rec = Recording(cfg, d.whisper, router, ["mic"], log=lambda m: None)
+    stopped = []
+    d.rec.stop = lambda: stopped.append(1)
+    (c.root / name).write_text('{"na')
+    router.write(at("10:30:00"), "[10:30:00] Mic: After.\n")
+    assert "After" in (c.root / c.talks(DAY)[1]["folder"] / "transcript.txt").read_text()
+    c.set_boundary("Dyrda", "10:20:00", None)  # writes conference.json, so that one is good again
+    assert conference.Conference(c.root).meta() == c.meta()
+    assert (c.root / f"{name}.damaged").exists() == (name == "conference.json")
+    assert d.stop(do_summary=False, wait=True)["ok"] and stopped == [1]
+
+
+def test_stop_stops_whatever_is_wrong_with_the_folder(conf, monkeypatch):
+    from keepalong.daemon import Daemon
+    from keepalong.recorder import ConferenceRouter, Recording
+    cfg, c = conf
+    d = Daemon(cfg)
+    d.rec = Recording(cfg, d.whisper, ConferenceRouter(c), ["mic"], log=lambda m: None)
+    stopped = []
+    d.rec.stop = lambda: stopped.append(1)
+    monkeypatch.setattr(ConferenceRouter, "info", lambda *_: 1 / 0)
+    assert d.stop(do_summary=False, wait=True)["ok"] and stopped == [1]
+
+
+def test_a_badly_typed_time_is_refused_or_ignored_and_never_stops_a_recording(conf):
+    cfg, c = conf
+    before = c.meta_file.read_text()
+    for bad in ("9.05", "25:00", "soon"):
+        with pytest.raises(ValueError, match="not a time"):
+            c.set_boundary("Dyrda", bad)
+    assert c.meta_file.read_text() == before
+    folder = c.set_boundary("Dyrda", "9:55")["talk"]
+    assert c.meta()["boundaries"][folder]["start"] == "09:55:00"
+    m = c.meta()
+    m["boundaries"][folder] = {"start": "soon", "end": "10:58"}  # by hand
+    c.meta_file.write_text(json.dumps(m))
+    c = conference.find(cfg, "Test")
+    assert c.route(at("10:57:00")).name == c.route(at("10:30:00")).name != conference.BREAKS
+    assert c.route(at("10:59:00")).name == conference.BREAKS
+
+
+def test_a_number_as_a_title(conf):
+    from keepalong.daemon import Daemon
+    from keepalong.recorder import ConferenceRouter, Recording
+    cfg, c = conf
+    s = json.loads(c.sched_file.read_text())
+    s[0]["title"], s[0]["speaker"] = 1984, None
+    c.sched_file.write_text(json.dumps(s))
+    c = conference.find(cfg, "Test")
+    assert c.talks()[0]["title"] == "1984" and c.talks()[0]["speaker"] == ""
+    rec = Recording(cfg, Daemon(cfg).whisper, ConferenceRouter(c), ["mic"], log=lambda m: None)
+    assert "1984" in rec._hint(at("09:40:00"))
+
+
+def test_talks_imported_in_any_order_get_their_notes_and_an_unrecorded_one_no_error(conf, monkeypatch):
+    import time
+
+    from keepalong import providers
+    from keepalong.daemon import Daemon, Recording
+    cfg, c = conf
+    cfg.model, cfg.asks_first, cfg.language = "ggml-large-v3-turbo-q5_0.bin", True, "en"
+    written = []
+    monkeypatch.setattr(providers, "available", lambda cfg: True)
+    monkeypatch.setattr(notes, "generate_talk", lambda cfg, folder, e, text: written.append(e["speaker"].split()[1]))
+    monkeypatch.setattr(conference.Conference, "digest", lambda *a: None)
+    d = Daemon(cfg)
+
+    def start(rec):  # the words of the file, without a speech program
+        when = rec.file_start
+        c.append(when, f"[{when:%H:%M:%S}] Audio: Rents rose in the north.\n")
+        rec.threads = [type("T", (), {"join": lambda self: None})()]
+    monkeypatch.setattr(Recording, "start", start)
+    monkeypatch.setattr(Recording, "stop", lambda self: None)
+    for t, speaker in (("10:30", "Dyrda"), ("09:40", "Bilal"), ("12:30", "Mercan")):
+        assert d.transcribe_file("x.m4a", None, True, "Test", f"{DAY}T{t}")["ok"]
+        for _ in range(200):
+            if d.jobs.get(c.root.name) == "transcribed" and speaker in written and not d.work_lock.locked():
+                break
+            time.sleep(0.02)
+        d.jobs.pop(c.root.name, None)
+    assert written == ["Dyrda", "Bilal", "Mercan"]
+    assert not [v for v in d.jobs.values() if "failed" in v]

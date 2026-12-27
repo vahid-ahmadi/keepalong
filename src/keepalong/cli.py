@@ -140,6 +140,14 @@ def doctor():
 
 # ---------------------------------------------------------------- main
 
+def _conf(cfg, ref):
+    from . import conference
+    try:
+        return conference.find(cfg, ref)
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="keepalong", description="Local meeting and conference recorder: transcripts and notes for any AI.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -306,10 +314,13 @@ def main(argv=None):
             warn = conference.risky_location(c.root)
             print(f"Adopted {c.root} as '{c.name}' ({len(c.talks())} talks)" + (f"\nNote: {warn}" if warn else ""))
         else:
-            for c in conference.all_conferences(cfg):
+            damaged = []
+            for c in conference.all_conferences(cfg, damaged):
                 print(f"{c.name}  ({len(c.talks())} talks, {', '.join(c.days()) or 'no schedule'})  {c.root}")
+            for root in damaged:
+                print(f"Skipped {root}: its conference.json or schedule.json is damaged.")
     elif a.cmd == "schedule":
-        c = conference.find(cfg, a.conference) or sys.exit("No conference; run: keepalong conference new NAME")
+        c = _conf(cfg, a.conference) or sys.exit("No conference; run: keepalong conference new NAME")
         if a.action == "import":
             from .programme import import_programme
             entries = import_programme(cfg, a.source or "-", c)
@@ -322,17 +333,17 @@ def main(argv=None):
                 c.set_schedule([], False)  # re-validates and creates missing folders
                 print("OK")
     elif a.cmd == "now":
-        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        c = _conf(cfg, a.conference) or sys.exit("No conference.")
         out(c.current_talk() or "Between talks (Breaks and other).")
     elif a.cmd == "boundary":
-        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        c = _conf(cfg, a.conference) or sys.exit("No conference.")
         from .client import DaemonDown, call
         try:
             out(call("/boundary", {"conference": c.name, "talk": a.talk, "start": a.start, "end": a.end}))
         except DaemonDown:
             out(c.set_boundary(a.talk, a.start, a.end))
     elif a.cmd == "refile":
-        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        c = _conf(cfg, a.conference) or sys.exit("No conference.")
         from .client import DaemonDown, call
         try:
             out(call("/refile", {"conference": c.name, "day": a.day}))
@@ -340,10 +351,10 @@ def main(argv=None):
             from datetime import date
             out(c.refile(a.day or date.today().isoformat()))
     elif a.cmd == "digest":
-        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        c = _conf(cfg, a.conference) or sys.exit("No conference.")
         out(daemon_call("/digest", {"conference": c.name, "day": a.day}))
     elif a.cmd == "followup":
-        c = conference.find(cfg, a.conference) or sys.exit("No conference.")
+        c = _conf(cfg, a.conference) or sys.exit("No conference.")
         print(c.add_followup(" ".join(a.text)))
     elif a.cmd == "key":
         if a.action == "set":

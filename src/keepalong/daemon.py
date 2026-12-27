@@ -54,12 +54,12 @@ class Daemon:
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
         self.work_lock = threading.Lock()  # one conference_work at a time (scheduler vs stop)
         # After a restart/reboot, pick up conferences that still have work pending.
-        for c in conference.all_conferences(cfg):
-            try:
-                if c.meta().get("recorded_days"):
-                    self.watch.add(c.root)
-            except (OSError, ValueError) as e:  # one unreadable conference must not keep the recorder from starting
-                log(f"skipped {c.root}: {e}")
+        damaged = []
+        for c in conference.all_conferences(cfg, damaged):
+            if c.meta().get("recorded_days"):
+                self.watch.add(c.root)
+        for root in damaged:
+            log(f"skipped {root}: its conference.json or schedule.json cannot be read")
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     def _recover(self):
@@ -462,7 +462,11 @@ class Daemon:
         if not rec:
             return {"ok": False, "error": "Not recording."}
         want = do_summary if do_summary is not None else providers.automatic(self.cfg)
-        info = rec.router.info(self.cfg.meetings)
+        try:
+            info = rec.router.info(self.cfg.meetings)
+        except Exception as e:  # whatever is wrong with the folder, the microphone must go off
+            log(f"stop: {e}")
+            info = {"meeting": rec.router.folder.name}
         name = info["meeting"]
 
         def finish():
@@ -569,7 +573,7 @@ class Daemon:
                 continue
             # Final settle: (re)write notes. Early settle on stop: only if there are none yet.
             if notes_on and providers.available(self.cfg) and kind in ("pair", "end") and \
-                    (due or f"notes:{e['folder']}" not in c.meta().get("jobs", {})):
+                    (due or f"notes:{e['folder']}" not in c.meta().get("jobs", {})) and c.has_words(e):
                 key = storage.ident(self.cfg.meetings, c.root / e["folder"])
                 self.jobs[key] = "writing notes"
                 try:
@@ -597,7 +601,7 @@ class Daemon:
                             and not c.pending_settlements(datetime.now() + timedelta(days=1)) and not c.digest_due(datetime.now() + timedelta(days=1)):
                         self.watch.discard(root)
                 except Exception as e:
-                    log(f"scheduler error: {e}")
+                    log(f"scheduler error in {root.name}: {e}")
 
     def refile(self, conf_ref, day) -> dict:
         c = conference.find(self.cfg, conf_ref)
@@ -637,6 +641,12 @@ class Daemon:
 
         def run():
             key = storage.ident(self.cfg.meetings, folder)
+            silent = []
+            if conf_ref is not None:
+                try:
+                    silent = [e for e in router.conf.talks() if not router.conf.has_words(e)]
+                except ValueError:  # a damaged file is reported below
+                    pass
             self.jobs[key] = "transcribing"
             rec = Recording(self.cfg, self.whisper, router, [f"file:{path}"], log=log, language=language)
             if start:
@@ -652,6 +662,7 @@ class Daemon:
                     raise RuntimeError("; ".join(rec.errors.values()))
                 self.jobs[key] = "transcribed"
                 if isinstance(router, ConferenceRouter):
+                    router.conf.reopen([e for e in silent if router.conf.has_words(e)])
                     self.conference_work(router.conf, force=True, notes_on=do_summary)
                 elif do_summary:
                     self._meeting_notes(folder)
