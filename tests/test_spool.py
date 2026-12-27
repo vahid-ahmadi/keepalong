@@ -17,7 +17,7 @@ import pytest
 
 from keepalong import conference, providers, storage
 from keepalong.config import Config
-from keepalong.daemon import Daemon
+from keepalong.daemon import Daemon, Server
 from keepalong.recorder import ConferenceRouter, MeetingRouter, Recording, Spool
 
 
@@ -598,6 +598,9 @@ def test_a_recorder_that_is_killed_writes_the_rest_down_when_it_starts_again(tmp
         assert [l[1:9] for l in lines[1:]] == [f"{when:%H:%M:%S}" for when, _ in left]
         assert storage.read_meta(folder)["interrupted"] and call("/status")["job"] is None
         assert sorted(p.name for p in folder.iterdir()) == ["meta.json", "transcript.txt"]
+    except BaseException:
+        print((home / "log").read_text())
+        raise
     finally:
         for p in started:
             try:
@@ -612,3 +615,9 @@ def test_a_morning_file_added_to_an_afternoon_goes_first():
     assert storage.corrected(text, "", "[09:30:00] Mic: new\n") == "[09:30:00] Mic: new\n" + text
     assert storage.corrected(text, "", "[00:05:00] Mic: new\n").splitlines()[2] == "[00:05:00] Mic: new"
     assert storage.corrected(text, "", "[08:00:00] Mic: new\n").splitlines()[-1] == "[08:00:00] Mic: new"
+
+
+def test_the_recorder_starts_without_asking_the_network_for_a_name(monkeypatch):
+    monkeypatch.setattr(socket, "getfqdn", lambda *_: pytest.fail("looked up a name"))
+    with Server(("127.0.0.1", 0), None) as s:
+        assert s.server_port == s.socket.getsockname()[1]

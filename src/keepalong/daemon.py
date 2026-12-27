@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import time
 from datetime import timedelta
 from pathlib import Path
+from socketserver import TCPServer
 
 from . import agents, conference, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
@@ -824,6 +825,13 @@ class Daemon:
             return s
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        """Without the usual look-up of this Mac's name: with a slow connection or none, it held up the start for half a minute."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def serve(cfg: Config | None = None):
     cfg = cfg or load()
     d = Daemon(cfg)
@@ -900,7 +908,7 @@ def serve(cfg: Config | None = None):
         def log_message(self, *a):
             pass
 
-    srv = ThreadingHTTPServer(("127.0.0.1", cfg.daemon_port), Handler)
+    srv = Server(("127.0.0.1", cfg.daemon_port), Handler)
     d._recover()  # only now: the port is ours, so no other recorder is running
 
     # launchd stops us with SIGTERM: finish the recording cleanly.
