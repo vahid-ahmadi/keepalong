@@ -16,6 +16,7 @@ import http.client
 import io
 import json
 import math
+import os
 import re
 import socket
 import subprocess
@@ -164,18 +165,23 @@ class Whisper:
         self.sock = sock
         self.proc: subprocess.Popen | None = None
         self.log = log
+        self.ready = False  # it answered: until then the model is still loading
         self.lock = threading.Lock()
         self.hint = ""  # names that may come up, spelled right
 
     def ensure(self, language: str | None = None, wait=60):
         with self.lock:
-            if self.proc and self.proc.poll() is None:
+            running = self.proc and self.proc.poll() is None
+            if running and self.ready:
                 return
-            if not Path(self.cmd[2]).exists():
-                raise FileNotFoundError("there is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again")
-            self.sock.unlink(missing_ok=True)
-            self.proc = subprocess.Popen(self.cmd, stdout=self.log or subprocess.DEVNULL,
-                                         stderr=self.log or subprocess.DEVNULL)
+            if not running:
+                if not Path(self.cmd[2]).exists():
+                    raise FileNotFoundError("there is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again")
+                self.ready = False
+                self.sock.unlink(missing_ok=True)
+                self._clear()
+                self.proc = subprocess.Popen(self.cmd, stdout=self.log or subprocess.DEVNULL,
+                                             stderr=self.log or subprocess.DEVNULL)
             deadline = time.time() + wait
             while time.time() < deadline:
                 if self.proc.poll() is not None:
@@ -185,13 +191,31 @@ class Whisper:
                         c = _UnixHTTP(str(self.sock), timeout=2)
                         c.request("GET", "/")
                         c.getresponse().read()
+                        self.ready = True
                         return
                     except OSError:
                         pass
                 time.sleep(0.25)
             raise TimeoutError("whisper-server did not start")
 
+    def _clear(self):
+        """The sockets of recorders that are gone."""
+        for p in self.sock.parent.glob("whisper*.sock"):
+            pid = p.stem.partition("-")[2]
+            try:
+                if pid:
+                    os.kill(int(pid), 0)
+                    continue
+            except ProcessLookupError:
+                pass
+            except (OSError, ValueError):
+                continue
+            p.unlink(missing_ok=True)
+
     def stop(self):
+        loading = self.proc
+        if loading and not self.ready:  # ensure() has the lock until the model is there, so end that first
+            loading.terminate()
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 self.proc.terminate()

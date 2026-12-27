@@ -9,7 +9,7 @@ BUILD="$(/usr/libexec/PlistBuddy -c "Print KeepalongBuild" "$APP/Contents/Info.p
 
 KA="$HOME_DIR/runtime/python/bin/keepalong"
 [ -x "$KA" ] || KA="$HOME/.local/bin/keepalong"
-if [ -x "$KA" ] && "$KA" status 2>/dev/null | grep -Eq '"recording": *true|: *"(finishing|transcribing|writing)'; then
+if [ -x "$KA" ] && "$KA" status 2>/dev/null | grep -Eq '"recording": *true|"job": *"Starting\.|: *"(finishing|transcribing|writing)'; then
   echo "Keepalong is recording, or still writing a recording down. Stop the recording, wait a minute, then open Keepalong again."
   exit 1
 fi
