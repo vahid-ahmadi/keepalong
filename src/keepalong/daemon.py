@@ -182,6 +182,8 @@ class Daemon:
             rec.tracker.current, rec.tracker.evidence = heard, {heard: 1.0}
         key = LAST_WORDS + (router.conf.name if isinstance(router, ConferenceRouter) else
                             storage.read_meta(router.folder).get("title") or router.folder.name)
+        conf = router.conf if isinstance(router, ConferenceRouter) else None
+        silent = [e for e in conf.talks() if not conf.has_words(e)] if conf else []
         try:
             for f in spool.sounds():
                 self._wait_for_quiet(key)
@@ -193,6 +195,9 @@ class Daemon:
                     os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
         finally:
             self._job_done(key)
+            if spool.known.get("notes") is not False and (late := [e for e in silent if conf.has_words(e)]):
+                conf.reopen(late)
+                self.watch.add(conf.root)  # the scheduler writes their notes
             if rec.recovered:
                 log(f"wrote down {rec.recovered} more lines of {router.folder.name}")
         if spool.known.get("notes") and not spool.sounds():

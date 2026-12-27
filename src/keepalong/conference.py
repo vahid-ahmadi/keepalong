@@ -694,8 +694,9 @@ class Conference:
         return any(LINE_T.match(l) for l in self.talk_transcript(e).splitlines())
 
     def reopen(self, talks: list[dict]):
-        """These got their first words after a later talk was finished: they still need an end, and notes."""
-        old = tuple(k for e in talks for k in (f"settle:{e['folder']}|", f"settle-end:{e['folder']}", f"settle-start:{e['folder']}"))
+        """These got their first words late: they still need an end and notes, and their day a digest that has them."""
+        old = tuple(k for e in talks for k in (f"settle:{e['folder']}|", f"settle-end:{e['folder']}", f"settle-start:{e['folder']}",
+                                               f"digest:{e['date']}"))
         if old:
             self.update(lambda m: m.update(jobs={k: v for k, v in m["jobs"].items() if not k.startswith(old)}))
 

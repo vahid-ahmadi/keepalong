@@ -837,3 +837,36 @@ def test_the_sound_of_a_conference_that_cannot_be_read_now_is_kept(cfg, monkeypa
     assert any(p.endswith(".pcm") for p in pending(cfg)) and "Rents" not in r.text(NOW)
     daemon(cfg)._write_leftovers()
     assert "[10:00:04] Mic: Rents rose in the north." in r.text(NOW) and pending(cfg) == []
+
+
+@pytest.mark.parametrize("wanted", [None, False])
+def test_a_talk_whose_words_come_late_still_gets_its_notes_and_a_new_digest(cfg, monkeypatch, wanted):
+    c = conference.create(cfg, "Workshop", day := NOW.date().isoformat())
+    c.set_schedule([{"date": day, "start": "09:00", "end": "09:30", "speaker": "Ada", "title": "Looms"},
+                    {"date": day, "start": "10:00", "end": "10:30", "speaker": "Max", "title": "Heat"},
+                    {"date": day, "start": "11:00", "end": "11:30", "speaker": "Eve", "title": "Not recorded"}])
+    r = ConferenceRouter(c)
+    r.write(at(-3000), "[09:10:00] Mic: Cards hold the pattern.\n")
+    s, _ = left_behind(cfg, r, [(at(60), "Mic", "Heat is motion.")])
+    if wanted is False:
+        s.known["notes"] = False
+        (s.folder / "info.json").write_text(json.dumps(s.known))
+    monkeypatch.setattr(providers, "available", lambda cfg: True)
+    monkeypatch.setattr(providers, "automatic", lambda cfg: True)
+    noted, digests = [], []
+    monkeypatch.setattr("keepalong.notes.generate_talk", lambda cfg, folder, e, text: noted.append((e["speaker"], "motion" in text)))
+
+    def digest(self, cfg, day):
+        digests.append(day)
+        self.update(lambda m: m["jobs"].__setitem__(f"digest:{day}", "now"))
+    monkeypatch.setattr(conference.Conference, "digest", digest)
+    d = daemon(cfg)
+    d.watch.clear()  # as when the day was finished long ago
+    d.conference_work(c)
+    assert noted == [("Ada", False)] and digests == [day]
+    d._write_leftovers()
+    late = [("Max", True)] if wanted is None else []
+    assert (c.root in d.watch) == bool(late)
+    d.conference_work(c)
+    d.conference_work(c)
+    assert noted == [("Ada", False), *late] and digests == [day] * (1 + len(late))
