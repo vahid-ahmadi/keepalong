@@ -4,17 +4,22 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from test_spool import Real, Says, cfg, daemon, kill, pending, said, wait  # noqa: F401 (cfg is a fixture)
+from test_spool import Real, Says, cfg, daemon, kill, left_behind, pending, said, wait  # noqa: F401 (cfg is a fixture)
 
 from keepalong import agents, conference, storage
+from keepalong.daemon import Daemon
+from keepalong.recorder import MeetingRouter, Recording
 from keepalong.transcribe import Whisper
 
 
@@ -85,7 +90,8 @@ def test_the_window_and_a_second_start_do_not_wait_for_the_model(slow, monkeypat
     first.start()
     wait(on.exists)
     began = time.monotonic()
-    assert d.status()["recording"] is False and d.live()["recording"] is False
+    s = d.status()
+    assert s["recording"] is False and d.live()["recording"] is False and s["job"] == "Starting. The microphone is already on."
     assert "starting already" in d.start("Another", ["mic"])["error"]
     assert not replies and time.monotonic() - began < 5
     loaded.touch()
@@ -110,7 +116,7 @@ def test_without_a_model_the_sound_waits_and_is_written_down_later(slow):
     assert "written down later" in d.status()["error"]
     wait(lambda: len(d.rec.spool.sounds()) >= 2)
     d.stop(wait=True)
-    assert "tried again every hour" in d.status()["job"] and not agents.spoken(folder)[1:]  # only the note
+    assert "kept for a week, and Keepalong tries again every hour" in d.status()["job"] and not agents.spoken(folder)[1:]  # only the note
     kept = pending(d.cfg)
     assert [p for p in kept if p.endswith(".pcm")] and not [p for p in kept if p.endswith(".failed")]
     d._write_leftovers()  # still none
@@ -139,8 +145,143 @@ def test_without_the_spool_the_window_promises_nothing(slow):
     d.whisper.wrong = TimeoutError("whisper-server did not start")
     assert d.start("Call", ["mic"])["ok"]
     loaded.touch()
-    wait(lambda: "Nothing is written down" in (d.status()["error"] or ""))
+    wait(lambda: "The speech model has not started (whisper-server did not start). Nothing is written down" in (d.status()["error"] or ""))
+    wait(lambda: d.rec.jobs.qsize())
     d.stop(wait=True)
+    assert "transcription failed" in d.status()["job"] and "Nothing was written down" in d.status()["job"]
+
+
+def test_stop_while_loading_ends_the_start(slow, monkeypatch):
+    d, loaded, on = slow
+    monkeypatch.setattr("keepalong.recorder.LOAD_S", 20)
+    replies = []
+    first = threading.Thread(target=lambda: replies.append(d.start("Call", ["mic"])))
+    first.start()
+    wait(lambda: [p for p in pending(d.cfg) if p.endswith(".pcm")])
+    new, began = d.beginning, time.monotonic()
+    r = d.stop()
+    assert r["ok"] and "stopped before it began" in r["note"] and time.monotonic() - began < 3
+    first.join()
+    assert not replies[0]["ok"] and "stopped before it began" in replies[0]["error"]
+    assert all(p.poll() is not None for p in new.procs.values()) and not d.rec
+    assert pending(d.cfg) == [] and not list(d.cfg.meetings.iterdir()) and not d.cfg.under_way.exists()
+    loaded.touch()
+    assert d.start("Call", ["mic"])["ok"] and d.stop(wait=True)["ok"]  # the next one is not ended
+
+
+def test_an_error_after_the_microphone_is_on_keeps_nothing(slow, monkeypatch):
+    d, loaded, on = slow
+    monkeypatch.setattr("keepalong.recorder.LOAD_S", 20)
+    d.cfg.capture_screen = True
+    began = []
+
+    def full(self, turn_on):
+        if turn_on:
+            began.append(self)
+            raise OSError(28, "No space left on device")
+    monkeypatch.setattr("keepalong.recorder.Recording.set_screen", full)
+
+    def ready():
+        wait(lambda: [p for p in pending(d.cfg) if p.endswith(".pcm")])
+        loaded.touch()
+    threading.Thread(target=ready, daemon=True).start()
+    r = d.start("Call", ["mic"])
+    assert not r["ok"] and "No space left" in r["error"] and not d.rec
+    assert pending(d.cfg) == [] and not list(d.cfg.meetings.iterdir())
+    assert all(p.poll() is not None for p in [*began[0].procs.values(), began[0].awake])
+
+
+def test_without_a_model_the_sound_is_not_held_in_memory_and_stop_is_quick(slow):
+    d, loaded, on = slow
+    d.whisper.wrong = TimeoutError("whisper-server did not start")
+    d.start("Call", ["mic"])
+    loaded.touch()
+    wait(lambda: d.status()["error"])
+    wait(lambda: d.rec.jobs.qsize() >= 2)
+    assert not any(isinstance(x, bytes) for job in list(d.rec.jobs.queue) for x in job)
+    for _ in range(100):
+        d.rec._queue(datetime.now(), "Mic", b"xx")
+    began = time.monotonic()
+    d.stop(wait=True)
+    assert time.monotonic() - began < 8 and len([p for p in pending(d.cfg) if p.endswith(".pcm")]) >= 102
+
+
+def test_a_recording_that_ends_while_it_is_read(cfg):  # noqa: F811
+    class Ends(Daemon):
+        @property
+        def rec(self):
+            now, self.now = self.now, None
+            return now
+
+        @rec.setter
+        def rec(self, to):
+            self.now = to
+    d = Ends(cfg)
+    rec = Recording(cfg, Says(), MeetingRouter(storage.new_meeting(cfg.meetings, "Call")), ["mic"])
+    d.now = rec
+    assert d.status()["recording"]
+    d.now = rec
+    assert d._current() == (rec.folder, True)
+
+
+@pytest.mark.parametrize("wanted", [None, False])
+def test_what_is_written_down_later_gets_its_notes_once(slow, monkeypatch, wanted):
+    d, loaded, on = slow
+    d.cfg.auto_summarize = True
+    asked = []
+
+    def notes(folder):
+        asked.append(folder)
+        storage.notes_path(folder).write_text("Notes")
+    monkeypatch.setattr(d, "_meeting_notes", notes)
+    d.whisper.wrong = TimeoutError("whisper-server did not start")
+    folder = Path(d.start("Call", ["mic"])["path"])
+    loaded.touch()
+    wait(lambda: d.status()["error"] and d.rec.spool.sounds())
+    d.note("A question")  # no notes about this alone
+    d.stop(wanted, wait=True)
+    d._write_leftovers()
+    assert asked == []
+    d.whisper.wrong = None
+    d._write_leftovers()
+    d._write_leftovers()
+    assert asked == ([] if wanted is False else [folder]) and pending(d.cfg) == []
+
+
+def test_notes_after_a_crash_wait_for_the_words(cfg, monkeypatch):  # noqa: F811
+    r = MeetingRouter(storage.new_meeting(cfg.meetings, "Budget"))
+    r.write(datetime.now(), "=== Started ===\n")
+    left_behind(cfg, r, [(datetime.now(), "Mic", "Rents rose in the north.")])
+    cfg.under_way.write_text(json.dumps({"folder": str(r.folder), "title": "Budget"}))
+    cfg.auto_summarize = True
+    d, asked, tries = daemon(cfg), [], []
+
+    def ensure(language=None):
+        tries.append(language)
+        if len(tries) < 3:
+            raise TimeoutError("whisper-server did not start")
+    d.whisper.ensure = ensure
+    monkeypatch.setattr(d, "_meeting_notes", lambda folder: asked.append((folder, agents.spoken(folder))))
+    monkeypatch.setattr("keepalong.daemon.time", SimpleNamespace(**{**vars(time), "sleep": lambda s: time.sleep(0.05)}))  # an hour
+    d._recover()
+    wait(lambda: asked)
+    time.sleep(0.3)
+    assert len(asked) == 1 and asked[0][0] == r.folder and "Rents rose" in asked[0][1][0] and pending(cfg) == []
+
+
+def test_the_line_about_kept_sound_goes_also_when_the_talk_has_changed(slow, monkeypatch):
+    d, loaded, on = slow
+    c = conference.create(d.cfg, "Workshop", "2026-01-05")
+    d.whisper.wrong = TimeoutError("whisper-server did not start")
+    assert d.start(context="conference", conf_ref=c.name, sources=["mic"])["ok"]
+    loaded.touch()
+    wait(lambda: d.status()["error"] and d.rec.spool.sounds())
+    d.stop(wait=True)
+    assert "every hour" in d.status()["job"]
+    monkeypatch.setattr("keepalong.recorder.ConferenceRouter.info", lambda self, root: {"meeting": "Workshop/Next talk", "title": "Next talk"})
+    d.whisper.wrong = None
+    d._write_leftovers()
+    assert pending(d.cfg) == [] and d.status()["job"] is None
 
 
 def test_a_server_that_is_still_loading_is_waited_for_not_taken_as_ready(tmp_path):
@@ -231,3 +372,24 @@ def test_killed_while_the_model_is_loading(whisper, context):
     assert len(files) == 1
     lines = said(files[0].parent)
     assert [f"sentence {n + 1}." in l for n, l in enumerate(lines)] == [True] * left
+
+
+def test_ended_by_macos_while_the_model_is_loading(whisper):
+    real = whisper
+    p = real.up()
+    replies = []
+    first = threading.Thread(target=lambda: replies.append(real.call("/start", {"title": "Call", "sources": ["mic"]})), daemon=True)
+    first.start()
+    wait(real.waiting, 60)
+
+    def microphone():
+        return subprocess.run(["pgrep", "-f", str(real.home / "capture")], capture_output=True).returncode == 0
+    assert microphone()
+    began = time.monotonic()
+    p.send_signal(signal.SIGTERM)
+    wait(lambda: not microphone())
+    assert time.monotonic() - began < 4
+    p.wait(15)
+    first.join(5)
+    assert not replies[0]["ok"] and "stopped before it began" in replies[0]["error"]
+    assert not real.waiting() and not list((real.home / "m").glob("*/meta.json")) and not (real.support / "recording.json").exists()

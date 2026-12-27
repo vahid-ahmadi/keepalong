@@ -27,7 +27,7 @@ from socketserver import TCPServer
 
 from . import agents, conference, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
-from .recorder import ConferenceRouter, MeetingRouter, Recording, Spool, shrink
+from .recorder import CalledOff, ConferenceRouter, MeetingRouter, Recording, Spool, shrink
 from .transcribe import RATE, Segmenter
 
 TOKEN_FILE = SUPPORT / "token"
@@ -36,7 +36,8 @@ BEAT = 30  # seconds between two signs of life while recording
 NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
 LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
 SAVED_AUDIO = "Saved audio of "  # and one it does not show
-NO_MODEL = "transcription failed, because the speech model did not start. The sound is kept, and tried again every hour"
+NO_MODEL = "transcription failed, because the speech model did not start. The sound is kept for a week, and Keepalong tries again every hour"
+LOST = "transcription failed, because the speech model did not start. Nothing was written down"
 KEEP_DAYS = 7  # sound that could not be written down is deleted after this long
 
 
@@ -62,6 +63,9 @@ class Daemon:
         self.whisper = engines.make(cfg, self.whisper_log)
         self.rec: Recording | None = None
         self.lock = threading.RLock()
+        self.beginning: Recording | None = None  # the one that is starting
+        self.called_off = threading.Event()  # that start has to end now
+        self.kept: dict[Path, str] = {}  # sound that waits for a speech model: its folder, and the job that says so
         self.jobs: dict[str, str] = {}  # background jobs: target -> state
         self.finishing: list[threading.Thread] = []  # recordings still being transcribed and filed
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
@@ -94,13 +98,14 @@ class Daemon:
                 log(f"could not close {folder.name}: {e}")
 
         def run():
+            nonlocal broken_off
             self._shrink_audio(wavs)
-            self._write_leftovers()
-            if broken_off:
-                self._late_notes(broken_off[0])
             while True:
-                time.sleep(3600)  # for what could not be written yet: no speech model, a drive that is away
                 self._write_leftovers()
+                if broken_off and agents.spoken(broken_off[0]):
+                    self._late_notes(broken_off[0])
+                    broken_off = None
+                time.sleep(3600)  # for what could not be written yet: no speech model, a drive that is away
         threading.Thread(target=run, daemon=True).start()
 
     def _late_notes(self, folder: Path):
@@ -145,6 +150,8 @@ class Daemon:
             except Exception as e:  # it is kept, and tried again later
                 log(f"sound in {folder} could not be written down yet: {e}")
             finally:
+                if not spool.sounds() and self.jobs.get(name := self.kept.pop(folder, None)) == NO_MODEL:
+                    self.jobs.pop(name, None)
                 spool.close()
 
     def _delete_old(self, spool: Spool):
@@ -184,12 +191,12 @@ class Daemon:
                 rec.catch_up(f)
                 for p, s in dates.items():  # the newest transcript is the latest recording, and this one is not
                     os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
-            if self.jobs.get(name := router.info(self.cfg.meetings)["meeting"]) == NO_MODEL:
-                self.jobs.pop(name, None)
         finally:
             self._job_done(key)
             if rec.recovered:
                 log(f"wrote down {rec.recovered} more lines of {router.folder.name}")
+        if spool.known.get("notes") and not spool.sounds():
+            self._late_notes(router.folder)
 
     def _keep_mark(self, rec: Recording):
         """Say on the disk that something is recorded, and until when, for the case that this recorder dies."""
@@ -484,7 +491,8 @@ class Daemon:
     def _current(self, ref=None) -> tuple[Path | None, bool]:
         """(folder, live): the recording under way, or the one asked for, or the latest."""
         with self._look():
-            live = self.rec.router.info(self.cfg.meetings)["meeting"] if self.rec and not ref else None
+            rec = self.rec  # once: it can change meanwhile
+            live = rec.router.info(self.cfg.meetings)["meeting"] if rec and not ref else None
         return storage.find(self.cfg.meetings, live or ref), bool(live)
 
     def ask(self, question: str, agent=None, history=None, ref=None) -> dict:
@@ -603,8 +611,10 @@ class Daemon:
         if not self.starting.acquire(blocking=False):
             return {"ok": False, "error": "A recording is starting already."}
         try:
+            self.called_off = threading.Event()
             return self._start(*args, **kwargs)
         finally:
+            self.beginning = None
             self.starting.release()
 
     def _start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
@@ -642,14 +652,17 @@ class Daemon:
                                                   "a drive, connect it. Or choose another folder in Settings > Change "
                                                   "Recordings Folder."}
             rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
+            rec.called_off = self.called_off
+            self.beginning = rec
             try:
                 rec.start()
             except Exception as e:
                 log(f"start failed: {e}")
-                if isinstance(router, MeetingRouter) and not rec.threads:  # nothing was recorded: leave no empty folder
+                if isinstance(router, MeetingRouter):  # nothing was recorded: leave no empty folder
                     shutil.rmtree(router.folder, ignore_errors=True)
-                elif rec.threads:  # the helpers already run: never leave them recording with nothing to stop them
-                    rec.stop()
+                self._job_done("")  # the speech program may still be loading
+                if isinstance(e, CalledOff):
+                    return {"ok": False, "error": str(e)}
                 return {"ok": False, "error": f"The recording could not start: {e}. Run keepalong doctor in Terminal to "
                                               "see what is missing."}
             self.rec = rec
@@ -659,24 +672,34 @@ class Daemon:
 
     def stop(self, do_summary=None, wait=False) -> dict:
         """Stop capture now; finishing queued audio and notes run in the background."""
+        early = self.starting.locked() and not self.rec
+        if early:  # the microphone goes off now, not when the speech model is there
+            self.called_off.set()
         with self.lock:
             rec, self.rec = self.rec, None
             if rec:  # whatever happens from here on, the recording did not break off
                 with suppress(OSError):
                     self.cfg.under_way.unlink()
         if not rec:
-            return {"ok": False, "error": "Not recording."}
+            return {"ok": True, "note": "The recording was stopped before it began. Nothing was kept."} if early else \
+                {"ok": False, "error": "Not recording."}
         want = do_summary if do_summary is not None else providers.automatic(self.cfg)
         info = rec.router.info(self.cfg.meetings)
         name = info["meeting"]
 
         def finish():
             try:
+                if rec.spool and not rec.loaded.is_set():
+                    with suppress(OSError):
+                        rec.spool.know(rec.tracker.current, notes=want)  # written down later: the notes come then
                 rec.stop()
             except Exception:
                 log(traceback.format_exc())
             finally:
-                self.jobs[name] = NO_MODEL if rec.unwritten else "transcribed"  # whatever happened, it is no longer being finished
+                if rec.unwritten:
+                    self.kept[rec.spool.folder] = name
+                # Whatever happened, it is no longer being finished.
+                self.jobs[name] = NO_MODEL if rec.unwritten else LOST if rec.lost else "transcribed"
                 with self.lock:
                     if not self.rec and not any(v.startswith(("transcribing", "finishing")) for v in self.jobs.values()):
                         self.whisper.stop()
@@ -684,7 +707,7 @@ class Daemon:
             self._learn(rec)
             if isinstance(rec.router, ConferenceRouter):
                 self.conference_work(rec.router.conf, force=True, notes_on=want)
-            elif want and agents.spoken(rec.router.folder):  # nothing said: nothing to write notes about
+            elif want and not rec.unwritten and agents.spoken(rec.router.folder):  # nothing said: nothing to write notes about
                 self._meeting_notes(rec.router.folder)
 
         self.jobs[name] = "finishing transcription"
@@ -896,7 +919,11 @@ class Daemon:
     def status(self) -> dict:
         self.cfg.find_agents()
         with self._look():
-            s = {"recording": bool(self.rec), "cut_off": self._cut_off(), "job": self._job(), "meetings_dir": str(self.cfg.meetings),
+            rec, new = self.rec, self.beginning  # once: they can change meanwhile
+            job = self._job()
+            if new and new.threads and not rec:
+                job = f"Starting. The {'sound' if new.sources == ['system'] else 'microphone'} is already on."
+            s = {"recording": bool(rec), "cut_off": self._cut_off(), "job": job, "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "words": self.cfg.words,
@@ -904,8 +931,8 @@ class Daemon:
                  "agents": agents.installed(self.cfg), "needs_ai": agents.needed(self.cfg), "speech_model": engines.name(self.cfg),
                  "apple_speech": engines.apple_available(), "ask_model": self._ask_model(),
                  "auto_notes": providers.automatic(self.cfg), "ask_notes": self._ask_notes(), "notes_by": self._notes_by()}
-            if self.rec:
-                s.update(self.rec.status())
+            if rec:
+                s.update(rec.status())
             return s
 
 
@@ -1008,6 +1035,11 @@ def serve(cfg: Config | None = None):
     except KeyboardInterrupt:
         pass
     finally:
+        under_way = d.starting.locked()
+        d.called_off.set()  # a start that waits for the speech model ends now, and the microphone goes off
+        d.starting.acquire(timeout=60)  # and kept, so nothing starts any more
+        if under_way:
+            time.sleep(0.5)  # its caller gets the answer
         if d.rec:
             d.stop(False, wait=True)
         for t in d.finishing:  # a recording stopped a moment ago still has lines to write and files to close

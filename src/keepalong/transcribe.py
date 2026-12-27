@@ -197,6 +197,9 @@ class Whisper:
             raise TimeoutError("whisper-server did not start")
 
     def stop(self):
+        loading = self.proc
+        if loading and not self.ready:  # ensure() has the lock until the model is there, so end that first
+            loading.terminate()
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 self.proc.terminate()

@@ -236,6 +236,10 @@ class Spool:
             self.fd = None
 
 
+class CalledOff(Exception):
+    """A start that was ended before it was answered."""
+
+
 class Recording:
     def __init__(self, cfg: Config, whisper: Whisper, router, sources: list[str], log=print, language=None):
         self.cfg = cfg
@@ -281,7 +285,8 @@ class Recording:
         self.load_lock = threading.Lock()
         self.answered = False  # the start was answered with a yes
         self.no_model: Exception | None = None  # why the speech model did not start
-        self.unwritten = False  # sound was left in the spool for want of a model
+        self.unwritten = self.lost = False  # for want of a model, sound was left in the spool, or is gone
+        self.called_off = threading.Event()  # someone pressed Stop, or this program has to end, before the start was answered
         self.last_words = time.time()
         self.awake: subprocess.Popen | None = None
         self.wav_start: dict[str, float] = {}  # source: when its sound file began, by the clock
@@ -289,6 +294,13 @@ class Recording:
     # ------------------------------------------------------------ lifecycle
 
     def start(self):
+        try:
+            self._start()
+        except BaseException:
+            self._discard()
+            raise
+
+    def _start(self):
         languages.check(self.cfg.model, self.language)
         live = not any(s.startswith("file:") for s in self.sources)
         self.loading = threading.Thread(target=self._load, daemon=True)
@@ -307,16 +319,10 @@ class Recording:
                 t = threading.Thread(target=self._capture, args=(src,), daemon=True)
                 t.start()
                 self.threads.append(t)
-            self.loading.join(LOAD_S if live else None)
-        with self.load_lock:
-            self.answered = not self.no_model
-        if not self.answered:
-            self._discard()
-            raise self.no_model
-        self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})", self.started)
-        worker = threading.Thread(target=self._worker, daemon=True)
-        worker.start()
-        self.worker = worker
+            end = time.monotonic() + LOAD_S
+            while self.loading.is_alive() and not self.called_off.is_set() and (time.monotonic() < end or not live):
+                self.loading.join(0.1)
+        self._go_on()
         self._stay_awake()
         if self.filming:
             self._start_film()
@@ -325,6 +331,18 @@ class Recording:
                 threading.Thread(target=self._screen_after_film, daemon=True).start()
             else:
                 self.set_screen(True)
+        with self.load_lock:
+            self._go_on()
+            self.answered = True
+        self.marker(f"Started ({', '.join(self.label(s) for s in self.sources)})", self.started)
+        self.worker = threading.Thread(target=self._worker, daemon=True)
+        self.worker.start()
+
+    def _go_on(self):
+        if self.called_off.is_set():
+            raise CalledOff("The recording was stopped before it began. Nothing was kept.")
+        if self.no_model:
+            raise self.no_model
 
     def _load(self):
         """Start the speech model. Once the start is answered with a yes, try for as long as the recording lasts."""
@@ -348,14 +366,23 @@ class Recording:
     def _model_error(self) -> str | None:
         if not self.no_model:
             return None
-        return f"The speech model did not start: {self.no_model}. " + (
+        return f"The speech model has not started ({self.no_model}). " + (
             "What is said is kept, and written down later." if self.spool and not self.spool_failed else
             "Nothing is written down until it does.")
 
     def _discard(self):
         """The start was refused: nothing that was heard meanwhile is kept."""
         self._end_capture()
-        self.threads = []
+        if self.film:
+            try:
+                self.film.wait(5)
+            except subprocess.TimeoutExpired:
+                self.film.kill()
+                self.film.wait()
+            self.film_path.unlink(missing_ok=True)
+        if self.awake:
+            self.awake.terminate()
+            self.awake.wait()
         for src, wav in self.wavs.items():
             wav.close()
             self._audio(src).unlink(missing_ok=True)
@@ -365,7 +392,11 @@ class Recording:
             self.spool.close()
 
     def _end_capture(self):
-        self.stopping = True
+        with self.film_lock:  # nothing that looks at the screen starts after this
+            self.stopping = True
+            self.set_screen(False)
+            if self.film and self.film.poll() is None:
+                self.film.terminate()  # it closes its file by itself
         for p in list(self.procs.values()):
             if p.poll() is None:
                 p.terminate()
@@ -373,11 +404,6 @@ class Recording:
             t.join(10)
 
     def stop(self):
-        with self.film_lock:  # nothing that looks at the screen starts after this
-            self.stopping = True
-            self.set_screen(False)
-            if self.film and self.film.poll() is None:
-                self.film.terminate()  # it closes its file by itself
         self._end_capture()
         self.jobs.put(None)
         self.worker.join(600)  # let queued utterances finish
@@ -502,7 +528,8 @@ class Recording:
         tmp.unlink(missing_ok=True)
 
     def _queue(self, when: datetime, label: str, pcm: bytes):
-        self.jobs.put((when, label, pcm, self._spool("put", when, label, pcm)))
+        file = self._spool("put", when, label, pcm)
+        self.jobs.put((when, label, None if file else pcm, file))  # not twice: without a model this can go on for hours
 
     def _spool(self, step: str, *args):
         """The spool is a safety net. When it fails, e.g. on a full disk, the recording goes on without it."""
@@ -554,7 +581,7 @@ class Recording:
                 self._queue(t0 + timedelta(seconds=offset), label, pcm)
                 probes = 0
             if realtime and self.language == languages.AUTO and not self.tracker.sure and probes < len(PROBE_S) \
-                    and seg.speech * FRAME / RATE >= PROBE_S[probes]:
+                    and (self.loaded.is_set() or not self.loading) and seg.speech * FRAME / RATE >= PROBE_S[probes]:
                 probes += 1
                 self.jobs.put((None, label, b"".join(seg.cur)))
         for offset, pcm in seg.flush():
@@ -724,12 +751,19 @@ class Recording:
 
     def _worker(self):
         while (job := self.jobs.get()) is not None:
-            while self.loading and not self.loaded.wait(0.2) and self.loading.is_alive():
+            when, label, pcm, file = *job, *[None] * (4 - len(job))
+            while self.loading and self.loading.is_alive() and not self.loaded.wait(0.2):
                 pass
             if self.loading and not self.loaded.is_set():  # stopped without a model: the spool keeps the sound for later
-                self.unwritten = self.unwritten or bool(job[3:] and job[3])
+                self.unwritten |= bool(file)
+                self.lost |= bool(when and not file)
                 continue
-            self._write_down(*job)
+            try:
+                pcm = file.read_bytes() if pcm is None else pcm
+            except OSError as e:
+                self.log(f"a sound could not be read back: {e}")
+                continue
+            self._write_down(when, label, pcm, file)
         self._spool("close")
 
     def _write_down(self, when: datetime | None, label: str, pcm: bytes, file: Path | None = None):
