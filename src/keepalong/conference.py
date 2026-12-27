@@ -65,6 +65,16 @@ def _hm(t: str) -> str:
     return t if len(t) == 8 else t + ":00"
 
 
+def _clock(t: str) -> str:
+    """9:05, 09:05 or 09:05:30, as HH:MM:SS."""
+    for form in ("%H:%M", "%H:%M:%S"):
+        try:
+            return f"{datetime.strptime(str(t).strip(), form):%H:%M:%S}"
+        except ValueError:
+            pass
+    raise ValueError(f"{t!r} is not a time. Give it as HH:MM, for example 09:05.")
+
+
 def surname(speaker: str) -> str:
     name = re.split(r"[(,]", speaker or "")[0].strip()
     return name.split()[-1] if name else "Talk"
@@ -222,7 +232,16 @@ class Conference:
 
     # ---- metadata
     def meta(self) -> dict:
-        return self._load(self.meta_file, _check_meta) if self.meta_file.exists() else {"name": self.root.name}
+        if not self.meta_file.exists():
+            return {"name": self.root.name}
+        m = self._load(self.meta_file, _check_meta)
+        for b in m.get("boundaries", {}).values():
+            for k in {"start", "end"} & b.keys():
+                try:
+                    b[k] = _clock(b[k])
+                except ValueError:  # typed by hand: without it, the programme's own time counts
+                    del b[k]
+        return m
 
     def _load(self, p: Path, check):
         """What was read last if the file is damaged meanwhile: a recording must go on, and above all stop."""
@@ -260,6 +279,7 @@ class Conference:
             e = dict(e)
             e.setdefault("title", e.get("paper", ""))
             e.setdefault("kind", "talk")
+            e.update({k: "" if e[k] is None else str(e[k]) for k in ("title", "speaker") if k in e})  # 1984 can be a title
             out.append(e)
         return sorted(out, key=lambda e: (e["date"], e["start"]))
 
@@ -520,13 +540,15 @@ class Conference:
         if not e:
             raise ValueError(f"No talk matches {talk!r}.")
 
+        starts_at, ends_at = (t and _clock(t) for t in (starts_at, ends_at))  # before anything is saved
+
         def fn(m):
             b = m["boundaries"].setdefault(e["folder"], {})
             if starts_at:
-                b["start"] = _hm(starts_at)
+                b["start"] = starts_at
                 b["start_manual"] = True
             if ends_at:
-                b["end"] = _hm(ends_at)
+                b["end"] = ends_at
                 b["end_manual"] = True
         self.update(fn)
         return {"talk": e["folder"], **self.refile(e["date"])}

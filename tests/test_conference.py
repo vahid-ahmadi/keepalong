@@ -228,3 +228,33 @@ def test_stop_stops_whatever_is_wrong_with_the_folder(conf, monkeypatch):
     d.rec.stop = lambda: stopped.append(1)
     monkeypatch.setattr(ConferenceRouter, "info", lambda *_: 1 / 0)
     assert d.stop(do_summary=False, wait=True)["ok"] and stopped == [1]
+
+
+def test_a_badly_typed_time_is_refused_or_ignored_and_never_stops_a_recording(conf):
+    cfg, c = conf
+    before = c.meta_file.read_text()
+    for bad in ("9.05", "25:00", "soon"):
+        with pytest.raises(ValueError, match="not a time"):
+            c.set_boundary("Dyrda", bad)
+    assert c.meta_file.read_text() == before
+    folder = c.set_boundary("Dyrda", "9:55")["talk"]
+    assert c.meta()["boundaries"][folder]["start"] == "09:55:00"
+    m = c.meta()
+    m["boundaries"][folder] = {"start": "soon", "end": "10:58"}  # by hand
+    c.meta_file.write_text(json.dumps(m))
+    c = conference.find(cfg, "Test")
+    assert c.route(at("10:57:00")).name == c.route(at("10:30:00")).name != conference.BREAKS
+    assert c.route(at("10:59:00")).name == conference.BREAKS
+
+
+def test_a_number_as_a_title(conf):
+    from keepalong.daemon import Daemon
+    from keepalong.recorder import ConferenceRouter, Recording
+    cfg, c = conf
+    s = json.loads(c.sched_file.read_text())
+    s[0]["title"], s[0]["speaker"] = 1984, None
+    c.sched_file.write_text(json.dumps(s))
+    c = conference.find(cfg, "Test")
+    assert c.talks()[0]["title"] == "1984" and c.talks()[0]["speaker"] == ""
+    rec = Recording(cfg, Daemon(cfg).whisper, ConferenceRouter(c), ["mic"], log=lambda m: None)
+    assert "1984" in rec._hint(at("09:40:00"))
