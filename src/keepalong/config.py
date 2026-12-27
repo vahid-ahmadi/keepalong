@@ -84,7 +84,7 @@ class Config:
 
     @property
     def whisper_socket(self) -> Path:
-        return SUPPORT / "whisper.sock"
+        return SUPPORT / f"whisper-{os.getpid()}.sock"  # not shared with a speech program that a crash left loading
 
     @property
     def under_way(self) -> Path:

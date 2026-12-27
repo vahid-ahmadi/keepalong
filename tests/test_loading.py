@@ -368,6 +368,15 @@ def whisper():
     shutil.rmtree(home, ignore_errors=True)
 
 
+def test_the_sockets_of_dead_recorders_are_cleared_and_no_others(tmp_path):
+    dead = subprocess.Popen(["/usr/bin/true"])
+    dead.wait()
+    for name in ("whisper.sock", f"whisper-{dead.pid}.sock", f"whisper-{os.getppid()}.sock", "whisper-mine.sock"):
+        (tmp_path / name).touch()
+    Whisper("x", "y", tmp_path / f"whisper-{os.getpid()}.sock")._clear()
+    assert {p.name for p in tmp_path.iterdir()} == {f"whisper-{os.getppid()}.sock", "whisper-mine.sock"}
+
+
 @pytest.mark.parametrize("context", ["meeting", "conference"])
 def test_killed_while_the_model_is_loading(whisper, context):
     real = whisper

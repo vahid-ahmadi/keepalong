@@ -16,6 +16,7 @@ import http.client
 import io
 import json
 import math
+import os
 import re
 import socket
 import subprocess
@@ -178,6 +179,7 @@ class Whisper:
                     raise FileNotFoundError("there is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again")
                 self.ready = False
                 self.sock.unlink(missing_ok=True)
+                self._clear()
                 self.proc = subprocess.Popen(self.cmd, stdout=self.log or subprocess.DEVNULL,
                                              stderr=self.log or subprocess.DEVNULL)
             deadline = time.time() + wait
@@ -195,6 +197,20 @@ class Whisper:
                         pass
                 time.sleep(0.25)
             raise TimeoutError("whisper-server did not start")
+
+    def _clear(self):
+        """The sockets of recorders that are gone."""
+        for p in self.sock.parent.glob("whisper*.sock"):
+            pid = p.stem.partition("-")[2]
+            try:
+                if pid:
+                    os.kill(int(pid), 0)
+                    continue
+            except ProcessLookupError:
+                pass
+            except (OSError, ValueError):
+                continue
+            p.unlink(missing_ok=True)
 
     def stop(self):
         loading = self.proc
