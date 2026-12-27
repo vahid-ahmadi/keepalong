@@ -62,7 +62,7 @@ def proxy(monkeypatch):
 
 @pytest.fixture
 def dead_proxy(proxy):
-    with socket.socket() as s:  # bound but not listening: every connection is refused
+    with socket.socket() as s:  # bound but not listening: no connection is answered
         s.bind(("127.0.0.1", 0))
         proxy(s.getsockname()[1])
         yield
@@ -80,6 +80,7 @@ def test_the_recorder_answers_with_a_proxy_set(serve, dead_proxy, monkeypatch, t
 
 @pytest.mark.parametrize("cls, bind, host", [(ThreadingHTTPServer, "127.0.0.1", "127.0.0.1"),
                                              (ThreadingHTTPServer, "127.0.0.1", "localhost"),
+                                             (ThreadingHTTPServer, "127.0.0.1", "0.0.0.0"),
                                              (V6, "::1", "[::1]")])
 def test_a_local_model_answers_with_a_proxy_set(serve, dead_proxy, cls, bind, host):
     port, seen = serve(cls, bind)
