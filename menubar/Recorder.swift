@@ -434,7 +434,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         field.drawsBackground = true
         field.placeholderString = "Marie Curie, polonium, Radium Institute"
         field.frame = NSRect(x: 0, y: 56, width: 300, height: 66)
-        let label = NSTextField(labelWithString: "Your name (for the notes)")
+        let label = NSTextField(labelWithString: "Your name (for notes and answers)")
         label.frame = NSRect(x: 0, y: 28, width: 300, height: 17)
         let me = NSTextField(string: mine)
         me.setAccessibilityLabel(label.stringValue)
