@@ -201,6 +201,9 @@ class Daemon:
     def _keep_mark(self, rec: Recording):
         """Say on the disk that something is recorded, and until when, for the case that this recorder dies."""
         p = self.cfg.under_way
+        self.mark_before = None
+        with suppress(OSError):  # the notice of an earlier recording, which counts again if this start is refused
+            self.mark_before = p.read_bytes(), p.stat().st_mtime_ns
         try:
             p.unlink(missing_ok=True)
             p.touch(0o600)
@@ -663,6 +666,11 @@ class Daemon:
                 if rec.threads:  # the mark of this one, not of an earlier one that broke off
                     with suppress(OSError):
                         self.cfg.under_way.unlink()
+                        if self.mark_before:
+                            text, when = self.mark_before
+                            self.cfg.under_way.touch(0o600)
+                            self.cfg.under_way.write_bytes(text)
+                            os.utime(self.cfg.under_way, ns=(when, when))
                 if isinstance(router, MeetingRouter):  # nothing was recorded: leave no empty folder
                     shutil.rmtree(router.folder, ignore_errors=True)
                 self._job_done("")  # the speech program may still be loading
