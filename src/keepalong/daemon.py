@@ -7,6 +7,7 @@ so a web page in your browser cannot start a recording.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
 import signal
@@ -23,10 +24,11 @@ from pathlib import Path
 
 from . import agents, conference, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
-from .recorder import ConferenceRouter, MeetingRouter, Recording
+from .recorder import ConferenceRouter, MeetingRouter, Recording, Spool
 from .transcribe import RATE, Segmenter
 
 TOKEN_FILE = SUPPORT / "token"
+KEEP_DAYS = 7  # sound that could not be written down is deleted after this long
 
 
 def token() -> str:
@@ -63,7 +65,7 @@ class Daemon:
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     def _recover(self):
-        """Close recordings that a crash or a power cut left open. Their words are on the disk already."""
+        """Close recordings that a crash or a power cut left open, and write down the sound they left."""
         for folder in storage.meetings(self.cfg.meetings)[:20]:
             meta = storage.read_meta(folder)
             if not meta.get("start") or meta.get("end") or "source_file" in meta or meta.get("context") != "meeting":
@@ -74,6 +76,95 @@ class Daemon:
                 log(f"closed {folder.name}, which was interrupted")
             except OSError as e:
                 log(f"could not close {folder.name}: {e}")
+
+        def run():
+            while True:
+                self._write_leftovers()
+                time.sleep(3600)  # for what could not be written yet: no speech model, a drive that is away
+        threading.Thread(target=run, daemon=True).start()
+
+    def _write_leftovers(self):
+        """Write down the sound that recordings left behind. One under way holds the lock of its own."""
+        for folder in sorted(self.cfg.pending.glob("*")):
+            try:
+                spool = Spool(folder)
+            except OSError:
+                continue
+            try:
+                self._catch_up(spool)
+            except Exception as e:  # it is kept, and tried again later
+                log(f"sound in {folder} could not be written down yet: {e}")
+            finally:
+                spool.close()
+
+    def _catch_up(self, spool: Spool):
+        oldest = datetime.now() - timedelta(days=KEEP_DAYS)
+        old = [f for f in spool.sounds() if Spool.about(f)[0] < oldest]
+        for f in old:
+            spool.done(f)
+        if old:
+            log(f"deleted {len(old)} sounds that could not be written down in {KEEP_DAYS} days")
+        if not spool.sounds():
+            return
+        router = self._router_of(spool.known)
+        if not router:
+            log(f"deleted the unwritten sound of {spool.known['folder']}, which is gone")
+            for f in spool.sounds():
+                spool.done(f)
+            return
+        language = spool.known["language"]
+        try:
+            engines.check(self.cfg, language)
+        except ValueError:  # the speech model was changed meanwhile
+            language = languages.AUTO
+        rec = Recording(self.cfg, self.whisper, router, spool.known["sources"], log=log, language=language)
+        rec.spool = spool
+        if heard := spool.known.get("heard"):
+            rec.tracker.current, rec.tracker.evidence = heard, {heard: 1.0}
+        key = f"{storage.ident(self.cfg.meetings, router.folder)}, last sentences"
+        try:
+            for f in spool.sounds():
+                self._wait_for_quiet(key)
+                rec.whisper = self.whisper
+                rec.whisper.ensure(language)
+                dates = {p: p.stat() for p in router.folder.rglob("transcript.txt")}
+                rec.catch_up(f)
+                for p, s in dates.items():  # the newest transcript is the latest recording, and this one is not
+                    os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
+        finally:
+            with self.lock:
+                self.jobs.pop(key, None)
+                if not self.rec and not any(self._busy(v) for v in self.jobs.values()):
+                    self.whisper.stop()
+        log(f"wrote down what was left of {router.folder.name}")
+
+    def _router_of(self, known: dict):
+        """Where the lines of an interrupted recording go. None: it was deleted."""
+        folder = Path(known["folder"])
+        if known["context"] == "conference":
+            same = [c for c in conference.all_conferences(self.cfg) if c.root == folder or c.name == known["conference"]]
+            if same:
+                return ConferenceRouter(min(same, key=lambda c: c.root != folder))
+        elif folder.is_dir() and storage.read_meta(folder).get("start") in (known["start"], None):
+            return MeetingRouter(folder)
+        elif known["start"]:  # renamed since
+            for p in storage.meetings(folder.parent):
+                meta = storage.read_meta(p)
+                if meta.get("start") == known["start"] and "source_file" not in meta:
+                    return MeetingRouter(p)
+        if not folder.parent.is_dir():
+            raise OSError(f"{folder.parent} is not there. If it is on a drive, connect it")
+        return None
+
+    def _wait_for_quiet(self, key: str):
+        """A recording comes first: the speech program is shared."""
+        while True:
+            with self.lock:
+                if not self.rec and not any(self._busy(v) for k, v in self.jobs.items() if k != key):
+                    self.jobs[key] = "transcribing"
+                    return
+                self.jobs.pop(key, None)
+            time.sleep(1)
 
     # ------------------------------------------------------------ language
 
@@ -795,6 +886,7 @@ def serve(cfg: Config | None = None):
             d.stop(False, wait=True)
         for t in d.finishing:  # a recording stopped a moment ago still has lines to write and files to close
             t.join(110)
+        d.whisper.ensure = lambda *_: threading.Event().wait()  # what still waits is written down next time
         d.whisper.stop()
 
 

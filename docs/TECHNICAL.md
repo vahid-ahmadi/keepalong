@@ -30,6 +30,10 @@ capture system ┘            └────────────┘        
   drops words Whisper invents in silence, and drops sentences more than 75 % similar to one
   of the last 12. That last check is shared across sources, so the mic picking up the call
   from your speakers isn't written twice.
+- Until its line is written, the sound of each utterance waits in `pending/` beside the settings (folder for you only, deleted at
+  once afterwards). After a crash the recorder writes down what is left when it starts, and tries again every hour what it could not
+  write: no speech model, or a drive that is away. Sound that fails twice, is 7 days old or belongs to a deleted recording is deleted.
+  `"spool": false` turns this off.
 - The control API listens only on 127.0.0.1 and needs a random token
   (`~/Library/Application Support/keepalong/token`), so web pages cannot start a recording.
 

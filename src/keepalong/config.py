@@ -65,6 +65,7 @@ class Config:
     vad_ratio: float = 2.0  # speech = louder than noise floor x this
     vad_min_level: float = 60.0  # ... and louder than this RMS (16-bit)
     keep_audio: bool = False  # also save audio.wav per meeting
+    spool: bool = True  # keep the sound that is not text yet in a private file, so a crash does not lose it
     # Screen notes: a picture and its text, each time the screen changes during a recording.
     record_video: bool = False  # also film the main display into video.mov
     capture_screen: bool = False
@@ -85,6 +86,11 @@ class Config:
     @property
     def whisper_socket(self) -> Path:
         return SUPPORT / "whisper.sock"
+
+    @property
+    def pending(self) -> Path:
+        """Sound that is not text yet: see recorder.Spool."""
+        return SUPPORT / "pending"
 
     def find_agents(self) -> None:
         """Look again for an agent that was installed, or moved, after its path was saved."""

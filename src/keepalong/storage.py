@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] ([^:]+): (.*)$")
+CLOCK = re.compile(r"^(?:\[(?=.{8}\] )|=== .* \d{4}-\d\d-\d\d (?=.{8} ===$))(\d\d):(\d\d):(\d\d)")  # of a line or a marker
 
 
 def slug(title: str) -> str:
@@ -121,6 +122,15 @@ def write_atomic(p: Path, text: str) -> None:
     tmp.replace(p)
 
 
+def _later(row: str, line: str) -> bool:
+    """Whether row comes after line. Only the time is known, so just after midnight is later than just before."""
+    a, b = CLOCK.match(row.rstrip("\n")), CLOCK.match(line)
+    if not a or not b:
+        return False
+    x, y = (int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) for m in (a, b))
+    return 0 < (x - y) % 86400 < 43200
+
+
 def corrected(text: str, old: str, new: str) -> str:
     """text with line `old` replaced by `new` (either can be empty: insert by its time, or remove)."""
     if old:
@@ -128,9 +138,11 @@ def corrected(text: str, old: str, new: str) -> str:
         return text if i < 0 else text[:i] + new + text[i + len(old):]
     if not new:
         return text
-    rows, stamp = text.splitlines(keepends=True), new[:10]
+    if text and not text.endswith("\n"):  # a line cut short by a full disk or a power cut
+        text += "\n"
+    rows = text.splitlines(keepends=True)
     i = len(rows)
-    while i and LINE.match(rows[i - 1].rstrip("\n")) and rows[i - 1][:10] > stamp:
+    while i and _later(rows[i - 1], new):
         i -= 1
     return "".join([*rows[:i], new, *rows[i:]])
 
