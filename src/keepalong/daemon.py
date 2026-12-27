@@ -215,7 +215,7 @@ class Daemon:
             end = datetime.fromtimestamp(self.cfg.under_way.stat().st_mtime)
             known = json.loads(self.cfg.under_way.read_text())
             folder, title = Path(known["folder"]), known["title"]
-            if datetime.now() - end > NEWS or not folder.is_dir():
+            if not folder.is_dir():
                 return None
             if (folder / "conference.json").exists():
                 c = conference.Conference(folder)
@@ -226,8 +226,9 @@ class Daemon:
 
     def _cut_off(self) -> dict | None:
         folder, title, end = self._broken_off() or (None, "", None)
-        return folder and {"meeting": storage.ident(self.cfg.meetings, folder), "title": title,
-                           "end": end.isoformat(timespec="seconds")}
+        if not folder or datetime.now() - end > NEWS:
+            return None
+        return {"meeting": storage.ident(self.cfg.meetings, folder), "title": title, "end": end.isoformat(timespec="seconds")}
 
     def _router_of(self, known: dict):
         """Where the lines of an interrupted recording go. None: it was deleted."""

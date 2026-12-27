@@ -563,16 +563,18 @@ def test_a_file_that_cannot_be_written_does_not_stop_a_recording(cfg):
     assert d.start("Call", ["mic"])["ok"] and d.stop(wait=True)["ok"]
 
 
-@pytest.mark.parametrize("auto, notes, asked", [(True, False, 1), (None, False, 0), (False, False, 0), (True, True, 0)])
-def test_a_recording_that_broke_off_gets_the_notes_it_would_have_got(cfg, monkeypatch, auto, notes, asked):
+@pytest.mark.parametrize("auto, notes, asked, hours", [(True, False, 1, 0), (None, False, 0, 0), (False, False, 0, 0), (True, True, 0, 0),
+                                                       (True, False, 1, 13)])  # the battery died in the evening
+def test_a_recording_that_broke_off_gets_the_notes_it_would_have_got(cfg, monkeypatch, auto, notes, asked, hours):
     r, later, sent = meeting(cfg), meeting(cfg), []
     monkeypatch.setattr(providers, "complete", lambda cfg, prompt, **k: sent.append(prompt) or "## Summary\nRents rose.\n")
     cfg.auto_summarize, cfg.summary = auto, {"provider": "anthropic"}
     left_behind(cfg, r, [(at(4), "Mic", "Rents rose in the north.")])
     if notes:
         (r.folder / "notes.md").write_text("Mine.")
-    died(cfg, r.folder)
+    died(cfg, r.folder, hours=hours)
     d = daemon(cfg)
+    assert bool(d.status()["cut_off"]) == (hours == 0)
     d._shrink_audio = lambda wavs: None
     done = []
     real = d._late_notes
