@@ -123,7 +123,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         let title = cut["title"] as? String ?? "", end = (cut["end"] as? String).flatMap { stamp.date(from: String($0.prefix(19))) }
         let clock = end.map { String(stamp.string(from: $0).dropFirst(11).prefix(5)) }
         let day = end.map { Calendar.current.isDateInToday($0) ? "" : " on \($0.formatted(.dateTime.day().month(.abbreviated)))" } ?? ""
-        return "\(title.isEmpty ? "The recording" : "“\(title)”") stopped\(clock.map { " at \($0)" } ?? "")\(day). Record again to go on."
+        return "The recording\(title.isEmpty ? "" : " of “\(title)”") broke off\(clock.map { " at \($0)" } ?? "")\(day). Press Record to start again."
     }
 
     func refresh() async {

@@ -259,8 +259,8 @@ enum Brand {
     shot("quiet") { r in seminar(r); r.problems = ["Nothing has been said for 34 minutes, and Keepalong is still recording."] }
     let cut = { (title: String, end: String) in Recorder.cutOff(["recording": false, "cut_off": ["meeting": "A", "title": title, "end": end]]) }
     let ended = Recorder.stamp.string(from: .now).prefix(10) + "T10:42:10"
-    precondition(cut("Planning", String(ended)) == "“Planning” stopped at 10:42. Record again to go on.", "a recording that was cut off is told wrongly")
-    precondition(cut("", "") == "The recording stopped. Record again to go on." && cut("Planning", "2020-01-05T10:42:10")?.contains("10:42 on ") == true)
+    precondition(cut("Planning", String(ended)) == "The recording of “Planning” broke off at 10:42. Press Record to start again.", "a recording that was cut off is told wrongly")
+    precondition(cut("", "") == "The recording broke off. Press Record to start again." && cut("Planning", "2020-01-05T10:42:10")?.contains("10:42 on ") == true)
     precondition(Recorder.cutOff(["recording": false]) == nil && Recorder.cutOff(nil) == nil, "nothing was cut off")
     shot("cut-off") { r in r.problems = [cut("Talk: working from home", String(ended))!] }
     shot("calendar-ask") { r in r.calendar = nil }

@@ -14,6 +14,7 @@ import UserNotifications
         var trouble = 0  // answers in a row that said something is not being recorded
         var quiet = 0  // minutes
         var cut: String?  // a crash ended it: what the window says about that
+        var last: String?  // which one was told: the recorder can bring it up again
         var now: Set<Kind> = [], told: Set<Kind> = []
     }
 
@@ -26,7 +27,7 @@ import UserNotifications
         m.live = s["recording"] as? Bool ?? false
         if m.live {
             let started = s["started"] as? String  // the name changes with each talk of a conference; this does not
-            if m.started != started { m = Memory(started: started, live: true) }
+            if m.started != started { m = Memory(started: started, live: true, last: m.last) }
             m.title = s["title"] as? String ?? ""
             // A conference writes notes all day, talk by talk: no notices about those.
             m.meeting = s["context"] as? String == "meeting" ? s["meeting"] as? String : nil
@@ -38,7 +39,12 @@ import UserNotifications
         m.now = []
         if m.trouble > 0 { m.now.insert(.trouble) }
         if m.quiet > 0 { m.now.insert(.quiet) }
-        if m.cut != nil { m.now.insert(.stopped) }
+        if m.cut != nil, let c = s["cut_off"] as? [String: Any] {
+            m.now.insert(.stopped)
+            let id = "\(c["meeting"] ?? "") \(c["end"] ?? "")"
+            if id == m.last { m.told.insert(.stopped) }
+            m.last = id
+        }
         if !m.live, let id = m.meeting, (s["jobs"] as? [String: String])?[id] == "notes done" { m.now.insert(.notes) }
         let sure = m.now.filter { $0 != .trouble || m.trouble >= patience }  // a passing hiccup must not use up the one notice
         let new = Kind.allCases.filter { sure.contains($0) && !m.told.contains($0) }
@@ -183,16 +189,20 @@ extension Notify {
         precondition(run(good + stopped + times(1, status("11:00", jobs: ["A": "notes done"]))) == [], "no notes of the last meeting during the next")
         precondition(run(times(1, status(context: "conference")) + written) == [], "a conference says nothing about notes")
         let cut = ["meeting": "A", "title": "Call", "end": "2026-01-05T10:42:10"]
-        func crashed(_ n: Int, open: Bool = false) -> [(s: [String: Any]?, trouble: Bool, open: Bool)] {
+        func crashed(_ n: Int, open: Bool = false, _ cut: [String: String] = cut) -> [(s: [String: Any]?, trouble: Bool, open: Bool)] {
             times(n, ["recording": false, "jobs": [String: String](), "cut_off": cut], open: open)
         }
         precondition(run(good + gone + crashed(5) + gone + crashed(5)) == [.stopped] && run(crashed(3)) == [.stopped], "a crash is said once")
         precondition(run(good + crashed(1, open: true) + crashed(3)) == [], "the window already told of the crash")
-        precondition(run(good + crashed(1) + times(3, status("11:00")) + crashed(3)) == [.stopped, .stopped], "the next recording can be cut off too")
+        let later = cut.merging(["end": "2026-01-05T11:20:00"]) { $1 }
+        precondition(run(good + crashed(1) + times(3, status("11:00")) + crashed(3, later)) == [.stopped, .stopped], "the next recording can be cut off too")
+        precondition(run(good + crashed(1) + times(3, status("11:00")) + crashed(3)) == [.stopped], "the same crash is not said again after another recording")
         precondition(run(good + stopped + times(3, ["recording": false, "cut_off": NSNull()])) == [], "a normal stop says nothing")
         m = Memory()
         _ = due(&m, crashed(1)[0].s, trouble: false, open: false)
         precondition(words(.stopped, m).title == "Recording stopped" && words(.stopped, m).text == Recorder.cutOff(["cut_off": cut]))
+        _ = due(&m, nil, trouble: false, open: false)
+        precondition(m.now == [.stopped] && m.cut != nil, "the notice stays while the recorder starts")
         _ = due(&m, status("11:00").merging(["cut_off": cut]) { $1 }, trouble: false, open: false)
         precondition(m.cut == nil && m.now == [], "it goes away when a recording starts")
         precondition(words(.quiet, Memory(quiet: 30)).text == "Nothing has been said for 30 minutes." && words(.notes, Memory(title: "Call")).text == "Call")
