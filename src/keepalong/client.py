@@ -9,6 +9,10 @@ from .config import load
 from .daemon import TOKEN_FILE
 
 
+# urlopen would send even 127.0.0.1 to a proxy set in the environment or in System Settings.
+_direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class DaemonDown(Exception):
     pass
 
@@ -24,7 +28,7 @@ def call(path: str, body: dict | None = None, timeout: float = 30) -> dict:
         method="POST" if body is not None else "GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _direct.open(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         return json.loads(e.read() or b"{}") or {"ok": False, "error": str(e)}

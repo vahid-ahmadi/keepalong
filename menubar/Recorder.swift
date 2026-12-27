@@ -104,11 +104,18 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
             request.httpMethod = "POST"
             request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
-        let reply = try? await URLSession.shared.data(for: request)
+        let reply = try? await Recorder.direct.data(for: request)
         while menus > 0 { try? await Task.sleep(for: .milliseconds(100)) }
         guard let (data, _) = reply else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
+
+    /// The recorder is on this Mac, so a proxy set in System Settings must not get in between.
+    nonisolated static let direct: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.connectionProxyDictionary = [:]
+        return URLSession(configuration: c)
+    }()
 
     nonisolated static let stamp: DateFormatter = {
         let f = DateFormatter()
