@@ -1,6 +1,6 @@
 ---
 name: keepalong
-description: Use when the user asks about a talk, call, meeting or conference that the Keepalong Mac app recorded or is recording now - to follow it live, explain what was said, search past recordings, or write notes from the transcript. Triggers - "what did the speaker just say", "explain this talk", "what did we decide in the call", "action items from yesterday's meeting", "search my Keepalong recordings", "summarize the talk".
+description: Use when the user asks about one talk, call, meeting or conference that the Keepalong Mac app recorded or is recording now - to follow it live, explain what was said, search past recordings, or write notes from the transcript. Triggers - "what did the speaker just say", "explain this talk", "what did we decide in the call", "action items from yesterday's meeting", "search my Keepalong recordings", "summarize the talk".
 ---
 
 # Keepalong recordings
@@ -44,6 +44,10 @@ their recordings are. Read only inside that folder, and only the recordings the 
 - **Notes:** when the user asks for them, write `notes.md` in that recording's folder with the headings Summary, Key points,
   Action items and Open questions. For a talk, use Summary and Key points. If the file exists, keep its header and "My
   questions" section, and ask before you replace anything else.
+- **Action items:** write each as `- [ ] who does what (by when)`. Name a person only when the words make it clear who it is; if
+  not, write "someone". `- [x]` is done; `- [ ]` or a plain bullet is open; "None
+  stated." is not an item. Tick an item only when the user asks, and change only its mark (a plain
+  bullet becomes `- [x]`).
 - Never change or delete transcripts, `meta.json` or `schedule.json`.
 
 ## Good to know

@@ -484,7 +484,8 @@ def test_the_claude_plugin():
     folder = pathlib.Path(__file__).parent.parent / "plugin"
     # Claude's directory takes only text and pictures from an organization that is not Verified.
     files = sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file() and p.name != ".DS_Store")
-    assert files == [".claude-plugin/icon.png", ".claude-plugin/plugin.json", "LICENSE", "README.md", "skills/keepalong/SKILL.md"]
+    assert files == [".claude-plugin/icon.png", ".claude-plugin/plugin.json", "LICENSE", "README.md", "skills/keepalong/SKILL.md",
+                     "skills/prepare-meeting/SKILL.md", "skills/recap-day/SKILL.md"]
     assert not {"mcpServers", "hooks"} & set(json.loads((folder / ".claude-plugin/plugin.json").read_text()))
     # Every tool says what it is called and whether it only reads.
     names = set()

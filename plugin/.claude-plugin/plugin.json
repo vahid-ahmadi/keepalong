@@ -1,7 +1,7 @@
 {
   "name": "keepalong",
   "displayName": "Keepalong",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "description": "Ask Claude Code about a talk or call while it is still going. Needs the free Keepalong app for Mac: vahidahmadi.me/tools/keepalong. It reads the transcripts the app saves on your Mac and writes notes when you ask. The app does not tell other people that you record: before your first recording, it asks you to confirm that you will ask everyone each time.",
   "author": {
     "name": "Vahid Ahmadi",
