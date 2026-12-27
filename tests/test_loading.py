@@ -186,6 +186,24 @@ def test_stop_while_loading_ends_the_start(slow, monkeypatch):
     assert d.start("Call", ["mic"])["ok"] and d.stop(wait=True)["ok"]  # the next one is not ended
 
 
+def test_a_stop_at_the_very_beginning_of_a_start_is_not_lost(slow, monkeypatch):
+    d, loaded, on = slow
+    loaded.touch()
+    real, replies, stops = threading.Event, [], []
+
+    def event():
+        if not stops and d.starting.locked():  # the start has begun, and its own event is not there yet
+            stops.append(threading.Thread(target=lambda: replies.append(d.stop(wait=True))))
+            stops[0].start()
+            stops[0].join(0.3)
+        return real()
+    monkeypatch.setattr("keepalong.daemon.threading", SimpleNamespace(**{**vars(threading), "Event": event}))
+    started = d.start("Call", ["mic"])
+    stops[0].join()
+    assert replies[0]["ok"] and not d.rec and pending(d.cfg) == []
+    assert started["ok"] == ("meeting" in replies[0])  # what is said is what happened
+
+
 def test_stopped_before_the_microphone_was_on_it_stays_off(slow):
     d, loaded, on = slow
     rec = Recording(d.cfg, d.whisper, MeetingRouter(storage.new_meeting(d.cfg.meetings, "Call")), ["mic"])

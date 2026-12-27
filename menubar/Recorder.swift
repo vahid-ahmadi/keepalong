@@ -329,8 +329,11 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     }
     func stop() async {
         guard starting else { return await send("/stop", [:], "Stopping…") }
-        busy = "Stopping…"  // the start is still waiting for its answer: that one says what happened
-        if await call("/stop", [:])?["ok"] as? Bool != true { message = "The recorder did not answer. Try Stop again." }
+        busy = "Stopping…"
+        let reply = await call("/stop", [:])
+        busy = nil  // here too: an AI or a command may have started it, and then nothing in this window waits for the answer
+        message = reply?["ok"] as? Bool != true ? "The recorder did not answer. Try Stop again."
+            : reply?["meeting"] == nil ? reply?["note"] as? String : nil  // with a meeting it had begun, and is kept
         await refresh()
     }
 

@@ -55,6 +55,7 @@ def log(msg: str):
 
 class Daemon:
     starting = threading.Lock()  # held while a recording starts, which can wait for the speech model
+    gate = threading.Lock()  # so that a stop always means the start that is under way
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -620,10 +621,11 @@ class Daemon:
 
     def start(self, *args, **kwargs) -> dict:
         """One at a time: a second one that waited its turn could begin after its caller was told no."""
-        if not self.starting.acquire(blocking=False):
-            return {"ok": False, "error": "A recording is starting already."}
-        try:
+        with self.gate:
+            if not self.starting.acquire(blocking=False):
+                return {"ok": False, "error": "A recording is starting already."}
             self.called_off = threading.Event()
+        try:
             return self._start(*args, **kwargs)
         finally:
             self.beginning = None
@@ -699,9 +701,10 @@ class Daemon:
 
     def stop(self, do_summary=None, wait=False) -> dict:
         """Stop capture now; finishing queued audio and notes run in the background."""
-        early = self.starting.locked() and not self.rec
-        if early:  # the microphone goes off now, not when the speech model is there
-            self.called_off.set()
+        with self.gate:
+            early = self.starting.locked() and not self.rec
+            if early:  # the microphone goes off now, not when the speech model is there
+                self.called_off.set()
         with self.lock:
             rec, self.rec = self.rec, None
             if rec:  # whatever happens from here on, the recording did not break off
