@@ -2,6 +2,7 @@
 The microphone and the speech program are scripts; no speech model is used."""
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -91,6 +92,7 @@ def test_the_window_and_a_second_start_do_not_wait_for_the_model(slow, monkeypat
     wait(on.exists)
     began = time.monotonic()
     s = d.status()
+    assert s["cut_off"] is None  # it has not broken off: it is starting
     assert s["recording"] is False and d.live()["recording"] is False and s["job"] == "Starting. The microphone is already on."
     assert "starting already" in d.start("Another", ["mic"])["error"]
     assert not replies and time.monotonic() - began < 5
@@ -375,12 +377,30 @@ def test_killed_while_the_model_is_loading(whisper, context):
     left = len(real.waiting())
     (real.home / "loaded").touch()
     real.up()
+    assert real.cut_off()["meeting"]
     wait(lambda: not real.waiting(), 60)
     wait(lambda: not list((real.support / "pending").iterdir()))
     files = list((real.home / "m").rglob("transcript.txt"))
     assert len(files) == 1
     lines = said(files[0].parent)
     assert [f"sentence {n + 1}." in l for n, l in enumerate(lines)] == [True] * left
+
+
+def test_an_update_waits_while_the_microphone_is_on(slow, tmp_path, monkeypatch):
+    d, loaded, on = slow
+    monkeypatch.setattr("keepalong.recorder.LOAD_S", 20)
+    check = re.search(r"grep -Eq '(.+)'; then", (Path(__file__).parent.parent / "packaging/setup.sh").read_text())[1]
+
+    def refuses():
+        return subprocess.run(["grep", "-Eq", check], input=json.dumps(d.status(), indent=2), text=True).returncode == 0
+    assert not refuses()
+    first = threading.Thread(target=lambda: d.start("Starting. A plan", ["mic"]))
+    first.start()
+    wait(on.exists)
+    assert refuses()
+    d.stop()
+    first.join()
+    assert not refuses()
 
 
 def test_ended_by_macos_while_the_model_is_loading(whisper):

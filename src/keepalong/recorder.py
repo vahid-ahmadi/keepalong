@@ -287,6 +287,7 @@ class Recording:
         self.no_model: Exception | None = None  # why the speech model did not start
         self.unwritten = self.lost = False  # for want of a model, sound was left in the spool, or is gone
         self.called_off = threading.Event()  # someone pressed Stop, or this program has to end, before the start was answered
+        self.on_capture = lambda: None  # called just before the microphone goes on
         self.last_words = time.time()
         self.awake: subprocess.Popen | None = None
         self.wav_start: dict[str, float] = {}  # source: when its sound file began, by the clock
@@ -315,6 +316,7 @@ class Recording:
                                             language=self.language)
                 except OSError as e:
                     self.log(f"a crash would lose the last sentences: {e}")
+            self.on_capture()
             for src in self.sources:
                 t = threading.Thread(target=self._capture, args=(src,), daemon=True)
                 t.start()

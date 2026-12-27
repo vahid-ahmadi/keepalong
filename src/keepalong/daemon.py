@@ -221,7 +221,7 @@ class Daemon:
 
     def _broken_off(self) -> tuple[Path, str, datetime] | None:
         """(folder, title, end) of the recording during which the last recorder died, until the next one starts."""
-        if self.rec or not self.cfg.under_way.exists():
+        if self.rec or self.beginning or not self.cfg.under_way.exists():
             return None
         try:
             end = datetime.fromtimestamp(self.cfg.under_way.stat().st_mtime)
@@ -652,12 +652,15 @@ class Daemon:
                                                   "a drive, connect it. Or choose another folder in Settings > Change "
                                                   "Recordings Folder."}
             rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
-            rec.called_off = self.called_off
+            rec.called_off, rec.on_capture = self.called_off, lambda: self._keep_mark(rec)
             self.beginning = rec
             try:
                 rec.start()
             except Exception as e:
                 log(f"start failed: {e}")
+                if rec.threads:  # the mark of this one, not of an earlier one that broke off
+                    with suppress(OSError):
+                        self.cfg.under_way.unlink()
                 if isinstance(router, MeetingRouter):  # nothing was recorded: leave no empty folder
                     shutil.rmtree(router.folder, ignore_errors=True)
                 self._job_done("")  # the speech program may still be loading
@@ -666,7 +669,6 @@ class Daemon:
                 return {"ok": False, "error": f"The recording could not start: {e}. Run keepalong doctor in Terminal to "
                                               "see what is missing."}
             self.rec = rec
-            self._keep_mark(rec)
             log(f"recording ({router.context}) -> {router.folder}")
             return {"ok": True, **rec.status()}
 
