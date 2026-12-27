@@ -166,11 +166,11 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         if let quiet = s?["quiet_minutes"] as? Int, quiet > 0 {
             problems.append("Nothing has been said for \(quiet) minutes, and Keepalong is still recording.")
         }
+        if let cut = Self.cutOff(s) { problems.append(cut) }
         words = s?["words"] as? [String] ?? []
         if let error = screen?["error"] as? String { problems.append("Screen: \(error)") }
         if let error = film?["error"] as? String { problems.append("Video: \(error)") }
         if film?["protected"] as? Bool == true { problems.append("A paid streaming service is open. Its window and the sound the Mac plays are left out of the video.") }
-        if let cut = Self.cutOff(s) { problems.append(cut) }
         job = s?["job"] as? String
         if running, languages.isEmpty, let l = await call("/languages") {
             languages = l["languages"] as? [String: String] ?? [:]
