@@ -693,10 +693,20 @@ class Conference:
     def has_words(self, e: dict) -> bool:
         return any(LINE_T.match(l) for l in self.talk_transcript(e).splitlines())
 
+    def _edited(self, job: str, p: Path) -> bool:
+        """The user changed the file after the AI wrote it."""
+        try:
+            return p.stat().st_mtime > datetime.fromisoformat(self.meta()["jobs"][job]).timestamp() + 2
+        except (OSError, KeyError, ValueError):  # not written yet, or it failed
+            return False
+
     def reopen(self, talks: list[dict]):
-        """These got their first words late: they still need an end and notes, and their day a digest that has them."""
-        old = tuple(k for e in talks for k in (f"settle:{e['folder']}|", f"settle-end:{e['folder']}", f"settle-start:{e['folder']}",
-                                               f"digest:{e['date']}"))
+        """These got words late: they still need an end and notes, and their day a digest that has them.
+        What the user has edited stays as it is."""
+        talks = [e for e in talks if not self._edited(f"notes:{e['folder']}", self.root / e["folder"] / "notes.md")]
+        old = tuple(k for e in talks for k in (f"settle:{e['folder']}|", f"settle-end:{e['folder']}", f"settle-start:{e['folder']}"))
+        old += tuple(k for day in {e["date"] for e in talks}
+                     if not self._edited(k := f"digest:{day}", self.day_dir(day) / "README.md"))
         if old:
             self.update(lambda m: m.update(jobs={k: v for k, v in m["jobs"].items() if not k.startswith(old)}))
 

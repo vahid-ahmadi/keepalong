@@ -183,7 +183,7 @@ class Daemon:
         key = LAST_WORDS + (router.conf.name if isinstance(router, ConferenceRouter) else
                             storage.read_meta(router.folder).get("title") or router.folder.name)
         conf = router.conf if isinstance(router, ConferenceRouter) else None
-        silent = [e for e in conf.talks() if not conf.has_words(e)] if conf else []
+        before = {e["folder"]: conf.talk_transcript(e) for e in conf.talks()} if conf else {}
         try:
             for f in spool.sounds():
                 self._wait_for_quiet(key)
@@ -195,8 +195,10 @@ class Daemon:
                     os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
         finally:
             self._job_done(key)
-            if spool.known.get("notes") is not False and (late := [e for e in silent if conf.has_words(e)]):
-                conf.reopen(late)
+            if spool.known.get("notes") is not False and (late := [
+                    e for e in (conf.talks() if conf else []) if conf.talk_transcript(e) != before.get(e["folder"], "")]):
+                with self.work_lock:  # notes or a digest being written now would be marked as done afterwards
+                    conf.reopen(late)
                 self.watch.add(conf.root)  # the scheduler writes their notes
             if rec.recovered:
                 log(f"wrote down {rec.recovered} more lines of {router.folder.name}")
@@ -935,7 +937,8 @@ class Daemon:
                     raise RuntimeError("; ".join(rec.errors.values()))
                 self.jobs[key] = "transcribed"
                 if isinstance(router, ConferenceRouter):
-                    router.conf.reopen([e for e in silent if router.conf.has_words(e)])
+                    with self.work_lock:
+                        router.conf.reopen([e for e in silent if router.conf.has_words(e)])
                     self.conference_work(router.conf, force=True, notes_on=do_summary)
                 elif do_summary:
                     self._meeting_notes(folder)
