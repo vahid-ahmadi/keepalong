@@ -414,6 +414,18 @@ def test_a_recording_under_way_is_left_alone_and_comes_first(cfg):
     wait(lambda: pending(cfg) == [])
 
 
+def test_the_sound_of_a_recorder_that_lives_is_not_touched(cfg):
+    """One that is stopping, or runs with another port, still holds the lock."""
+    r = meeting(cfg)
+    s, files = left_behind(cfg, r, [(at(4), "Mic", "Rents rose in the north.")])
+    held = Spool(s.folder)
+    daemon(cfg)._write_leftovers()
+    assert s.sounds() == files and len(storage.lines(r.folder)) == 1
+    os.close(held.fd)
+    daemon(cfg)._write_leftovers()
+    assert pending(cfg) == [] and len(storage.lines(r.folder)) == 2
+
+
 # ------------------------------------------------------------------ saved audio
 
 def test_saved_audio_that_a_crash_left_open_is_made_whole_and_small(cfg):
