@@ -86,6 +86,7 @@ def test_a_refused_start_leaves_nothing(slow, monkeypatch, context):
 def test_a_refused_start_keeps_the_notice_of_an_earlier_recording(slow):
     d, loaded, on = slow
     earlier = storage.new_meeting(d.cfg.meetings, "Budget")
+    d.cfg.under_way.parent.mkdir(parents=True, exist_ok=True)
     d.cfg.under_way.write_text(json.dumps({"folder": str(earlier), "title": "Budget"}))
     os.utime(d.cfg.under_way, (time.time() - 600,) * 2)
     before = d.status()["cut_off"]
