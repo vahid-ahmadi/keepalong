@@ -1,5 +1,6 @@
 """Sound that is not text yet survives a crash: nothing is lost, written twice or left behind.
 The microphone and the speech program are scripts; no speech model is used."""
+import fcntl
 import json
 import os
 import re
@@ -78,6 +79,7 @@ def left_behind(cfg, router, sounds):
                    conference=router.conf.name if isinstance(router, ConferenceRouter) else None,
                    start=storage.read_meta(router.folder).get("start"), sources=["mic", "system"], language="en")
     files = [s.put(when, label, even(text)) for when, label, text in sounds]
+    fcntl.flock(s.fd, fcntl.LOCK_UN)  # as when the process ends, also if tmutil is just starting
     os.close(s.fd)
     return s, files
 
@@ -711,3 +713,12 @@ def test_the_recorder_starts_without_asking_the_network_for_a_name(monkeypatch):
     monkeypatch.setattr(socket, "getfqdn", lambda *_: pytest.fail("looked up a name"))
     with Server(("127.0.0.1", 0), None) as s:
         assert s.server_port == s.socket.getsockname()[1]
+
+
+def test_sound_is_not_skipped_because_another_program_was_just_starting(cfg):
+    s = Spool.make(cfg.pending, folder="x")
+    s.put(at(4), "Mic", b"ab")
+    copy = os.dup(s.fd)  # what a program has between fork and exec
+    s.close()
+    Spool(s.folder).close()
+    os.close(copy)

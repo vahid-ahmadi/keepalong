@@ -230,6 +230,7 @@ class Spool:
         if self.fd is not None:
             if not self.sounds():
                 shutil.rmtree(self.folder, ignore_errors=True)
+            fcntl.flock(self.fd, fcntl.LOCK_UN)  # closing is not enough while a program that is just starting has a copy
             os.close(self.fd)
             self.fd = None
 
