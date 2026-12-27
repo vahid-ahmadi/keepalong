@@ -114,6 +114,14 @@ def _keep_ticks(folder: Path, new: dict[str, str]) -> dict[str, str]:
     return {**new, todo.HEADING: todo.keep_done(old, new[todo.HEADING])} if old and new.get(todo.HEADING) is not None else new
 
 
+def _done(folder: Path) -> str:
+    """For the prompt: what is ticked, or a reworded copy of it would come back as open."""
+    p = storage.notes_path(folder)
+    ticked = todo.ticked((_items(p.read_text()) if p.exists() else None) or "")
+    return ("\n\nThe user has ticked these action items as done. List them under Action items with exactly these words and "
+            "\"- [x] \", and do not list the same tasks again in other words:\n" + providers.data_block("\n".join(ticked))) if ticked else ""
+
+
 def _items(md: str) -> str | None:
     """The text under the first such heading: the one replace_sections replaces, where sections() gives the last."""
     m = re.search(rf"^## {todo.HEADING}\n(.*?)(?=^## |\Z)", md, re.S | re.M)
@@ -124,7 +132,7 @@ def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> 
     when = (meta.get("start") or "")[:16].replace("T", " ")
     prompt = MEETING_PROMPT.format(title=meta.get("title", folder.name), when=when,
                                    data=providers.data_block(transcript))
-    return _write(folder, providers.complete(cfg, _in_language(cfg, prompt)), MEETING_SECTIONS,
+    return _write(folder, providers.complete(cfg, _in_language(cfg, prompt + _done(folder))), MEETING_SECTIONS,
                   header=f"# {meta.get('title', folder.name)}\n*{when}*\n")
 
 

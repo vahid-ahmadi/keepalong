@@ -160,6 +160,11 @@ def locked(folder: Path):
         os.close(fd)
 
 
+def ticked(text: str) -> list[str]:
+    """The done items in the text under the heading, as list lines."""
+    return [f"- [x] {i['text']}" for i in _parse(text, True) if i["done"]]
+
+
 def keep_done(old: str, new: str) -> str:
     """New Action items, with the ticks of the old ones. Both are the text under the heading."""
     ticks = [i for i in _parse(old, True) if i["done"]]

@@ -58,7 +58,8 @@ while a recording has none: it sends the transcript to your AI, which writes a s
 
 **Action Items** shows what is still open in the notes of the last 30 days and in the `Follow-ups.md` of your conferences, by
 recording. It is there when something is open and nothing is being recorded. A click ticks an item in the notes themselves, and
-changes nothing else in them; the name of a recording opens its notes. Ticks are kept when notes are written again.
+changes nothing else in them; the name of a recording opens its notes. When Keepalong writes
+the notes again, ticked items stay in them, still ticked. The AI is told not to list them again in other words, but it can still do so.
 
 **Settings > Transcribe a File** writes down a sound or video file, such as a voice memo from your phone.
 
