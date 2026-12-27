@@ -107,10 +107,12 @@ struct TodoView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
                 }
             }
-            Divider()
-            Text(r.todoError ?? "From the notes of the last 30 days. A tick is saved in the notes.")
-                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 10)
+            if let error = r.todoError {
+                Divider()
+                Label(error, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 10)
+            }
         }
         .font(.system(size: 14)).frame(minWidth: 340, minHeight: 260)
     }

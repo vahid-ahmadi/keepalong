@@ -37,7 +37,7 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import notes, providers, storage
+from . import notes, providers, storage, todo
 from .config import SUPPORT, Config
 
 BREAKS = "Breaks and other"
@@ -640,7 +640,7 @@ class Conference:
             p.write_text(f"# Follow-ups: {self.name}\n\n")
         e = self.entry(talk) if talk else self.current_talk()
         src = f" ({e.get('speaker', '').split('(')[0].strip()} talk)" if e else ""
-        with p.open("a") as f:
+        with todo.locked(self.root), p.open("a") as f:
             f.write(f"- {datetime.now():%Y-%m-%d %H:%M}{src}: {text}\n")
         return p
 
@@ -651,11 +651,12 @@ class Conference:
         if not e:
             return None
         p = self.root / e["folder"] / "notes.md"
-        md = p.read_text() if p.exists() else self.notes_header(e)
         item = f"- {when:%H:%M}: {text}"
-        sec = notes.sections(md).get("My questions", "")
-        md = notes.replace_sections(md, {"My questions": (sec + "\n" + item).strip()}, ["My questions"])
-        p.write_text(md)
+        with todo.locked(p.parent):
+            md = p.read_text() if p.exists() else self.notes_header(e)
+            sec = notes.sections(md).get("My questions", "")
+            md = notes.replace_sections(md, {"My questions": (sec + "\n" + item).strip()}, ["My questions"])
+            p.write_text(md)
         return p
 
 

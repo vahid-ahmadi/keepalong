@@ -18,6 +18,7 @@ from . import conference, storage
 from .config import Config
 
 HEADING = "Action items"
+FOLLOWUPS = "Follow-ups.md"
 DAYS = 30
 ITEM = re.compile(r"((?:[-*+]|\d+[.)])[ \t]+)(\[[ xX]\](?=[ \t]|$))?[ \t]*(.*)")  # not indented: that belongs to the item above
 DATE = re.compile(r"\d{4}-\d\d-\d\d")
@@ -46,25 +47,45 @@ def _read(p: Path) -> str:
     return p.read_bytes().decode()  # read_text() would change the line endings
 
 
-def _files(cfg: Config):
-    """(id, title, date, file) of everything that can hold items, newest first."""
+def _files(cfg: Config, since: str = ""):
+    """(id, title, date, file) of everything that can hold items, newest first, from this day on."""
     out = []
     for folder in storage.meetings(cfg.meetings):
+        day = DATE.match(folder.name)  # known without opening a file: there can be thousands
+        if day and day[0] < since:
+            continue
         p = storage.notes_path(folder)
         if p.exists():
             meta = storage.read_meta(folder)
-            day = DATE.match(str(meta.get("start") or "")) or DATE.match(folder.name)
-            out.append((storage.ident(cfg.meetings, folder), meta.get("title") or folder.name,
-                        day[0] if day else _changed(folder / "transcript.txt"), p))
+            day = day or DATE.match(str(meta.get("start") or ""))
+            out.append((folder, meta.get("title") or folder.name, day[0] if day else _changed(folder / "transcript.txt"), p))
     for c in conference.all_conferences(cfg):
-        p = c.root / "Follow-ups.md"
+        p = c.root / FOLLOWUPS
         if p.exists():
             try:  # its lines start with the day they were added
                 days = [m[0] for i in _parse(_read(p), True) if (m := DATE.match(i["text"]))]
-                out.append((storage.ident(cfg.meetings, c.root), c.name, max(days) if days else _changed(p), p))
+                out.append((c.root, c.name, max(days) if days else _changed(p), p))
             except (OSError, ValueError):
                 continue
-    return sorted(out, key=lambda f: f[2], reverse=True)
+    out = sorted((f for f in out if f[2] >= since), key=lambda f: f[2], reverse=True)
+    return [(storage.ident(cfg.meetings, folder), *rest) for folder, *rest in out]
+
+
+def _find(cfg: Config, ref: str) -> list[Path]:
+    """The files of one id, without looking through all recordings. Only an id that items() gives: a guess, or a path
+    from elsewhere, could change another file."""
+    roots = [cfg.meetings, *map(Path, conference.registry().values())]
+    if not ref or Path(ref).is_absolute() or ".." in Path(ref).parts:
+        return []
+    for folder in dict.fromkeys(r / ref for r in [cfg.meetings, *(r.parent for r in roots[1:])]):
+        inside = any(folder == r or r in folder.parents and len(folder.relative_to(r).parts) <= 3 for r in roots)
+        if inside and storage.ident(cfg.meetings, folder) == ref:
+            out = [storage.notes_path(folder)] if (folder / "transcript.txt").is_file() else []
+            if folder in roots[1:] or folder.parent == cfg.meetings and (folder / "conference.json").exists():
+                out.append(folder / FOLLOWUPS)
+            if out := [p for p in out if p.exists()]:
+                return out
+    return []
 
 
 def _changed(p: Path) -> str:
@@ -75,11 +96,9 @@ def items(cfg: Config, days: int | None = DAYS, include_done: bool = False) -> l
     """The items of recordings of the last `days` (None: all), newest recording first."""
     since = (date.today() - timedelta(days=min(days, 36500))).isoformat() if days is not None else ""
     out = []
-    for ref, title, day, p in _files(cfg):
-        if day < since:
-            break
+    for ref, title, day, p in _files(cfg, since):
         try:
-            found = _parse(_read(p), p.name == "Follow-ups.md")
+            found = _parse(_read(p), p.name == FOLLOWUPS)
         except (OSError, ValueError):  # one file that can't be read does not hide the others
             continue
         seen = Counter()
@@ -95,15 +114,13 @@ def set_done(cfg: Config, meeting: str, text: str, done: bool = True, nth: int |
     """Tick an item, or take the tick away. False if it is not there (any more).
 
     nth: which one, if the file has the same words more than once; else the first that is not yet as asked."""
-    for ref, _, _, p in _files(cfg):
-        if ref != meeting:  # only the exact id: a guess could change another recording's notes
-            continue
+    for p in _find(cfg, meeting):
         with locked(p.parent):
             try:
                 old = _read(p)
             except ValueError:  # not text, so it was not in the list either
                 continue
-            found = [i for i in _parse(old, p.name == "Follow-ups.md") if same(i["text"]) == same(text)]
+            found = [i for i in _parse(old, p.name == FOLLOWUPS) if same(i["text"]) == same(text)]
             if nth is not None:
                 found = found[nth: nth + 1]
             if not found:

@@ -224,7 +224,7 @@ struct Panel: View {
                 Text("\(r.open)").font(.system(size: 12).monospacedDigit()).opacity(0.6)
             }
         }.buttonStyle(Row()).help("What people said they would do, from the notes of the last 30 days")
-            .accessibilityLabel("Action Items, \(r.open) open").modifier(Card())
+            .accessibilityLabel("Action Items, \(r.open) open").padding(.horizontal, 6).padding(.top, 7)
     }
 
     var pictureTile: some View {

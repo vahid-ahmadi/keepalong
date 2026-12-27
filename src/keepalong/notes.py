@@ -98,19 +98,26 @@ def save(folder: Path, markdown: str, owned: list[str]) -> Path:
     with todo.locked(folder):
         current = p.read_text() if p.exists() else ""
         new = sections(markdown)
-        kept = _keep_ticks(folder, new)
         if new and current:  # written whole or not at all: your own sections are in this file too
-            storage.write_atomic(p, replace_sections(current, kept, list(new)))
+            storage.write_atomic(p, replace_sections(current, _keep_ticks(folder, new), list(new)))
         else:
-            storage.write_atomic(p, markdown.strip() + "\n" if kept == new else replace_sections(markdown, kept, [todo.HEADING]))
+            first = {todo.HEADING: _items(markdown)}
+            kept = _keep_ticks(folder, first)
+            storage.write_atomic(p, markdown.strip() + "\n" if kept == first else replace_sections(markdown, kept, [todo.HEADING]))
     return p
 
 
 def _keep_ticks(folder: Path, new: dict[str, str]) -> dict[str, str]:
     """What the user ticked stays ticked when the notes are written again."""
     p = storage.notes_path(folder)
-    old = sections(p.read_text()).get(todo.HEADING) if p.exists() else None
-    return {**new, todo.HEADING: todo.keep_done(old, new[todo.HEADING])} if old and todo.HEADING in new else new
+    old = _items(p.read_text()) if p.exists() else None
+    return {**new, todo.HEADING: todo.keep_done(old, new[todo.HEADING])} if old and new.get(todo.HEADING) is not None else new
+
+
+def _items(md: str) -> str | None:
+    """The text under the first such heading: the one replace_sections replaces, where sections() gives the last."""
+    m = re.search(rf"^## {todo.HEADING}\n(.*?)(?=^## |\Z)", md, re.S | re.M)
+    return m[1].strip() if m else None
 
 
 def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> Path:

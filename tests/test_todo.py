@@ -218,7 +218,67 @@ def test_many_ticks_at_once_are_all_kept(cfg):
     assert (f / "notes.md").read_text().count("- [x] ") == 20
 
 
+def test_only_listed_files_can_be_ticked(cfg, tmp_path):
+    for place in ("a/b/c/d", "../out", "Talks/Day 1/One"):
+        f = cfg.meetings / place
+        f.mkdir(parents=True)
+        (f / "transcript.txt").write_text("[10:00:00] Mic: Hello.\n")
+        (f / "notes.md").write_text("## Action items\n- [ ] A\n")
+    (cfg.meetings / "a/Follow-ups.md").write_text("- [ ] A\n")
+    assert [i["meeting"] for i in todo.items(cfg)] == ["Talks/Day 1/One"]
+    for bad in ("a/b/c/d", "../out", str(tmp_path / "out"), "a", ".", "Talks//Day 1/One"):
+        assert not todo.set_done(cfg, bad, "A"), bad
+    assert todo.set_done(cfg, "Talks/Day 1/One", "A")
+
+
+def test_old_recordings_are_left_out_by_name_and_a_tick_opens_one_file(cfg, monkeypatch):
+    new, old = (meeting(cfg, t, "## Action items\n- A\n", d) for t, d in (("New", 0), ("Old", 90)))
+    renamed = old.rename(cfg.meetings / "My name for it")  # no date in the name: its meta.json knows
+    os.utime(renamed / "transcript.txt")
+    meeting(cfg, "Older", "## Action items\n- A\n", 91)
+    opened, read = [], storage.read_meta
+    monkeypatch.setattr(storage, "read_meta", lambda f: opened.append(f.name) or read(f))
+    assert [i["title"] for i in todo.items(cfg)] == ["New"] and sorted(opened) == sorted([new.name, "My name for it"])
+    monkeypatch.setattr(storage, "meetings", lambda root: pytest.fail("looked through every recording"))
+    assert todo.set_done(cfg, "My name for it", "A")
+
+
+def test_a_line_added_while_ticking_is_kept(cfg, monkeypatch):
+    c = conference.create(cfg, "Workshop", "2026-01-05")
+    c.set_schedule([{"date": "2026-01-05", "start": "09:00", "end": "10:00", "speaker": "Curie", "title": "Rails"}])
+    c.add_followup("First")
+    talk = c.root / c.talks()[0]["folder"]
+    (talk / "transcript.txt").write_text("[09:00:00] Mic: Hello.\n")
+    (talk / "notes.md").write_text("## Action items\n- First\n")
+    real = os.replace
+    for add, p in [(lambda: c.add_followup("Second"), c.root / "Follow-ups.md"),
+                   (lambda: c.add_question("Second", datetime(2026, 1, 5, 9, 30)), talk / "notes.md")]:
+        t = threading.Thread(target=add)
+
+        def slow(a, b):  # the last moment, when the check for changes is done
+            t.start()
+            t.join(0.3)
+            real(a, b)
+        monkeypatch.setattr(todo.os, "replace", slow)
+        i = next(i for i in todo.items(cfg, None) if i["file"] == str(p))
+        assert todo.set_done(cfg, i["meeting"], i["text"])
+        monkeypatch.setattr(todo.os, "replace", real)
+        t.join(5)
+        text = p.read_text()
+        assert not t.is_alive() and "[x]" in text and "Second" in text, text
+
+
 # ------------------------------------------------------------------ writing the notes again
+
+def test_ticks_come_from_the_heading_that_is_replaced(cfg):
+    f = meeting(cfg, "Sync", "## Action items\n- [x] Mine\n\n## Example\n```\n## Action items\n- [x] Theirs\n```\n")
+    notes.save(f, "## Action items\n- [ ] Mine\n- [ ] Theirs\n", [])
+    md = (f / "notes.md").read_text()
+    assert md.startswith("## Action items\n- [x] Mine\n- [ ] Theirs\n") and md.endswith("## Action items\n- [x] Theirs\n```\n")
+    (f / "notes.md").rename(f / "summary.md")
+    notes.save(f, "## Action items\n- [ ] Mine\n\n## Action items\n- [ ] Other\n", [])
+    assert (f / "notes.md").read_text() == "## Action items\n- [x] Mine\n\n## Action items\n- [ ] Other\n"
+
 
 def test_ticks_survive_new_notes(cfg, monkeypatch):
     f = meeting(cfg, "Sync", "## Action items\n- [x] Send the plan\n- [x] Book the room\n  - for ten\n- [ ] Gone\n\n## My questions\n- mine\n")
@@ -267,14 +327,22 @@ def test_terminal(cfg, capsys):
     assert "Sync" in out and "   3  Book a room" in out and "Old one" not in out
     cli.main(["todo", "--all"])
     assert "   4  Old one" in capsys.readouterr().out
-    for bad, said in [(["send"], "More than one"), (["nothing", "like", "it"], "No open"), (["0"], "No open"), (["9"], "No open"), ([], "Say which")]:
+    for bad, said in [(["send"], "More than one"), (["nothing", "like", "it"], "No open"), (["0"], "number 0"), (["9"], "number 9"), ([], "Say which")]:
         with pytest.raises(SystemExit) as e:
             cli.main(["todo", "done", *bad])
         assert said in str(e.value)
     cli.main(["todo", "done", "send", "the", "plan"])  # all its words, though another item has them too
-    cli.main(["todo", "done", "2"])
+    cli.main(["todo", "undo", "send"])
+    assert (f / "notes.md").read_text().startswith("## Action items\n- [ ] Send the plan\n")
+    for bad, said in [(["1", "9"], "number 9. Nothing was ticked"), (["1", "0"], "number 0")]:
+        with pytest.raises(SystemExit, match=said):
+            cli.main(["todo", "done", *bad])
+    with pytest.raises(SystemExit, match="No ticked item"):
+        cli.main(["todo", "undo", "room"])
+    assert "[x]" not in (f / "notes.md").read_text()
+    cli.main(["todo", "done", "1", "3", "3"])  # numbers of the list that was shown, not of what is left after each tick
     assert (f / "notes.md").read_text() == "## Action items\n- [x] Send the plan\n- [ ] Send the plan to Bo\n- [x] Book a room\n"
-    cli.main(["todo", "done", "4" if len(texts(cfg, days=None)) > 3 else "old"])
+    cli.main(["todo", "done", "old"])
     cli.main(["todo", "done", "bo"])
     capsys.readouterr()
     cli.main(["todo"])
@@ -299,6 +367,23 @@ def test_ai_apps_over_http_can_read_but_not_tick(cfg):
     assert "list_action_items" in tools(control=False, http=True) and "complete_action_item" not in tools(control=False, http=True)
     assert "complete_action_item" in tools()
     assert tools()["list_action_items"].annotations.read_only_hint and not tools()["complete_action_item"].annotations.read_only_hint
+
+
+def test_ai_apps_ask_about_one_recording_or_conference(cfg):
+    def ask(ref):
+        r = asyncio.run(mcp_server.build().call_tool("list_action_items", {"meeting": ref}))
+        return {i["meeting"] for i in r.structured_content["result"]}
+    c = conference.create(cfg, "Trains: past / future?", "2026-01-05")
+    c.set_schedule([{"date": "2026-01-05", "start": "09:00", "end": "10:00", "speaker": "Marie Curie", "title": "Rails"}])
+    c.add_followup("Read the paper")
+    talk = c.root / c.talks()[0]["folder"]
+    (talk / "transcript.txt").write_text("[09:00:00] Mic: Hello.\n")
+    (talk / "notes.md").write_text("## Action items\n- Look it up\n")
+    synced = [ref_ for n in range(3) if (ref_ := ref(cfg, meeting(cfg, f"Sync {n}", "## Action items\n- A\n", n)))]
+    for words in ("Trains: past / future?", "trains: PAST / future?", "past / fut", ref(cfg, c.root)):
+        assert ask(words) == {ref(cfg, c.root)}, words
+    assert ask("Curie") == ask(ref(cfg, talk)) == {ref(cfg, talk)}
+    assert len(ask("Sync")) == 1 and ask(synced[2]) == {synced[2]}  # part of an id is one recording, not all that have it
 
 
 def test_ai_apps_list_and_tick(cfg):

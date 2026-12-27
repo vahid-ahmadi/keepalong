@@ -168,7 +168,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         job = s?["job"] as? String
         // Read at the start, after a recording or its notes, and at most once a minute while the window is open.
         if running, !recording, was || working && job == nil || todosRead == .distantPast || visible && todosRead.timeIntervalSinceNow < -60 {
-            await loadTodos()
+            todosRead = .now
+            Task { await loadTodos() }  // there can be many recordings to look through, and the timer must not wait
         }
         if running, languages.isEmpty, let l = await call("/languages") {
             languages = l["languages"] as? [String: String] ?? [:]

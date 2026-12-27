@@ -220,15 +220,20 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
     @tool("List action items", READS)
     def list_action_items(days: int = todo.DAYS, include_done: bool = False, meeting: str | None = None) -> list[dict]:
         """Open action items from the notes of every recording of the last `days` days and from the conferences'
-        follow-ups, newest first. meeting: only this one, by its id or part of it, whatever its date."""
+        follow-ups, newest first. meeting: only this one, whatever its date: the id or part of it of a recording,
+        or a conference for its follow-ups."""
         cfg = _cfg()
-        found = [{k: i[k] for k in ("meeting", "title", "date", "text", "done")}
-                 for i in todo.items(cfg, None if meeting else days, include_done)]
-        if not meeting:
-            return found
-        if not storage.find(cfg.meetings, meeting) and not conf_mod.find(cfg, meeting):
-            raise ToolError(f"Nothing matches {meeting!r}; see list_meetings and list_conferences.")
-        return [i for i in found if i["meeting"] == meeting] or [i for i in found if meeting.lower() in i["meeting"].lower()]
+        ref = None
+        if meeting:  # one id: a recording, or a conference if the words are in its name and not in the talk's
+            c, m, words = conf_mod.find(cfg, meeting), storage.find(cfg.meetings, meeting), meeting.lower()
+            if c and (not m or words in (c.name.lower(), c.root.name.lower())
+                      or c.root in m.parents and words not in str(m.relative_to(c.root)).lower() and storage.ident(cfg.meetings, m) != meeting):
+                m = c.root
+            if not m:
+                raise ToolError(f"Nothing matches {meeting!r}; see list_meetings and list_conferences.")
+            ref = storage.ident(cfg.meetings, m)
+        return [{k: i[k] for k in ("meeting", "title", "date", "text", "done")}
+                for i in todo.items(cfg, None if ref else days, include_done) if ref in (None, i["meeting"])]
 
     if control:
         @tool("Tick an action item", CHANGES)

@@ -179,7 +179,7 @@ keepalong note "Decision: ship Friday"
 keepalong stop                         # finishes transcription, then writes notes.md
 keepalong list | show [id] | search <words> | notes [id]
 keepalong todo [--all]                 # open action items of the last 30 days, or of all recordings
-keepalong todo done 2                  # tick one, by its number or some of its words
+keepalong todo done 2 5                # tick by number, or one by some of its words; "undo" and its words takes it back
 keepalong transcribe recording.m4a --title "Interview"   # any file macOS can read
 ```
 
