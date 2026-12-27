@@ -5,6 +5,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -32,17 +33,19 @@ def script(path, text):
 
 
 @pytest.fixture
-def recorder(tmp_path):
+def recorder(tmp_path, request):
     """A real recorder in a home of its own. `asked` is every language it asked macOS for."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     home, asked = tmp_path / "k", tmp_path / "asked"
     asked.touch()
-    speech = script(home / "bin/speech", f'[ "$1" = get ] && echo $2 >> "{asked}"\nexit 0\n')
+    speech = script(home / "bin/speech", f'[ "$1" = get ] && echo $2 >> "{asked}"\n'
+                    f'for n in $(seq 600); do [ -e "{tmp_path}/slow" ] || exit 0; sleep 0.1; done\nexit 1\n')
     config = home / "config.json"
     config.write_text(json.dumps({
-        "engine": "apple", "daemon_port": port, "asks_first": True, "meetings_dir": str(tmp_path / "m"), "detect_among": ["en", "fr"],
+        "engine": "apple", "daemon_port": port, "asks_first": True, "speech_chosen": getattr(request, "param", True),
+        "meetings_dir": str(tmp_path / "m"), "detect_among": ["en", "fr"],
         "speech_bin": speech, "capture_bin": script(home / "bin/capture", "exec sleep 60\n"),
         "screen_bin": script(home / "bin/screen", "exit 1\n"), "summary": {"provider": "none"}}))
     env = {"HOME": str(tmp_path), "KEEPALONG_HOME": str(home), "KEEPALONG_NO_SERVICE": "1", "PATH": "/usr/bin:/bin"}
@@ -53,7 +56,7 @@ def recorder(tmp_path):
             assert open(json.loads(config.read_text())[helper], "rb").read(2) == b"#!"
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", None if body is None else json.dumps(body).encode(),
                                          {"X-Token": (home / "token").read_text().strip()})
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as r:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=29) as r:
             return json.loads(r.read())
     call.asked = lambda: asked.read_text().split()
     try:
@@ -68,6 +71,33 @@ def test_the_languages_are_fetched_before_the_first_recording(recorder):
     wait(lambda: recorder.asked() == ["en", "fr"])  # by itself, without a recording
     assert recorder("/start", {"title": "Call", "sources": ["mic"]})["ok"]
     assert recorder.asked() == ["en", "fr"]  # so the recording had nothing left to wait for
+
+
+@pytest.mark.parametrize("recorder", [False], indirect=True)
+def test_nothing_is_fetched_before_a_speech_model_is_chosen(recorder):
+    time.sleep(1.5)
+    assert recorder("/status")["speech_model"] == "apple" and recorder.asked() == []
+
+
+@pytest.mark.parametrize("recorder", [False], indirect=True)
+def test_a_slow_download_holds_up_nothing_else(recorder, tmp_path):
+    (tmp_path / "slow").touch()
+    replies = []
+    first, second = (threading.Thread(target=lambda: replies.append(recorder("/start", {"title": "Call", "sources": ["mic"]}))) for _ in range(2))
+    first.start()
+    wait(recorder.asked)
+    began = time.monotonic()
+    second.start()
+    assert recorder("/status")["recording"] is False and recorder("/stop", {})["error"] == "Not recording."
+    assert first.is_alive() and time.monotonic() - began < 10  # both were answered while the start still waits
+    first.join(), second.join()
+    errors = [r["error"] for r in replies]  # the second may be refused at once, or wait just as long
+    assert "macOS is still fetching the speech model for your language. Try again in a few minutes." in errors
+    assert all("still fetching" in e or "starting" in e for e in errors)
+    assert time.monotonic() - began < 28
+    (tmp_path / "slow").unlink()
+    time.sleep(1)
+    assert recorder("/status")["recording"] is False
 
 
 def slow_mac(tmp_path, ready=""):
@@ -91,8 +121,10 @@ def test_a_slow_download_is_said_in_time_and_goes_on(tmp_path):
 
 def test_a_slow_language_does_not_hold_up_the_ones_before_it(tmp_path):
     a = slow_mac(tmp_path, ready="fr")
-    a.ensure(wait=2)
-    assert a.fetched == {"fr"}
+    began = time.monotonic()
+    a.ensure(wait=15)
+    a.ensure(wait=15)
+    assert a.fetched == {"fr"} and time.monotonic() - began < 8  # one is enough
     asked = []
     a.get = asked.append
     with pytest.raises(RuntimeError, match="stopped"):  # this stand-in writes nothing down
@@ -112,10 +144,10 @@ def test_no_recording_starts_after_the_user_was_told_it_failed(tmp_path, monkeyp
                       capture_bin=script(tmp_path / "capture", "exec sleep 60\n"), screen_bin=script(tmp_path / "screen", "exit 1\n")))
     d.whisper = a
     reply = d.start("Call", ["mic"])
-    assert not reply["ok"] and "still fetching" in reply["error"]
+    assert not reply["ok"] and "still fetching" in reply["error"] and "doctor" not in reply["error"]
     (tmp_path / "there").touch()
     wait(lambda: a.fetched == {"en", "fr"})
-    assert not d.rec and not list((tmp_path / "m").iterdir())
+    assert not d.rec and not (tmp_path / "m").exists()  # not even an empty folder
 
 
 def test_the_wait_ends_before_the_terminal_and_an_ai_give_up():
@@ -124,17 +156,76 @@ def test_the_wait_ends_before_the_terminal_and_an_ai_give_up():
     assert signature(engines.Apple.ensure).parameters["wait"].default < signature(client.call).parameters["timeout"].default - 5
 
 
-def test_an_agent_that_hangs_does_not_keep_the_app_from_opening(tmp_path):
-    """The app waits for setup.sh, and for whoever holds its output. Only the lines about the agents are run here."""
+def test_choosing_apples_model_fetches_its_languages(tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.config.SUPPORT", tmp_path / "s")
+    monkeypatch.setattr("keepalong.config.CONFIG_FILE", tmp_path / "s/config.json")
+    monkeypatch.setattr("keepalong.daemon.LOG_DIR", tmp_path / "log")
+    monkeypatch.setattr("keepalong.conference.REGISTRY", tmp_path / "conferences.json")
+    monkeypatch.setattr(engines, "apple_available", lambda: True)
+    speech = script(tmp_path / "speech", f'echo $2 >> "{tmp_path}/asked"\n')
+    d = Daemon(Config(engine="apple", meetings_dir=str(tmp_path / "m"), speech_bin=speech, detect_among=["en"], summary={"provider": "none"}))
+    assert d.set_model("apple")["ok"]
+    wait(lambda: (tmp_path / "asked").exists() and (tmp_path / "asked").read_text() == "en\n")
+
+
+def test_a_language_that_fails_or_hangs_costs_the_others_nothing_and_is_tried_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(engines, "GET_S", 2)
+    monkeypatch.setattr(engines, "AGAIN_S", 0.5)
+    speech = script(tmp_path / "speech", f'''echo $2 >> "{tmp_path}/asked"
+[ -e "{tmp_path}/network" ] && exit 0
+case $2 in fr) exec sleep 30;; de) echo no network >&2; exit 1;; esac
+''')
+    with (tmp_path / "log").open("ab") as log:
+        a = engines.Apple(Config(engine="apple", speech_bin=speech, detect_among=["fr", "de", "en"]), log)
+        t = threading.Thread(target=lambda: a.prepare("auto"))
+        t.start()
+        wait(lambda: a.fetched == {"en"})
+        (tmp_path / "network").touch()
+        t.join(20)
+    assert a.fetched == {"fr", "de", "en"} and (tmp_path / "asked").read_text().split() == ["fr", "de", "en", "fr", "de"]
+    text = (tmp_path / "log").read_text()
+    assert "fr: macOS took too long" in text and "de: no network" in text
+
+
+def agent_lines(limit=30):
+    """What setup.sh does about the agents, and nothing else of it."""
     setup = (Path(__file__).parents[1] / "packaging/setup.sh").read_text()
     lines = setup[setup.index('  PATH="$HOME/.local/bin'):setup.index("\nfi\nrm -rf")]
     assert "service" not in lines and "menubar" not in lines  # nothing here touches the recorder of this Mac
-    for agent in ("claude", "codex"):
-        script(tmp_path / ".local/bin" / agent, f'for n in $(seq 150); do [ -e "{tmp_path}/go" ] && break; sleep 0.1; done\n'
-                                                f'echo {agent} $2 >> "{tmp_path}/did"\n')
-    env = {"HOME": str(tmp_path), "KEEPALONG_NO_SERVICE": "1", "PATH": "/usr/bin:/bin", "KA": "/nowhere/keepalong"}
-    subprocess.run(["/bin/bash", "-c", "set -euo pipefail\n" + lines], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                   timeout=10, check=True)
-    assert not (tmp_path / "did").exists()
+    return "set -euo pipefail\n" + lines.replace("@ARGV' 30 ", f"@ARGV' {limit} ")
+
+
+def set_up_agents(tmp_path, **kw):
+    """As the app does it: it waits for the script, and for whoever holds its output."""
+    env = {"HOME": str(tmp_path), "KEEPALONG_NO_SERVICE": "1", "PATH": "/usr/bin:/bin", "KA": script(tmp_path / "keepalong", "")}
+    subprocess.run(["/bin/bash", "-c", agent_lines(**kw)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10, check=True)
+
+
+def agent(tmp_path, name, text):
+    script(tmp_path / ".local/bin" / name, f'echo $2 >> "{tmp_path}/{name}"\n{text}')
+    return lambda: (tmp_path / name).read_text().split() if (tmp_path / name).exists() else []
+
+
+def test_an_agent_that_hangs_holds_up_neither_the_app_nor_the_other_one(tmp_path):
+    claude = agent(tmp_path, "claude", f'echo $$ >> "{tmp_path}/pids"\nexec sleep 60\n')
+    codex = agent(tmp_path, "codex", "")
+    set_up_agents(tmp_path, limit=3)
+    wait(lambda: codex() == ["remove", "add"])
+    assert claude() in ([], ["remove"])  # still hanging
+    wait(lambda: claude() == ["remove", "add"])  # the first one was ended
+
+    def gone(pid):
+        return subprocess.run(["/bin/ps", "-p", pid], capture_output=True).returncode != 0
+    wait(lambda: all(gone(p) for p in (tmp_path / "pids").read_text().split()))
+
+
+def test_an_agent_does_not_get_the_tools_back_after_an_uninstall(tmp_path):
+    claude = agent(tmp_path, "claude", f'while [ ! -e "{tmp_path}/go" ]; do sleep 0.1; done\necho done >> "{tmp_path}/claude"\n')
+    agent(tmp_path, "codex", "")
+    set_up_agents(tmp_path)
+    wait(lambda: claude() == ["remove"])
+    (tmp_path / "keepalong").unlink()
     (tmp_path / "go").touch()
-    wait(lambda: (tmp_path / "did").exists() and (tmp_path / "did").read_text() == "claude remove\nclaude add\ncodex remove\ncodex add\n")
+    wait(lambda: claude() == ["remove", "done"])
+    time.sleep(1)
+    assert claude() == ["remove", "done"]

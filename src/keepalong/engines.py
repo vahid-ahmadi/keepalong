@@ -8,7 +8,9 @@ import json
 import platform
 import subprocess
 import threading
+import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 from . import languages
@@ -19,6 +21,7 @@ from .transcribe import GHOSTS, NOISE, RATE, Whisper, sentence_key
 APPLE = "apple"
 # Apple's list on macOS 26. The helper has the last word.
 APPLE_LANGUAGES = set("ar ca cs da de el en es fi fr he hi hr hu id it ja ko ms nl no pl pt ro ru sk sv th tr uk vi yue zh".split())
+GET_S, AGAIN_S = 600, 60  # how long macOS may take for a language, and when one that failed at launch is tried again
 AT_ONCE = 4  # macOS keeps five languages for an app; each one also costs a little time per sentence
 FOLDER = Path.home() / ".cache/whisper-models"
 SOURCE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
@@ -104,23 +107,44 @@ class Apple:
         errors = []
         with self.fetching:
             for c in [c for c in codes if c not in self.fetched]:  # one by one, so one that fails does not cost the others
-                r = subprocess.run([self.cfg.speech_bin, "get", c], capture_output=True, text=True, timeout=600)
-                if r.returncode == 0:
+                try:
+                    r = subprocess.run([self.cfg.speech_bin, "get", c], capture_output=True, text=True, timeout=GET_S)
+                    error = r.returncode and (r.stderr.strip() or f"the speech helper stopped ({r.returncode})")
+                except subprocess.TimeoutExpired:
+                    error = f"macOS took too long to fetch the speech model for {languages.name(c)}"
+                if not error:
                     self.fetched.add(c)
-                else:
-                    errors.append(r.stderr.strip())
+                    continue
+                errors.append(error)
+                if self.log:
+                    self.log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {c}: {error}\n".encode())
+                    self.log.flush()
         if errors and not self.fetched & set(codes):
             raise RuntimeError(f"{errors[0].rstrip('.')}. Check the internet connection and try again, or choose a Whisper model in "
                                "Settings > Speech Model")
 
-    def ensure(self, language: str = AUTO, wait: float = 20) -> None:
-        """Ready to write, with one language at least; the others may follow. Someone is waiting, and the terminal and
-        an AI give up after 30 s, so a slow download goes on by itself: no recording may start after they were told no."""
+    def codes(self, language: str) -> list[str]:
         codes = self.spoken() if language == AUTO else [language]
         if not codes:
             raise RuntimeError("none of the chosen languages are known to the speech model built into macOS. Change them in "
                                "Settings > Language, or choose a Whisper model in Settings > Speech Model")
-        failed = []
+        return codes
+
+    def prepare(self, language: str) -> None:
+        """Fetch them ahead of the next recording. Right after login the network may not be there yet, so try twice."""
+        codes = self.codes(language)
+        try:
+            self.get(codes)
+        except RuntimeError:
+            pass
+        if set(codes) - self.fetched:
+            time.sleep(AGAIN_S)
+            self.get(codes)
+
+    def ensure(self, language: str = AUTO, wait: float = 20) -> None:
+        """Ready to write, with one language at least; the others may follow. Someone is waiting, and the terminal and
+        an AI give up after 30 s, so a slow download goes on by itself: no recording may start after they were told no."""
+        codes, failed = self.codes(language), []
 
         def run():
             try:
@@ -128,8 +152,16 @@ class Apple:
             except Exception as e:
                 failed.append(e)
         t = threading.Thread(target=run, daemon=True)
-        t.start()
-        t.join(wait)
+        if set(codes) - self.fetched:
+            t.start()
+        if self.fetched & set(codes):
+            return
+        end = time.monotonic() + wait
+        while t.is_alive() and time.monotonic() < end:
+            t.join(0.05)
+            if self.fetched & set(codes):
+                t.join(1)  # the others are often there too
+                break
         if failed:
             raise failed[0]
         if t.is_alive() and not self.fetched & set(codes):
