@@ -23,6 +23,14 @@ DAYS = 30
 ITEM = re.compile(r"((?:[-*+]|\d+[.)])[ \t]+)(\[[ xX]\](?=[ \t]|$))?[ \t]*(.*)")  # not indented: that belongs to the item above
 DATE = re.compile(r"\d{4}-\d\d-\d\d")
 
+# "No action items were stated." and the like: the whole line must say it, so that a task that starts with "No" is shown.
+_HOW = r"(?:(?:explicit|specific|clear|formal|concrete)(?:ly|ally)?\ |new\ |further\ )?"
+_CALL = r"(?:the|this)\ (?:meeting|call|recording|conversation|discussion|talk|transcript)"
+NONE = re.compile(rf"""n/a|not\ applicable|(?:none|no\ {_HOW}(?:action\ items?|actions?|tasks?|next\ steps?|follow-?ups?))
+    (?:\ (?:(?:was|were|are|is|have\ been)\ )?{_HOW}(?:stated|identified|mentioned|given|assigned|agreed|discussed|recorded|noted|needed|required))?
+    (?:\ (?:in|during|from)\ {_CALL})?
+    (?:\ ?[;,.:\u2013\u2014-]\ {_CALL}\ was\ (?:(?!(?:to|so|but|and|must|should|needs?|will)\b)[\w-]+\ ?){{1,6}})?""", re.X)
+
 
 def same(text: str) -> str:
     """Two items are the same if their words are, whatever the spaces and capitals."""
@@ -36,9 +44,10 @@ def _parse(text: str, whole: bool) -> list[dict]:
         if re.match(r"##?[ \t]", line) and not whole:
             inside = bool(re.fullmatch(rf"##[ \t]+{HEADING}[ \t#:]*", line.rstrip(), re.I))
         elif inside and (m := ITEM.match(line.rstrip())):
-            words = m[3]
-            if re.search(r"\w", words) and same(words).strip("*_.") not in ("none", "none stated"):
-                out.append({"text": words, "done": (m[2] or "").lower() == "[x]", "at": at + m.end(1), "marked": bool(m[2])})
+            words, done = m[3], (m[2] or "").lower() == "[x]"
+            says_none = NONE.fullmatch(re.sub(r"[*_]", "", same(words)).strip(" .()"))
+            if re.search(r"\w", words) and (done or not says_none):  # what the user ticked is always theirs to keep
+                out.append({"text": words, "done": done, "at": at + m.end(1), "marked": bool(m[2])})
         at += len(line) + 1
     return out
 

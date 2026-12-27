@@ -92,6 +92,25 @@ def test_no_items_is_not_an_item(cfg, none):
     assert texts(cfg) == []
 
 
+@pytest.mark.parametrize("box", ["- ", "- [ ] "])
+def test_a_line_that_says_there_are_none_is_told_from_a_task(cfg, box):
+    none = ["None identified.", "No action items were stated.", "No explicit action items.", "N/A", "n/a.", "(none)", "(None stated.)",
+            "None explicitly stated; the call was a demo.", "**None** identified.", "No action items were identified in this meeting.",
+            "No tasks were assigned.", "No specific next steps were agreed during the call", "None mentioned \u2014 this meeting was a short demo.",
+            "No further action required."]
+    tasks = ["No later than Friday, send the plan", "None of the slides are final: fix them", "Note the new address", "No",
+             "None stated; Anna sends the plan", "None stated; the call was too short, so book another", "None identified. Ask Bo again.",
+             "None stated; the meeting was moved and Bo must tell everyone", "No action items for Bo until he is back",
+             "No new tasks for the team this week", "No follow-up with the printer before Monday", "N/A in the table must be filled in",
+             "No action items were stated in the minutes: add them", "Nonetheless, call them", "None but Anna may edit the plan"]
+    meeting(cfg, "Sync", "## Action items\n" + "".join(f"{box}{t}\n" for t in none + tasks))
+    assert texts(cfg) == tasks
+
+
+def test_a_ticked_none_is_kept(cfg):
+    assert todo.keep_done("- [x] None identified.", "- [ ] A") == "- [ ] A\n- [x] None identified."
+
+
 def test_notes_in_other_languages_and_under_the_earlier_name(cfg):
     meeting(cfg, "Treffen", "## Summary\nEs ging um Züge.\n\n## Action items\n- [ ] Jürgen schickt den Fahrplan\n")
     meeting(cfg, "会议", "## Action items\n- 小林把预算发出去\n", 1)
