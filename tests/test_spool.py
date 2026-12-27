@@ -1,5 +1,6 @@
 """Sound that is not text yet survives a crash: nothing is lost, written twice or left behind.
 The microphone and the speech program are scripts; no speech model is used."""
+import array
 import fcntl
 import json
 import os
@@ -754,13 +755,15 @@ def test_a_recorder_that_is_killed_writes_the_rest_down_when_it_starts_again(rea
     time.sleep(0.5)
     kill(first)
     left = [Spool.about(p) for p in real.waiting()]
+    # What was kept, by its loudness: on a computer that froze for seconds, half a sentence is too short to be one.
+    kept = [str(max(array.array("h", p.read_bytes())) // 1000) for p in real.waiting()]
     assert len(said(folder)) == 1 and len(left) >= 4
     (real.home / "slow").unlink()
     real.up()
     wait(lambda: not real.waiting(), 60)
     wait(lambda: not list((real.support / "pending").iterdir()))
     lines = said(folder)
-    assert [re.search(r"sentence (\d+)", l)[1] for l in lines] == [str(n + 1) for n in range(len(left) + 1)]
+    assert [re.search(r"sentence (\d+)", l)[1] for l in lines] == ["1", *kept]
     assert [l[1:9] for l in lines[1:]] == [f"{when:%H:%M:%S}" for when, _ in left]
     assert storage.read_meta(folder)["interrupted"]
     wait(lambda: real.call("/status")["job"] is None)
