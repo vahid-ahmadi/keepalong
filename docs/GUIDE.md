@@ -44,6 +44,11 @@ At a conference the title and speaker of each talk are used by themselves, and s
 
 The Whisper models use them while they listen. Apple's model does not take such hints, so there they only help the written notes.
 
+**Who said what.** The transcript says only *Mic* and *Call*, because Keepalong does not recognise voices. Meeting notes and answers name a
+person only when the words make it clear, for example when they introduce themselves; otherwise they say "someone". Add your own
+name in the same window, or with `keepalong name Marie Curie`, and notes and answers about your calls use it for the *Mic* side. It is then
+sent to your AI with the text of the call. `keepalong name --clear` forgets it.
+
 ## Menu bar
 
 Click the Keepalong icon: **Record a Call** (microphone and call audio), **Record the Room**

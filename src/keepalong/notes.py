@@ -68,6 +68,24 @@ def _in_language(cfg: Config, prompt: str) -> str:
     return f"Write the text in {text}, but keep the ## headings exactly as given, in English.\n{names}\n{prompt}"
 
 
+def who_is_who(cfg: Config, meta: dict) -> str:
+    """What the labels say about who spoke, and when a name may be written. Only words count: no voice is compared."""
+    kinds = {s.split(":")[0] for s in meta.get("sources") or []}
+    clear = "they introduce themselves, or are addressed and answer"
+    if "mic" in kinds and len(kinds) > 1:
+        who = f'"Mic" is {f"{cfg.my_name}, the user" if cfg.my_name else "the user"}; "Call" is the other people. '
+    elif kinds == {"mic"}:
+        who = '"Mic" is everyone in the room. '
+    elif kinds or meta.get("source_file"):  # a webinar or a file: everyone has the same label
+        who = ""
+    else:  # a talk, which has no such record; its title can name the speaker
+        who = '"Mic" is the room or the user, "Call" is the other side. '
+        if meta.get("context") != "meeting":
+            clear += ", or the title gives the speaker"
+    return (f"{who}Name a person only when the transcript makes it clear: {clear}. Otherwise write \"someone\", in the "
+            "language you write in. Never guess: a name that is only mentioned does not say who is speaking.")
+
+
 def sections(md: str) -> dict[str, str]:
     """{heading: body} for each '## heading' block."""
     out = {}
@@ -130,7 +148,7 @@ def _items(md: str) -> str | None:
 
 def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> Path:
     when = (meta.get("start") or "")[:16].replace("T", " ")
-    prompt = MEETING_PROMPT.format(title=meta.get("title", folder.name), when=when,
+    prompt = who_is_who(cfg, meta) + "\n" + MEETING_PROMPT.format(title=meta.get("title", folder.name), when=when,
                                    data=providers.data_block(transcript))
     return _write(folder, providers.complete(cfg, _in_language(cfg, prompt + _done(folder))), MEETING_SECTIONS,
                   header=f"# {meta.get('title', folder.name)}\n*{when}*\n")

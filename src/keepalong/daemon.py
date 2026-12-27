@@ -416,6 +416,13 @@ class Daemon:
         saved.save()
         return {"ok": True, "words": words}
 
+    def set_name(self, value: str) -> dict:
+        """Your name, for notes and answers about calls. Empty: they say "the user"."""
+        saved = load()
+        saved.my_name = self.cfg.my_name = " ".join(str(value or "").split())[:60]
+        saved.save()
+        return {"ok": True, "my_name": saved.my_name}
+
     def set_keep_audio(self, on: bool) -> dict:
         """Save audio next to the transcript, from the next recording on."""
         saved = load()
@@ -970,7 +977,7 @@ class Daemon:
             s = {"recording": bool(rec), "cut_off": self._cut_off(), "job": job, "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
-                 "words": self.cfg.words,
+                 "words": self.cfg.words, "my_name": self.cfg.my_name,
                  "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
                  "agents": agents.installed(self.cfg), "needs_ai": agents.needed(self.cfg), "speech_model": engines.name(self.cfg),
                  "apple_speech": engines.apple_available(), "ask_model": self._ask_model(),
@@ -1004,6 +1011,7 @@ def serve(cfg: Config | None = None):
         ("POST", "/among"): lambda b: d.set_among(b["languages"]),
         ("POST", "/agree"): lambda b: d.agree(),
         ("POST", "/words"): lambda b: d.set_words(b["words"]),
+        ("POST", "/name"): lambda b: d.set_name(b["name"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
         ("POST", "/auto-notes"): lambda b: d.set_auto_notes(b["on"]),
         ("POST", "/screen"): lambda b: d.set_screen(b["on"]),

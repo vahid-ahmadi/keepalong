@@ -443,24 +443,35 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     /// Where new recordings go. Earlier ones stay where they are.
     /// Names that speech recognition gets wrong: people, places, projects.
     func chooseWords() async {
+        let mine = await call("/status")?["my_name"] as? String ?? ""
         let field = NSTextField(wrappingLabelWithString: words.joined(separator: ", "))
         field.isEditable = true
         field.isBezeled = true
         field.drawsBackground = true
         field.placeholderString = "Marie Curie, polonium, Radium Institute"
-        field.frame = NSRect(x: 0, y: 0, width: 300, height: 66)
+        field.frame = NSRect(x: 0, y: 56, width: 300, height: 66)
+        let label = NSTextField(labelWithString: "Your name (for notes and answers)")
+        label.frame = NSRect(x: 0, y: 28, width: 300, height: 17)
+        let me = NSTextField(string: mine)
+        me.setAccessibilityLabel(label.stringValue)
+        me.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        field.nextKeyView = me
+        me.nextKeyView = field
+        let both = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 122))
+        both.subviews = [field, label, me]
         let a = NSAlert()
         a.messageText = "Names to Spell Right"
         a.informativeText = "People, places and terms, with commas between them. "
             + (speechModel == "apple" ? "They are used in the notes. To use them in the transcript too, choose a Whisper model in Settings > Speech Model."
                 : "The title and speaker of a talk are used by themselves.")
-        a.accessoryView = field
+        a.accessoryView = both
         a.addButton(withTitle: "Save")
         a.addButton(withTitle: "Cancel")
         a.window.initialFirstResponder = field
         a.window.level = .popUpMenu
         NSApp.activate(ignoringOtherApps: true)
         guard a.runModal() == .alertFirstButtonReturn else { return }
+        if me.stringValue != mine { await send("/name", ["name": me.stringValue], "Saving…") }
         await send("/words", ["words": field.stringValue.components(separatedBy: CharacterSet(charactersIn: ",;\n"))], "Saving…")
         tell()
     }

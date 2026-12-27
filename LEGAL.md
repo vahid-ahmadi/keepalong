@@ -28,9 +28,9 @@ Keepalong's contributors never receive any of it. There are no accounts, adverts
 people by their voice. Things leave your Mac only in these cases:
 
 - **An AI you use.** When you ask a question, the text of the recording is sent to the AI that answers, with the text from your
-  screen if Screen Notes is on. When you open a recording in Claude or Codex, that app can read the files in your recordings
+  screen if Screen Notes is on, and your name if you gave it and it is a call. When you open a recording in Claude or Codex, that app can read the files in your recordings
   folder. Each works under its own company's terms.
-- **Notes.** Writing notes sends the text to your AI too. Keepalong asks once before it does this by itself, and you can change
+- **Notes.** Writing notes sends the text, and your name in the same way, to your AI too. Keepalong asks once before it does this by itself, and you can change
   it in Settings > AI. A model that runs on your Mac sends nothing.
 - **Updates**, from GitHub, when you ask for them.
 - **Connecting an AI.** If you press Connect, your terminal downloads Claude Code from Anthropic or Codex from OpenAI, and you sign in with them.
