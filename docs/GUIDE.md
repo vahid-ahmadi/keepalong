@@ -294,6 +294,9 @@ provider also settles talk boundaries and parses programmes on the command line.
 
 - Audio and transcription stay on your Mac, and audio is not saved unless you turn on
   **Settings > Save Audio** in the menu bar menu (or `keepalong audio on`), at about 15 MB per hour and source. Video is off too, until you choose **Voice + Video**.
+  While you record, the last sentences wait in a private file in Keepalong's own folder until they are written down; then it is
+  deleted. After a crash Keepalong writes them down the next time it starts. What it cannot write down is deleted after 7 days at
+  the latest, while Keepalong runs. A sentence being spoken at the moment of a crash is lost.
 - **Automatic notes are your choice.** After the first recording the window asks once whether your AI may write notes when a
   recording stops. Until you say yes, nothing is sent by itself. Change it in **Settings > AI**.
 - Notes, talk boundaries and programme parsing send transcript or programme text to the notes

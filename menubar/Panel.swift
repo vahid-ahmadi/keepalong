@@ -451,7 +451,7 @@ struct Panel: View {
         if r.iconHidden { hiddenCard }
         if r.running, !r.recording, r.job == nil, r.askModel || r.speechModel == "none" { modelCard }
         if r.running, !r.recording, r.calendar == nil, !r.recent.isEmpty, !r.askModel, r.speechModel != "none", r.askNotes == nil { calendarCard }
-        ForEach([r.message, r.job].compactMap { $0 } + r.problems, id: \.self) { text in
+        ForEach([r.message, r.job].compactMap { $0 }.filter { !$0.isEmpty } + r.problems, id: \.self) { text in
             Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .padding(.horizontal, 9).padding(.top, 6)

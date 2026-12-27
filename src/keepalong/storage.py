@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] ([^:]+): (.*)$")
+CLOCK = re.compile(r"^(?:\[(?=.{8}\] )|=== .* \d{4}-\d\d-\d\d (?=.{8} ===$))(\d\d):(\d\d):(\d\d)")  # of a line or a marker
 
 
 def slug(title: str) -> str:
@@ -121,6 +122,17 @@ def write_atomic(p: Path, text: str) -> None:
     tmp.replace(p)
 
 
+def clock(text: str):
+    """A function giving the seconds from the start of this transcript to one of its lines, or to a late one, else None.
+    Only times are written down: one up to five hours before the first line is a file added later to a conference day, and any
+    other before it is past midnight."""
+    def seconds(row):
+        m = CLOCK.match(row.rstrip("\n"))
+        return int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else None
+    first = next((s for row in text.splitlines() if (s := seconds(row)) is not None), 0)
+    return lambda row: None if (s := seconds(row)) is None else (s - first + 5 * 3600) % 86400
+
+
 def corrected(text: str, old: str, new: str) -> str:
     """text with line `old` replaced by `new` (either can be empty: insert by its time, or remove)."""
     if old:
@@ -128,9 +140,11 @@ def corrected(text: str, old: str, new: str) -> str:
         return text if i < 0 else text[:i] + new + text[i + len(old):]
     if not new:
         return text
-    rows, stamp = text.splitlines(keepends=True), new[:10]
-    i = len(rows)
-    while i and LINE.match(rows[i - 1].rstrip("\n")) and rows[i - 1][:10] > stamp:
+    if text and not text.endswith("\n"):  # a line cut short by a full disk or a power cut
+        text += "\n"
+    rows = text.splitlines(keepends=True)
+    since, i = clock(text), len(rows)
+    while i and (at := since(rows[i - 1])) is not None and at > (since(new) or 0):
         i -= 1
     return "".join([*rows[:i], new, *rows[i:]])
 

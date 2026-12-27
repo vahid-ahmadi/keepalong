@@ -7,6 +7,8 @@ so a web page in your browser cannot start a recording.
 from __future__ import annotations
 
 import json
+import os
+import re
 import secrets
 import shutil
 import signal
@@ -14,19 +16,27 @@ import subprocess
 import sys
 import threading
 import traceback
+from contextlib import suppress
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import time
 from datetime import timedelta
 from pathlib import Path
+from socketserver import TCPServer
 
 from . import agents, conference, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
-from .recorder import ConferenceRouter, MeetingRouter, Recording
+from .recorder import ConferenceRouter, MeetingRouter, Recording, Spool, shrink
 from .transcribe import RATE, Segmenter
 
 TOKEN_FILE = SUPPORT / "token"
+AUDIO = re.compile(r"audio-(mic|system|device)(-\d{4}-\d\d-\d\d-\d{6})?\.wav")  # as recorder._audio names them
+BEAT = 30  # seconds between two signs of life while recording
+NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
+LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
+SAVED_AUDIO = "Saved audio of "  # and one it does not show
+KEEP_DAYS = 7  # sound that could not be written down is deleted after this long
 
 
 def token() -> str:
@@ -63,17 +73,192 @@ class Daemon:
         threading.Thread(target=self._scheduler, daemon=True).start()
 
     def _recover(self):
-        """Close recordings that a crash or a power cut left open. Their words are on the disk already."""
+        """Close recordings that a crash or a power cut left open, and write down the sound they left."""
+        wavs = []  # listed now, before a new recording can start one of its own
+        broken_off = self._broken_off()
+        for c in conference.all_conferences(self.cfg):
+            wavs += [p for p in c.root.glob("audio-*.wav") if (m := AUDIO.fullmatch(p.name)) and m[2]]
         for folder in storage.meetings(self.cfg.meetings)[:20]:
             meta = storage.read_meta(folder)
             if not meta.get("start") or meta.get("end") or "source_file" in meta or meta.get("context") != "meeting":
                 continue
             try:
+                wavs += [p for p in folder.glob("audio-*.wav") if AUDIO.fullmatch(p.name)]
                 last = datetime.fromtimestamp((folder / "transcript.txt").stat().st_mtime)
                 storage.update_meta(folder, end=last.isoformat(timespec="seconds"), interrupted=True)
                 log(f"closed {folder.name}, which was interrupted")
             except OSError as e:
                 log(f"could not close {folder.name}: {e}")
+
+        def run():
+            self._shrink_audio(wavs)
+            self._write_leftovers()
+            if broken_off:
+                self._late_notes(broken_off[0])
+            while True:
+                time.sleep(3600)  # for what could not be written yet: no speech model, a drive that is away
+                self._write_leftovers()
+        threading.Thread(target=run, daemon=True).start()
+
+    def _late_notes(self, folder: Path):
+        """The notes that a recording would have got when it stopped. Conferences get theirs from the scheduler."""
+        if storage.read_meta(folder).get("context") == "meeting" and providers.automatic(self.cfg) and agents.spoken(folder) \
+                and not storage.notes_path(folder).exists():
+            self._meeting_notes(folder)
+
+    def _shrink_audio(self, wavs: list[Path]):
+        """Saved audio that a crash left is made as small as after a normal stop."""
+        for wav in wavs:
+            key = f"{SAVED_AUDIO}{storage.ident(self.cfg.meetings, wav.parent)}"
+            self.jobs[key] = "finishing"
+            try:
+                shrink(wav, log)
+            except OSError as e:
+                log(f"could not make {wav} smaller: {e}")
+            finally:
+                self._job_done(key)
+
+    def _job_done(self, key: str):
+        """A job after a crash is over. The speech program goes too, unless something else needs it."""
+        with self.lock:
+            self.jobs.pop(key, None)
+            if not self.rec and not any(self._busy(v) for v in self.jobs.values()):
+                self.whisper.stop()
+
+    def _write_leftovers(self):
+        """Write down the sound that recordings left behind."""
+        self._each_spool(self._delete_old)  # all of it first: writing down can wait for hours
+        self._each_spool(self._catch_up)
+
+    def _each_spool(self, do):
+        """Only those left behind: a recording under way holds the lock of its own."""
+        for folder in sorted(self.cfg.pending.glob("*")):
+            try:
+                spool = Spool(folder)
+            except OSError:
+                continue
+            try:
+                do(spool)
+            except Exception as e:  # it is kept, and tried again later
+                log(f"sound in {folder} could not be written down yet: {e}")
+            finally:
+                spool.close()
+
+    def _delete_old(self, spool: Spool):
+        oldest = datetime.now() - timedelta(days=KEEP_DAYS)
+        old = [f for f in spool.sounds() if Spool.about(f)[0] < oldest]
+        for f in old:
+            spool.done(f)
+        if old:
+            log(f"deleted {len(old)} sounds that could not be written down in {KEEP_DAYS} days")
+
+    def _catch_up(self, spool: Spool):
+        if not spool.sounds():
+            return
+        router = self._router_of(spool.known)
+        if not router:
+            log(f"deleted the unwritten sound of {spool.known['folder']}, which is gone")
+            for f in spool.sounds():
+                spool.done(f)
+            return
+        language = spool.known["language"]
+        try:
+            engines.check(self.cfg, language)
+        except ValueError:  # the speech model was changed meanwhile
+            language = languages.AUTO
+        rec = Recording(self.cfg, self.whisper, router, spool.known["sources"], log=log, language=language)
+        rec.spool = spool
+        if heard := spool.known.get("heard"):
+            rec.tracker.current, rec.tracker.evidence = heard, {heard: 1.0}
+        key = LAST_WORDS + (router.conf.name if isinstance(router, ConferenceRouter) else
+                            storage.read_meta(router.folder).get("title") or router.folder.name)
+        try:
+            for f in spool.sounds():
+                self._wait_for_quiet(key)
+                rec.whisper = self.whisper
+                rec.whisper.ensure(language)
+                dates = {p: p.stat() for p in router.folder.rglob("transcript.txt")}
+                rec.catch_up(f)
+                for p, s in dates.items():  # the newest transcript is the latest recording, and this one is not
+                    os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))
+        finally:
+            self._job_done(key)
+            if rec.recovered:
+                log(f"wrote down {rec.recovered} more lines of {router.folder.name}")
+
+    def _keep_mark(self, rec: Recording):
+        """Say on the disk that something is recorded, and until when, for the case that this recorder dies."""
+        p = self.cfg.under_way
+        try:
+            p.unlink(missing_ok=True)
+            p.touch(0o600)
+            p.write_text(json.dumps({"folder": str(rec.folder), "title": rec.router.info(self.cfg.meetings)["title"],
+                                     "start": rec.started.isoformat(timespec="seconds")}))
+        except OSError as e:
+            log(f"a crash would not be told: {e}")
+
+        def run():
+            while True:
+                time.sleep(BEAT)
+                with self.lock:
+                    if self.rec is not rec:
+                        return
+                    with suppress(OSError):
+                        os.utime(p)
+        threading.Thread(target=run, daemon=True).start()
+
+    def _broken_off(self) -> tuple[Path, str, datetime] | None:
+        """(folder, title, end) of the recording during which the last recorder died, until the next one starts."""
+        if self.rec or not self.cfg.under_way.exists():
+            return None
+        try:
+            end = datetime.fromtimestamp(self.cfg.under_way.stat().st_mtime)
+            known = json.loads(self.cfg.under_way.read_text())
+            folder, title = Path(known["folder"]), known["title"]
+            if not folder.is_dir():
+                return None
+            if (folder / "conference.json").exists():
+                c = conference.Conference(folder)
+                folder, title = c.route(end), (c.current_talk(end) or {}).get("title") or c.name
+            return folder, title or folder.name, end
+        except Exception:  # a damaged file is no reason to fail. The window asks all the time, so no line in the log
+            return None
+
+    def _cut_off(self) -> dict | None:
+        folder, title, end = self._broken_off() or (None, "", None)
+        if not folder or datetime.now() - end > NEWS:
+            return None
+        return {"meeting": storage.ident(self.cfg.meetings, folder), "title": title, "end": end.isoformat(timespec="seconds")}
+
+    def _router_of(self, known: dict):
+        """Where the lines of an interrupted recording go. None: it was deleted."""
+        folder = Path(known["folder"])
+        if known["context"] == "conference":
+            same = [c for c in conference.all_conferences(self.cfg) if c.root == folder or c.name == known["conference"]]
+            if same:
+                return ConferenceRouter(min(same, key=lambda c: c.root != folder))
+            if folder.is_dir():
+                raise ValueError(f"the conference {folder} cannot be read now")  # not gone: the sound is kept until it can
+        elif folder.is_dir() and storage.read_meta(folder).get("start") in (known["start"], None):
+            return MeetingRouter(folder)
+        elif known["start"]:  # renamed since
+            for p in storage.meetings(folder.parent):
+                meta = storage.read_meta(p)
+                if meta.get("start") == known["start"] and "source_file" not in meta:
+                    return MeetingRouter(p)
+        if not folder.parent.is_dir():
+            raise OSError(f"{folder.parent} is not there. If it is on a drive, connect it")
+        return None
+
+    def _wait_for_quiet(self, key: str):
+        """A recording comes first: the speech program is shared."""
+        while True:
+            with self.lock:
+                if not self.rec and not any(self._busy(v) for k, v in self.jobs.items() if k != key):
+                    self.jobs[key] = "transcribing"
+                    return
+                self.jobs.pop(key, None)
+            time.sleep(1)
 
     # ------------------------------------------------------------ language
 
@@ -452,6 +637,7 @@ class Daemon:
                 return {"ok": False, "error": f"The recording could not start: {e}. Run keepalong doctor in Terminal to "
                                               "see what is missing."}
             self.rec = rec
+            self._keep_mark(rec)
             log(f"recording ({router.context}) -> {router.folder}")
             return {"ok": True, **rec.status()}
 
@@ -459,6 +645,9 @@ class Daemon:
         """Stop capture now; finishing queued audio and notes run in the background."""
         with self.lock:
             rec, self.rec = self.rec, None
+            if rec:  # whatever happens from here on, the recording did not break off
+                with suppress(OSError):
+                    self.cfg.under_way.unlink()
         if not rec:
             return {"ok": False, "error": "Not recording."}
         want = do_summary if do_summary is not None else providers.automatic(self.cfg)
@@ -692,15 +881,17 @@ class Daemon:
         return state.startswith(("finishing", "writing", "transcribing"))
 
     def _job(self) -> str | None:
-        """The one line about background work worth showing: what is being done, else what failed last."""
+        """The one line about background work worth showing: what is being done, else what failed last.
+        Empty for work that nobody needs to see, but that an update has to wait for."""
         latest = list(self.jobs.items())[::-1]
-        return next((f"{k}: {v}" for k, v in latest if self._busy(v)),
-                    next((f"{k}: {v}" for k, v in latest if "failed" in v or "download" in v), None))
+        busy = [k if k.startswith(LAST_WORDS) else f"{k}: {v}" for k, v in latest if self._busy(v) and not k.startswith(SAVED_AUDIO)]
+        failed = [f"{k}: {v}" for k, v in latest if "failed" in v or "download" in v]
+        return next(iter([*busy, *failed]), "" if any(self._busy(v) for _, v in latest) else None)
 
     def status(self) -> dict:
         self.cfg.find_agents()
         with self.lock:
-            s = {"recording": bool(self.rec), "job": self._job(), "meetings_dir": str(self.cfg.meetings),
+            s = {"recording": bool(self.rec), "cut_off": self._cut_off(), "job": self._job(), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "words": self.cfg.words,
@@ -711,6 +902,13 @@ class Daemon:
             if self.rec:
                 s.update(self.rec.status())
             return s
+
+
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        """Without the usual look-up of this Mac's name: with a slow connection or none, it held up the start for half a minute."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def serve(cfg: Config | None = None):
@@ -789,8 +987,11 @@ def serve(cfg: Config | None = None):
         def log_message(self, *a):
             pass
 
-    srv = ThreadingHTTPServer(("127.0.0.1", cfg.daemon_port), Handler)
-    d._recover()  # only now: the port is ours, so no other recorder is running
+    srv = Server(("127.0.0.1", cfg.daemon_port), Handler)
+    try:
+        d._recover()  # only now: the port is ours, so no other recorder is running
+    except Exception:  # nothing left behind may keep the next recording from starting
+        log(traceback.format_exc())
 
     # launchd stops us with SIGTERM: finish the recording cleanly.
     def on_term(*_):

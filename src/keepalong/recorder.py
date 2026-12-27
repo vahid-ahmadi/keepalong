@@ -3,6 +3,8 @@ in time order by one shared whisper-server, and handed to a Router that files
 each line: MeetingRouter (one folder) or ConferenceRouter (by programme)."""
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
 import queue
@@ -15,10 +17,11 @@ import wave
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 from . import languages, storage
 from .config import SUPPORT, Config
-from .transcribe import FRAME, RATE, Cleaner, Segmenter, Whisper
+from .transcribe import FRAME, RATE, SENTENCE_END, Cleaner, Segmenter, Whisper
 
 PROBE_S = (2.5, 5.0, 9.0)  # until the language is known, listen in on a long utterance after this much speech
 MAC_LANGUAGES = languages.of_this_mac()
@@ -29,6 +32,20 @@ LOW_DISK = 500_000_000
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
 PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
 CORRECT_S = 120  # lines this recent are rewritten if they turn out to be in another language
+
+
+def shrink(wav: Path, log=print):
+    """Keep a sound file as M4A: about an eighth of the size."""
+    if not wav.exists():
+        return
+    small = wav.with_suffix(".m4a")
+    r = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "32000", str(wav), str(small)],
+                       capture_output=True, text=True)
+    if r.returncode == 0 and small.exists() and small.stat().st_size:
+        wav.unlink()
+    else:
+        small.unlink(missing_ok=True)
+        log(f"[audio] kept {wav.name}: {r.stderr.strip()}")
 
 
 class MeetingRouter:
@@ -54,6 +71,11 @@ class MeetingRouter:
             p = self.folder / "transcript.txt"
             storage.write_atomic(p, storage.corrected(p.read_text(), old, new))
 
+    def text(self, when: datetime) -> str:
+        """The transcript with the lines of that time."""
+        p = self.folder / "transcript.txt"
+        return p.read_text() if p.exists() else ""
+
     def about(self, when: datetime) -> list[str]:
         """What is known about the words to come: here, the title."""
         title = storage.read_meta(self.folder).get("title") or ""
@@ -61,6 +83,12 @@ class MeetingRouter:
 
     def finish(self):
         storage.update_meta(self.folder, end=datetime.now().isoformat(timespec="seconds"))
+
+    def reached(self, when: datetime):
+        """A late line was said after the end that was guessed when the recording was cut off."""
+        end = storage.read_meta(self.folder).get("end")
+        if end and datetime.fromisoformat(end) < when:
+            storage.update_meta(self.folder, end=when.isoformat(timespec="seconds"))
 
     def info(self, root: Path) -> dict:
         return {"context": "meeting", "meeting": storage.ident(root, self.folder), "path": str(self.folder),
@@ -80,11 +108,18 @@ class ConferenceRouter:
     def correct(self, when: datetime, old: str, new: str):
         self.conf.correct(when, old, new)
 
+    def text(self, when: datetime) -> str:
+        p = self.conf.raw_log(when.date().isoformat())
+        return p.read_text() if p.exists() else ""
+
     def about(self, when: datetime) -> list[str]:
         talk = self.conf.current_talk(when) or {}
         return [talk.get("title") or "", talk.get("speaker") or ""]
 
     def finish(self):
+        pass
+
+    def reached(self, when: datetime):
         pass
 
     def info(self, root: Path) -> dict:
@@ -93,6 +128,111 @@ class ConferenceRouter:
         return {"context": "conference", "conference": self.conf.name, "path": str(self.conf.root),
                 "meeting": storage.ident(root, cur), "title": talk.get("title") if talk else cur.name,
                 "current_talk": talk}
+
+
+def no_backup(folder: Path):
+    """Ask Time Machine to leave the folder out. Nobody waits for it, and without it the recording is as good."""
+    def run():
+        try:
+            subprocess.run(["/usr/bin/tmutil", "addexclusion", str(folder)], capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    threading.Thread(target=run, daemon=True).start()
+
+
+class Spool:
+    """The sound of one recording that is not text yet, in a private folder, so that a crash does not lose it.
+
+    Each utterance is a file, deleted as soon as its line is in the transcript. The line itself is put beside it
+    just before, so after a crash in between it is not written twice. The folder is locked for as long as its
+    recorder lives: one that is not locked was left behind."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.known = folder, {}
+        self.fd = os.open(folder, os.O_RDONLY)
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.known = json.loads((folder / "info.json").read_text())
+        except (FileNotFoundError, ValueError):  # new, or damaged by a power cut
+            pass
+        except OSError:
+            os.close(self.fd)
+            raise
+
+    @classmethod
+    def make(cls, root: Path, **info) -> Spool:
+        """One per recording, not per folder: the parts of a conference share theirs."""
+        folder = root / hashlib.sha256(f"{info['folder']} {datetime.now().isoformat()}".encode()).hexdigest()[:12]
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        no_backup(root)
+        folder.mkdir(mode=0o700)
+        spool = cls(folder)
+        spool.know(**info)
+        return spool
+
+    def know(self, heard: str | None = None, **info):
+        """What is needed to write the sound down later. `heard` is the language spoken."""
+        self.known.update(info, heard=heard)
+        tmp = self.folder / ".info.json.tmp"
+        tmp.unlink(missing_ok=True)
+        self._save(tmp, json.dumps(self.known).encode())
+        tmp.replace(self.folder / "info.json")
+
+    @staticmethod
+    def _save(p: Path, data: bytes):
+        f = open(p, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
+        try:
+            with f:
+                f.write(data)
+        except OSError:
+            p.unlink(missing_ok=True)
+            raise
+
+    def put(self, when: datetime, label: str, pcm: bytes) -> Path:
+        # Under its own name at once: half an utterance, after a crash right here, is still worth writing down.
+        p = self.folder / f"{when:%Y%m%d-%H%M%S-%f} {quote(label, safe='')}.pcm"
+        self._save(p, pcm)
+        return p
+
+    @staticmethod
+    def about(p: Path) -> tuple[datetime, str]:
+        when, label = p.stem.split(" ", 1)
+        return datetime.strptime(when, "%Y%m%d-%H%M%S-%f"), unquote(label)
+
+    def sounds(self) -> list[Path]:
+        return sorted(self.folder.glob("*.pcm"))
+
+    def writing(self, p: Path, line: str):
+        p.with_suffix(".txt").unlink(missing_ok=True)
+        self._save(p.with_suffix(".txt"), line.encode())
+
+    def line(self, p: Path) -> str:
+        """The line that was about to be written, if it got that far."""
+        try:
+            text = p.with_suffix(".txt").read_text()
+        except (OSError, ValueError):
+            return ""
+        return text if text.endswith("\n") else ""
+
+    def done(self, p: Path):
+        for suffix in (".pcm", ".txt", ".failed"):  # the sound first: a line without its sound is finished
+            p.with_suffix(suffix).unlink(missing_ok=True)
+
+    def failed(self, p: Path):
+        """Kept for one more try later, because the fault is often the speech program's. Then it is deleted."""
+        if p.with_suffix(".failed").exists():
+            self.done(p)
+        else:
+            p.with_suffix(".failed").touch()
+
+    def close(self):
+        """Delete the folder, unless something in it still has to be written down."""
+        if self.fd is not None:
+            if not self.sounds():
+                shutil.rmtree(self.folder, ignore_errors=True)
+            fcntl.flock(self.fd, fcntl.LOCK_UN)  # closing is not enough while a program that is just starting has a copy
+            os.close(self.fd)
+            self.fd = None
 
 
 class Recording:
@@ -109,6 +249,10 @@ class Recording:
         self.heard: set[str] = set()  # languages with a clear sentence
         self.started = datetime.now()
         self.jobs: queue.Queue = queue.Queue()
+        self.spool: Spool | None = None
+        self.spool_failed = False
+        self.late = False  # writing down what a crash left behind: lines go to their place, not to the end
+        self.recovered = 0
         self.cleaner = Cleaner(echo=self.label("mic"))
         self.written: deque = deque(maxlen=12)  # [when, label, sentences] of the latest lines
         self.procs: dict[str, subprocess.Popen] = {}
@@ -140,6 +284,14 @@ class Recording:
     def start(self):
         languages.check(self.cfg.model, self.language)
         self.whisper.ensure(self.language)
+        if self.cfg.spool and not any(s.startswith("file:") for s in self.sources):  # a file is still there after a crash
+            try:
+                self.spool = Spool.make(self.cfg.pending, folder=str(self.folder), context=self.router.context,
+                                        conference=self.router.conf.name if isinstance(self.router, ConferenceRouter) else None,
+                                        start=storage.read_meta(self.folder).get("start"), sources=self.sources,
+                                        language=self.language)
+            except OSError as e:
+                self.log(f"a crash would lose the last sentences: {e}")
         worker = threading.Thread(target=self._worker, daemon=True)
         worker.start()
         self.worker = worker
@@ -194,14 +346,20 @@ class Recording:
         part = f"-{self.started:%Y-%m-%d-%H%M%S}" if isinstance(self.router, ConferenceRouter) else ""
         return self.folder / f"audio-{src.split(':')[0]}{part}.wav"
 
-    def _write(self, when: datetime, line: str):
+    def _write(self, when: datetime, line: str) -> bool:
         try:
-            self.router.write(when, line)
+            self.router.write(when, "" if self.late else line)
+            if self.late:
+                self.router.correct(when, "", line)
+                self.router.reached(when)
+                self.recovered += 1
             if self.error and not self.audio_lost:
                 self.error = None  # it works again
+            return True
         except OSError as e:
             self.error = f"The transcript can't be saved in {self.folder}: {e.strerror or e}. Stop, then check the folder and the disk."
-            self.log(f"lost a line: {e}")
+            self.log(f"a line could not be saved: {e}")
+            return False
 
     def label(self, src: str) -> str:
         kind = src.split(":")[0]
@@ -284,6 +442,18 @@ class Recording:
             self._pump("file", "Audio", Frames(), realtime=False, t0=start)
         tmp.unlink(missing_ok=True)
 
+    def _queue(self, when: datetime, label: str, pcm: bytes):
+        self.jobs.put((when, label, pcm, self._spool("put", when, label, pcm)))
+
+    def _spool(self, step: str, *args):
+        """The spool is a safety net. When it fails, e.g. on a full disk, the recording goes on without it."""
+        try:
+            return getattr(self.spool, step)(*args) if self.spool else None
+        except OSError as e:
+            if not self.spool_failed:
+                self.spool_failed = True
+                self.log(f"a crash would lose the last sentences: {e}")
+
     def _pump(self, src, label, stream, realtime, t0=None):
         """Read PCM, cut utterances, queue them with wall-clock start times. Ends when the stream does, or stalls."""
         seg = self._segmenter()
@@ -304,7 +474,7 @@ class Recording:
                     self.errors.pop(src, None)  # it works (again)
                 elif (begins - t0).total_seconds() > GAP_S:  # e.g. the Mac slept: later lines need the right time
                     for offset, pcm in seg.flush():
-                        self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
+                        self._queue(t0 + timedelta(seconds=offset), label, pcm)
                     t0 = begins
             heard += len(data)
             if realtime and src != "system" and self.mic_start is None:
@@ -322,14 +492,14 @@ class Recording:
                     self.error = f"The audio can't be saved in {self.folder}: {e.strerror or e}."
                     self.log(f"[{src}] {self.error}")
             for offset, pcm in seg.feed(data):
-                self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
+                self._queue(t0 + timedelta(seconds=offset), label, pcm)
                 probes = 0
             if realtime and self.language == languages.AUTO and not self.tracker.sure and probes < len(PROBE_S) \
                     and seg.speech * FRAME / RATE >= PROBE_S[probes]:
                 probes += 1
                 self.jobs.put((None, label, b"".join(seg.cur)))
         for offset, pcm in seg.flush():
-            self.jobs.put((t0 + timedelta(seconds=offset), label, pcm))
+            self._queue(t0 + timedelta(seconds=offset), label, pcm)
 
     def _fill_gap(self, src: str, size: int):
         """Silence in the sound file for the time a device was away, so it keeps step with the clock and the film."""
@@ -487,64 +657,98 @@ class Recording:
             self._audio(mic).unlink(missing_ok=True)
 
     def _shrink_audio(self):
-        """Saved audio is written as WAV, which survives a crash, then kept as M4A: about an eighth of the size."""
+        """Saved audio is written as WAV, which survives a crash, and made smaller at the end."""
         for src in self.wavs:
-            wav = self._audio(src)
-            if not wav.exists():
-                continue
-            small = wav.with_suffix(".m4a")
-            r = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "32000", str(wav), str(small)],
-                               capture_output=True, text=True)
-            if r.returncode == 0 and small.exists() and small.stat().st_size:
-                wav.unlink()
-            else:
-                small.unlink(missing_ok=True)
-                self.log(f"[audio] kept {wav.name}: {r.stderr.strip()}")
+            shrink(self._audio(src), self.log)
 
     # ------------------------------------------------------------ transcription
 
     def _worker(self):
-        while True:
-            job = self.jobs.get()
-            if job is None:
+        while (job := self.jobs.get()) is not None:
+            self._write_down(*job)
+        self._spool("close")
+
+    def _write_down(self, when: datetime | None, label: str, pcm: bytes, file: Path | None = None):
+        """One utterance into the transcript. `file` holds its sound until then."""
+        before = self.tracker.current
+        self.whisper.hint = self._hint(when or datetime.now())
+        try:
+            if when is None:  # a probe: only its language counts
+                if not self.tracker.sure:
+                    self.whisper.identify(pcm, self.language, self.tracker)
+                self._correct(before)
                 return
-            when, label, pcm = job
-            before = self.tracker.current
-            self.whisper.hint = self._hint(when or datetime.now())
+            text, used, clear = self.whisper.identify(pcm, self.language, self.tracker)
+        except Exception as e:  # e.g. the speech program stopped: it starts again by itself, so try once more
+            self.log(f"transcribe error: {e}")
+            if when is None:
+                return
             try:
-                if when is None:  # a probe: only its language counts
-                    if not self.tracker.sure:
-                        self.whisper.identify(pcm, self.language, self.tracker)
-                    self._correct(before)
-                    continue
                 text, used, clear = self.whisper.identify(pcm, self.language, self.tracker)
-            except Exception as e:  # e.g. the speech program stopped: it starts again by itself, so try once more
-                self.log(f"transcribe error: {e}")
-                try:
-                    text, used, clear = ("", None, False) if when is None else self.whisper.identify(pcm, self.language, self.tracker)
-                except Exception as again:  # keep recording even if one chunk fails
-                    self.log(f"lost {len(pcm) / 2 / RATE:.0f} s of speech: {again}")
-                    continue
-                if when is None:
-                    continue
-            kept = self.cleaner.sentences(text, label, when)
-            if kept:
-                line = self._line(when, label, kept)
-                self._write(when, line)
-                self.last_words = time.time()
-                self.written.append([when, label, kept])
-            self._drop_echo()
-            if self.language == languages.AUTO:
-                if clear:
-                    self.heard.add(used)
-                else:
-                    self.recent.append((when, label, pcm, line if kept else "", used))
-                while self.recent and (when - self.recent[0][0]).total_seconds() > CORRECT_S:
-                    self.recent.popleft()
-                try:
-                    self._correct(before)
-                except Exception as e:
-                    self.log(f"correction error: {e}")
+            except Exception as again:  # keep recording even if one chunk fails
+                self.log(f"{len(pcm) / 2 / RATE:.0f} s of speech could not be written down: {again}")
+                if file:
+                    self._spool("failed", file)
+                return
+        if self.spool and self.tracker.current != self.spool.known.get("heard"):
+            self._spool("know", self.tracker.current)
+        kept = self.cleaner.sentences(text, label, when)
+        line = self._line(when, label, kept)
+        saved = True
+        if kept:
+            if file:
+                self._spool("writing", file, line)
+            saved = self._write(when, line)
+            self.last_words = time.time()
+            self.written.append([when, label, kept])
+        if file and saved:
+            self._spool("done", file)
+        self._drop_echo()
+        if self.language == languages.AUTO:
+            if clear:
+                self.heard.add(used)
+            else:
+                self.recent.append((when, label, pcm, line, used))
+            while self.recent and (when - self.recent[0][0]).total_seconds() > CORRECT_S:
+                self.recent.popleft()
+            try:
+                self._correct(before)
+            except Exception as e:
+                self.log(f"correction error: {e}")
+
+    def catch_up(self, file: Path):
+        """Write down one sound that a crash left in the spool."""
+        self.late = True
+        when, label = Spool.about(file)
+        line, text, pcm = self.spool.line(file), self.router.text(when), file.read_bytes()
+        if line:  # the words are known; the crash came just before or just after they were written
+            if line in text:
+                self.router.correct(when, "", "")  # a conference files it in two places: finish the second
+                self.router.reached(when)
+                self.spool.done(file)
+            elif self._write(when, line):
+                self.spool.done(file)
+        elif len(pcm) < 2:
+            self.spool.done(file)
+        else:
+            self._remember(when, text)
+            self._write_down(when, label, pcm[:len(pcm) // 2 * 2], file)
+
+    def _remember(self, when: datetime, text: str):
+        """The lines around a sound, so that an echo of one of them is not written down as well."""
+        self.cleaner, self.written, rows = Cleaner(echo=self.cleaner.echo), deque(maxlen=12), deque(maxlen=12)
+        since = storage.clock(text)
+        for row in text.splitlines():
+            m = storage.LINE.match(row)
+            if not m or m[2] == "Note":
+                continue
+            apart = since(row) - since(f"[{when:%H:%M:%S}] ")
+            if apart <= 12:
+                rows.append((when + timedelta(seconds=apart), m[2], m[3]))
+        for at, label, said in rows:
+            self.cleaner.sentences(said, label, at)
+            self.written.append([at, label, [s for x in SENTENCE_END.split(said) if (s := x.strip())]])
+        self.cleaner.heard_twice = []
 
     def _drop_echo(self):
         """Take out what the microphone had written before the call's own line came."""
