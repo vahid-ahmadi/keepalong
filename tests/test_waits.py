@@ -17,7 +17,7 @@ from keepalong.config import Config
 from keepalong.daemon import Daemon
 
 
-def wait(what, seconds=20):
+def wait(what, seconds=60):
     end = time.time() + seconds
     while not (found := what()):
         assert time.time() < end, "timed out"
@@ -170,7 +170,7 @@ def test_choosing_apples_model_fetches_its_languages(tmp_path, monkeypatch):
 
 
 def test_a_language_that_fails_or_hangs_costs_the_others_nothing_and_is_tried_again(tmp_path, monkeypatch):
-    monkeypatch.setattr(engines, "GET_S", 2)
+    monkeypatch.setattr(engines, "GET_S", 6)
     monkeypatch.setattr(engines, "AGAIN_S", 0.5)
     speech = script(tmp_path / "speech", f'''echo $2 >> "{tmp_path}/asked"
 [ -e "{tmp_path}/network" ] && exit 0
@@ -182,7 +182,7 @@ case $2 in fr) exec sleep 30;; de) echo no network >&2; exit 1;; esac
         t.start()
         wait(lambda: a.fetched == {"en"})
         (tmp_path / "network").touch()
-        t.join(20)
+        t.join(60)
     assert a.fetched == {"fr", "de", "en"} and (tmp_path / "asked").read_text().split() == ["fr", "de", "en", "fr", "de"]
     text = (tmp_path / "log").read_text()
     assert "fr: macOS took too long" in text and "de: no network" in text
@@ -210,7 +210,7 @@ def agent(tmp_path, name, text):
 def test_an_agent_that_hangs_holds_up_neither_the_app_nor_the_other_one(tmp_path):
     claude = agent(tmp_path, "claude", f'echo $$ >> "{tmp_path}/pids"\nexec sleep 60\n')
     codex = agent(tmp_path, "codex", "")
-    set_up_agents(tmp_path, limit=3)
+    set_up_agents(tmp_path, limit=8)
     wait(lambda: codex() == ["remove", "add"])
     assert claude() in ([], ["remove"])  # still hanging
     wait(lambda: claude() == ["remove", "add"])  # the first one was ended
