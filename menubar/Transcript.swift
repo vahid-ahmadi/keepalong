@@ -21,8 +21,8 @@ import SwiftUI
     var shown: URL { part == .notes ? folder.appendingPathComponent("notes.md") : part == .pictures ? shots.last ?? folder : file }
     var file: URL { folder.appendingPathComponent("transcript.txt") }
 
-    static func show(folder: URL, _ part: Part, r: Recorder) {
-        let t = open[folder] ?? Transcript(folder, r)
+    static func show(folder: URL, _ part: Part, r: Recorder, title: String? = nil) {
+        let t = open[folder] ?? Transcript(folder, r, title: title)
         open[folder] = t
         t.read()
         t.part = t.parts.contains(part) ? part : .transcript
@@ -30,13 +30,13 @@ import SwiftUI
         t.window.makeKeyAndOrderFront(nil)
     }
 
-    init(_ folder: URL, _ r: Recorder?) {
+    init(_ folder: URL, _ r: Recorder?, title: String? = nil) {
         self.folder = folder
         super.init()
         guard let r else { return }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = r.recording && r.folder == folder.path ? r.title : r.about?.title ?? r.recent.first?.title ?? folder.lastPathComponent
+        window.title = title ?? (r.recording && r.folder == folder.path ? r.title : r.about?.title ?? r.recent.first?.title ?? folder.lastPathComponent)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: TranscriptView(t: self))
         window.delegate = self
@@ -93,7 +93,10 @@ struct NotesView: View {
             if (1...6).contains(hashes), line.dropFirst(hashes).first == " " {
                 return Block(id: i, mark: "", text: String(line.dropFirst(hashes + 1)), level: hashes, indent: 0)
             }
-            for (start, mark) in [("- [ ] ", "☐"), ("- [x] ", "☑"), ("- [X] ", "☑"), ("- ", "•"), ("* ", "•")] where line.hasPrefix(start) {
+            if let box = line.range(of: #"^([-*+]|\d+[.)]) \[[ xX]\] "#, options: .regularExpression) {
+                return Block(id: i, mark: line[box].contains("[ ]") ? "☐" : "☑", text: String(line[box.upperBound...]), level: 0, indent: indent)
+            }
+            for (start, mark) in [("- ", "•"), ("* ", "•")] where line.hasPrefix(start) {
                 return Block(id: i, mark: mark, text: String(line.dropFirst(start.count)), level: 0, indent: indent)
             }
             if let dot = line.range(of: #"^\d+[.)] "#, options: .regularExpression) {

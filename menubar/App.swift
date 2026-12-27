@@ -310,6 +310,26 @@ enum Brand {
     }
     shot("ask-notes") { r in r.askNotes = "Claude"; r.hasNotes = false }
     shot("with-pictures") { r in r.pictures = 3 }
+    func todo(_ title: String, _ date: String, _ text: String, done: Bool = false, nth: Int = 0) -> Todo {
+        Todo(["meeting": title, "title": title, "date": date, "text": text, "file": "/\(title)/notes.md", "nth": nth, "done": done])!
+    }
+    let few = [todo("Weekly sync", "2026-12-11", "Anna sends the plan to **finance** (by Friday)"), todo("Weekly sync", "2026-12-11", "Bo books the room", done: true),
+               todo("Weekly sync", "2026-12-11", "Someone asks the printer whether the posters can be ready before the open day, how much a second set would cost, and who has to sign for the delivery"),
+               todo("Quarterly review of the travel programme with the finance and planning teams", "2026-12-09", "Send the survey results"),
+               todo("Quarterly review of the travel programme with the finance and planning teams", "2026-12-09", "Send the survey results", nth: 1),
+               todo("PSE Macro Workshop", "2026-12-01", "2026-12-01 10:31 (Curie talk): Read the paper on rents")]
+    precondition(few.last?.shown == "Read the paper on rents (Curie talk)" && few[0].shown == few[0].text, "a follow-up is shown wrongly")
+    precondition(Todo.groups(few).map(\.count) == [3, 2, 1] && Set(few.map(\.id)).count == 6, "the items are grouped wrongly")
+    let many = (0..<128).map { todo("Meeting \($0 / 8 + 1)", "2026-12-\(28 - $0 / 8)", "Item \($0 + 1) from the notes") }
+    for (name, dark, items) in [("todo", false, few), ("todo-dark", true, few), ("todo-many", false, many), ("todo-none", false, [])] {
+        let list = Recorder()
+        list.todos = items
+        shot(name, dark: dark, view: AnyView(TodoView(r: list).frame(width: 460, height: 440).background(.background))) { _ in }
+    }
+    shot("todo-row") { r in r.todos = few }
+    shot("todo-row-dark", dark: true) { r in r.todos = many }
+    let boxes = NotesView.blocks("- [ ] a\n* [x] b\n1. [X] c\n1. d\n- [e](f)").map { $0.mark + $0.text }
+    precondition(boxes == ["☐a", "☑b", "☑c", "1.d", "•[e](f)"], "a ticked item is drawn wrongly: \(boxes)")
     shot("answer") { r in
         seminar(r)
         r.turns = [Turn(q: "Does it hold for everyone?", a: "No. **About 40%** say they get more done at home [10:12], but new staff do better with others around [10:12].", source: "Claude, from “Talk: working from home”")]

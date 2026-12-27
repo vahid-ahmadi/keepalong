@@ -47,6 +47,9 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var video = false
     @Published var current: String?  // folder of the recording below
     @Published var recent: [Past] = []
+    @Published var todos: [Todo] = []  // open action items, and those just ticked
+    @Published var todoError: String?
+    var todosRead = Date.distantPast, ticked: Set<String> = [], ticking: Set<String> = [], todoClicks = 0
     @Published var commands: [String: Bool] = [:]  // agents installed for the terminal
     @Published var notesBy: String?  // the AI that writes notes when asked to
     @Published var hasNotes = false  // the recording below has written notes
@@ -161,7 +164,12 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         if let error = screen?["error"] as? String { problems.append("Screen: \(error)") }
         if let error = film?["error"] as? String { problems.append("Video: \(error)") }
         if film?["protected"] as? Bool == true { problems.append("A paid streaming service is open. Its window and the sound the Mac plays are left out of the video.") }
+        let working = job != nil
         job = s?["job"] as? String
+        // Read at the start, after a recording or its notes, and at most once a minute while the window is open.
+        if running, !recording, was || working && job == nil || todosRead == .distantPast || visible && todosRead.timeIntervalSinceNow < -60 {
+            await loadTodos()
+        }
         if running, languages.isEmpty, let l = await call("/languages") {
             languages = l["languages"] as? [String: String] ?? [:]
             englishOnly = l["english_only_model"] as? Bool ?? false
