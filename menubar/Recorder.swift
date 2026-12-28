@@ -64,6 +64,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var calendar = Calendars.on
     private var looked = Date.distantPast  // when the calendar was last read
     @Published var busy: String?
+    @Published var starting = false  // the microphone is on, and the speech model still loads
     @Published var message: String?
     @Published var iconHidden = false  // macOS does not show the menu bar icon
     @Published var turns: [Turn] = []
@@ -142,6 +143,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         running = s != nil
         let was = recording
         recording = s?["recording"] as? Bool ?? false
+        starting = s?["starting"] as? Bool ?? false
         if recording, !was { turns = []; cleared = nil; about = nil }  // earlier answers were about another recording
         if was, !recording { await loadRecent() }  // the one just made is now the latest
         title = s?["title"] as? String ?? ""
@@ -325,7 +327,15 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         a.window.level = .popUpMenu
         a.runModal()
     }
-    func stop() async { await send("/stop", [:], "Stopping…") }
+    func stop() async {
+        guard starting else { return await send("/stop", [:], "Stopping…") }
+        busy = "Stopping…"
+        let reply = await call("/stop", [:])
+        busy = nil  // here too: an AI or a command may have started it, and then nothing in this window waits for the answer
+        message = reply?["ok"] as? Bool != true ? reply?["error"] as? String ?? "The recorder did not answer. Try Stop again."
+            : reply?["meeting"] == nil ? reply?["note"] as? String : nil  // with a meeting it had begun, and is kept
+        await refresh()
+    }
 
     func startService() async {
         let p = Process()

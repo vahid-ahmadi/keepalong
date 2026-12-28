@@ -55,6 +55,7 @@ def log(msg: str):
 
 class Daemon:
     starting = threading.Lock()  # held while a recording starts, which can wait for the speech model
+    gate = threading.Lock()  # so that a stop always means the start that is under way
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -627,10 +628,11 @@ class Daemon:
 
     def start(self, *args, **kwargs) -> dict:
         """One at a time: a second one that waited its turn could begin after its caller was told no."""
-        if not self.starting.acquire(blocking=False):
-            return {"ok": False, "error": "A recording is starting already."}
-        try:
+        with self.gate:
+            if not self.starting.acquire(blocking=False):
+                return {"ok": False, "error": "A recording is starting already."}
             self.called_off = threading.Event()
+        try:
             return self._start(*args, **kwargs)
         finally:
             self.beginning = None
@@ -706,9 +708,10 @@ class Daemon:
 
     def stop(self, do_summary=None, wait=False) -> dict:
         """Stop capture now; finishing queued audio and notes run in the background."""
-        early = self.starting.locked() and not self.rec
-        if early:  # the microphone goes off now, not when the speech model is there
-            self.called_off.set()
+        with self.gate:
+            early = self.starting.locked() and not self.rec
+            if early:  # the microphone goes off now, not when the speech model is there
+                self.called_off.set()
         with self.lock:
             rec, self.rec = self.rec, None
             if rec:  # whatever happens from here on, the recording did not break off
@@ -988,9 +991,10 @@ class Daemon:
         with self._look():
             rec, new = self.rec, self.beginning  # once: they can change meanwhile
             job = self._job()
-            if new and new.threads and not rec:
+            starting = bool(new and new.threads and not rec)
+            if starting:
                 job = f"Starting. The {'sound' if new.sources == ['system'] else 'microphone'} is already on."
-            s = {"recording": bool(rec), "cut_off": self._cut_off(), "job": job, "meetings_dir": str(self.cfg.meetings),
+            s = {"recording": bool(rec), "starting": starting, "cut_off": self._cut_off(), "job": job, "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "words": self.cfg.words, "my_name": self.cfg.my_name,

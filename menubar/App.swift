@@ -201,6 +201,7 @@ enum Brand {
     }
     shot("ready") { _ in }
     shot("ready-dark", dark: true) { _ in }
+    shot("starting") { r in r.starting = true; r.busy = "Starting…"; r.job = "Starting. The microphone is already on." }
     shot("recording", seminar)
     shot("recording-dark", dark: true, seminar)
     // What a user must be able to read and act on.

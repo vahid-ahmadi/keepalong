@@ -173,6 +173,7 @@ def test_stop_while_loading_ends_the_start(slow, monkeypatch):
     first = threading.Thread(target=lambda: replies.append(d.start("Call", ["mic"])))
     first.start()
     wait(lambda: [p for p in pending(d.cfg) if p.endswith(".pcm")])
+    assert d.status()["starting"] and not d.status()["recording"]  # the window shows Stop
     new, began = d.beginning, time.monotonic()
     r = d.stop()
     assert r["ok"] and "stopped before it began" in r["note"] and time.monotonic() - began < 3
@@ -180,8 +181,27 @@ def test_stop_while_loading_ends_the_start(slow, monkeypatch):
     assert not replies[0]["ok"] and "stopped before it began" in replies[0]["error"]
     assert all(p.poll() is not None for p in new.procs.values()) and not d.rec
     assert pending(d.cfg) == [] and not list(d.cfg.meetings.iterdir()) and not d.cfg.under_way.exists()
+    assert not d.status()["starting"]
     loaded.touch()
     assert d.start("Call", ["mic"])["ok"] and d.stop(wait=True)["ok"]  # the next one is not ended
+
+
+def test_a_stop_at_the_very_beginning_of_a_start_is_not_lost(slow, monkeypatch):
+    d, loaded, on = slow
+    loaded.touch()
+    real, replies, stops = threading.Event, [], []
+
+    def event():
+        if not stops and d.starting.locked():  # the start has begun, and its own event is not there yet
+            stops.append(threading.Thread(target=lambda: replies.append(d.stop(wait=True))))
+            stops[0].start()
+            stops[0].join(0.3)
+        return real()
+    monkeypatch.setattr("keepalong.daemon.threading", SimpleNamespace(**{**vars(threading), "Event": event}))
+    started = d.start("Call", ["mic"])
+    stops[0].join()
+    assert replies[0]["ok"] and not d.rec and pending(d.cfg) == []
+    assert started["ok"] == ("meeting" in replies[0])  # what is said is what happened
 
 
 def test_stopped_before_the_microphone_was_on_it_stays_off(slow):

@@ -270,7 +270,7 @@ struct Panel: View {
                             Text("\(Text("●").foregroundStyle(.red)) Recording \(clock(r.started, t.date))\(r.video ? ", with video" : r.screenOn ? ", screen notes" : "")").monospacedDigit()
                         }
                     } else {
-                        Text(r.busy ?? (r.running ? "Ready" : "The recorder is off"))
+                        Text(r.busy ?? (r.starting ? "Starting…" : r.running ? "Ready" : "The recorder is off"))
                     }
                 }.font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -281,7 +281,7 @@ struct Panel: View {
 
     var actions: some View {
         VStack(spacing: 0) {
-            if r.recording {
+            if r.recording || r.starting {
                 Button { Task { await r.stop() } } label: { Label("Stop Recording", systemImage: "stop.fill") }.buttonStyle(Stop())
             } else {
                 HStack(spacing: 2) {
@@ -294,7 +294,7 @@ struct Panel: View {
                     Button { Task { await r.startWebinar() } } label: { Label("Record a Webinar", systemImage: "play.rectangle") }
                 }.buttonStyle(Row(badge: true))
             }
-        }.disabled(r.busy != nil)
+        }.disabled(r.busy != nil && !(r.starting && r.busy != "Stopping…"))
     }
 
     /// A meeting from the calendar, with the one button it needs.
