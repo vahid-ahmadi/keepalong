@@ -138,6 +138,8 @@ Keepalong is an early release. It has been used for a two-day workshop and an ho
 | Screen notes | reading text from a picture and filing it are tested, and pictures were saved during real recordings on macOS 26, with and without video |
 | Claude and Codex session links | follow their documented formats; not yet confirmed by hand in the apps |
 | Sound that stops (another headset, sleep) | restarting, the time of later lines and saved audio were tested with a stand-in for the microphone and the call, not yet with real devices |
+| After a crash | a recorder that was killed at many points, also while the speech model loads, wrote the rest down when it started again; with a stand-in for the microphone. Not yet tested: a power cut, or restarting the Mac during a recording |
+| Notifications and Action Items | the rules and the file changes are tested, and the windows were drawn; not yet clicked through by hand |
 | Names to spell right | with Whisper Large and synthetic speech in English, German, French and Japanese. Apple's model ignores such hints |
 | Echo from the speakers | tested on written sentences, not yet on a real call without headphones |
 | Siri and Spotlight | the apps are built; the spoken Siri step is not yet tested |
