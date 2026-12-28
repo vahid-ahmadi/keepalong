@@ -10,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 import wave
@@ -837,3 +838,112 @@ def test_the_sound_of_a_conference_that_cannot_be_read_now_is_kept(cfg, monkeypa
     assert any(p.endswith(".pcm") for p in pending(cfg)) and "Rents" not in r.text(NOW)
     daemon(cfg)._write_leftovers()
     assert "[10:00:04] Mic: Rents rose in the north." in r.text(NOW) and pending(cfg) == []
+
+
+@pytest.mark.parametrize("wanted", [None, False])
+def test_a_talk_whose_words_come_late_still_gets_its_notes_and_a_new_digest(cfg, monkeypatch, wanted):
+    c = conference.create(cfg, "Workshop", day := NOW.date().isoformat())
+    c.set_schedule([{"date": day, "start": "09:00", "end": "09:30", "speaker": "Ada", "title": "Looms"},
+                    {"date": day, "start": "10:00", "end": "10:30", "speaker": "Max", "title": "Heat"},
+                    {"date": day, "start": "11:00", "end": "11:30", "speaker": "Eve", "title": "Not recorded"}])
+    r = ConferenceRouter(c)
+    r.write(at(-3000), "[09:10:00] Mic: Cards hold the pattern.\n")
+    s, _ = left_behind(cfg, r, [(at(60), "Mic", "Heat is motion.")])
+    if wanted is False:
+        s.known["notes"] = False
+        (s.folder / "info.json").write_text(json.dumps(s.known))
+    monkeypatch.setattr(providers, "available", lambda cfg: True)
+    monkeypatch.setattr(providers, "automatic", lambda cfg: True)
+    noted, digests = [], []
+    monkeypatch.setattr("keepalong.notes.generate_talk", lambda cfg, folder, e, text: noted.append((e["speaker"], "motion" in text)))
+
+    def digest(self, cfg, day):
+        digests.append(day)
+        self.update(lambda m: m["jobs"].__setitem__(f"digest:{day}", "now"))
+    monkeypatch.setattr(conference.Conference, "digest", digest)
+    d = daemon(cfg)
+    d.watch.clear()  # as when the day was finished long ago
+    d.conference_work(c)
+    assert noted == [("Ada", False)] and digests == [day]
+    d._write_leftovers()
+    late = [("Max", True)] if wanted is None else []
+    assert (c.root in d.watch) == bool(late)
+    d.conference_work(c)
+    d.conference_work(c)
+    assert noted == [("Ada", False), *late] and digests == [day] * (1 + len(late))
+
+
+@pytest.fixture
+def day(cfg, monkeypatch):
+    """(recorder, conference, router, digests) of a day with two talks; the second has only a first line, and more waits."""
+    c = conference.create(cfg, "Workshop", date := NOW.date().isoformat())
+    c.set_schedule([{"date": date, "start": "09:00", "end": "09:30", "speaker": "Ada", "title": "Looms"},
+                    {"date": date, "start": "10:00", "end": "10:30", "speaker": "Max", "title": "Heat"}])
+    r = ConferenceRouter(c)
+    r.write(at(-3000), "[09:10:00] Mic: Cards hold the pattern.\n")
+    r.write(at(30), "[10:00:30] Mic: Welcome to my talk.\n")
+    left_behind(cfg, r, [(at(60), "Mic", "Heat is motion.")])
+    monkeypatch.setattr(providers, "available", lambda cfg: True)
+    monkeypatch.setattr(providers, "automatic", lambda cfg: True)
+
+    def talk(cfg, folder, e, text):
+        (folder / "notes.md").write_text(f"## Summary\n{'motion' if 'motion' in text else 'only the beginning'}\n")
+    monkeypatch.setattr("keepalong.notes.generate_talk", talk)
+    digests = []
+    monkeypatch.setattr("keepalong.notes.generate_digest", lambda cfg, name, day, parts: digests.append("motion" in parts) or "## Themes\nBy the AI\n")
+    d = daemon(cfg)
+    d.watch.clear()
+    return d, c, digests
+
+
+def edit(p, old, new):
+    p.write_text(p.read_text().replace(old, new))
+    os.utime(p, (time.time() + 60,) * 2)  # a minute later
+
+
+def test_notes_from_the_beginning_of_a_talk_are_written_again_with_the_rest(day):
+    d, c, digests = day
+    d.conference_work(c)
+    heat = c.root / c.talks()[1]["folder"] / "notes.md"
+    assert "only the beginning" in heat.read_text()
+    d._write_leftovers()
+    d.conference_work(c)
+    assert "motion" in heat.read_text() and digests == [False, True]
+
+
+def test_words_that_come_late_change_nothing_the_user_edited(day):
+    d, c, digests = day
+    d.conference_work(c)
+    heat, digest = c.root / c.talks()[1]["folder"] / "notes.md", c.day_dir(NOW.date().isoformat()) / "README.md"
+    edit(heat, "only the beginning", "my own words")
+    edit(digest, "By the AI", "By me")
+    d._write_leftovers()
+    d.conference_work(c)
+    assert "my own words" in heat.read_text() and "By me" in digest.read_text() and digests == [False]
+
+
+def test_a_digest_the_user_edited_stays_when_a_talk_gets_its_notes(day):
+    d, c, digests = day
+    d.conference_work(c)
+    heat, digest = c.root / c.talks()[1]["folder"] / "notes.md", c.day_dir(NOW.date().isoformat()) / "README.md"
+    edit(digest, "By the AI", "By me")
+    d._write_leftovers()
+    d.conference_work(c)
+    assert "motion" in heat.read_text() and "By me" in digest.read_text() and digests == [False]
+
+
+def test_words_that_come_while_the_digest_is_written_are_in_the_next_one(day, monkeypatch):
+    d, c, digests = day
+    writer = threading.Thread(target=d._write_leftovers)
+
+    def digest(cfg, name, day, parts):
+        digests.append("motion" in parts)
+        if len(digests) == 1:
+            writer.start()
+            writer.join(0.5)  # written down now, and it waits for this digest
+        return "## Themes\nBy the AI\n"
+    monkeypatch.setattr("keepalong.notes.generate_digest", digest)
+    d.conference_work(c)
+    writer.join()
+    d.conference_work(c)
+    assert digests == [False, True]
