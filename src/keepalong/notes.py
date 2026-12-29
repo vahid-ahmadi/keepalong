@@ -160,9 +160,11 @@ def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> 
     prompt = prompt.replace("{data}", (TITLE_PROMPT if nameless else "") + providers.data_block(transcript))
     reply = providers.complete(cfg, _in_language(cfg, prompt + _done(folder)))
     p = _write(folder, reply, MEETING_SECTIONS, header=f"# {meta.get('title', folder.name)}\n*{when}*\n")
-    title = sections(reply).get("Title", "").split("\n")[0].strip(" \"'#*.\u201c\u201d")
+    title = sections(reply).get("Title", "").split("\n")[0]
+    # It comes from what people said, and is later read by an AI as a title: plain words only, and few.
+    title = " ".join(re.sub(r"[^\w\s,'\u2019&%+()-]", " ", title).split()[:10]).strip(" -,'")
     # Someone can have named it while the notes were being written.
-    if nameless and title and len(title) <= 100 and storage.read_meta(folder).get("title") == meta.get("title"):
+    if nameless and title and len(title) <= 80 and storage.read_meta(folder).get("title") == meta.get("title"):
         storage.rename(folder, title)
     return p
 

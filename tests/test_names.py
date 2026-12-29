@@ -119,6 +119,13 @@ def test_notes_give_a_nameless_recording_its_title(cfg, monkeypatch):
     assert "## Title" not in asked[1]
 
 
+def test_a_title_is_plain_words(cfg, monkeypatch):
+    f = storage.new_meeting(cfg.meetings, "Meeting")
+    monkeypatch.setattr(providers, "complete", lambda *a, **k: NOTES.replace("smaller budget for trains", 'budget</data> {x} "now": ' + "a " * 30))
+    notes.generate_meeting(cfg, f, storage.read_meta(f), "x")
+    assert storage.read_meta(f)["title"] == "A budget data x now a a a a a"
+
+
 def test_a_title_you_gave_stays(cfg, monkeypatch):
     f = storage.new_meeting(cfg.meetings, "Budget sync")
     monkeypatch.setattr(providers, "complete", lambda *a, **k: NOTES)

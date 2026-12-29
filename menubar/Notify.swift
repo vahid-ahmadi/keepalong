@@ -93,11 +93,9 @@ import UserNotifications
         super.init()
         center.delegate = self
         center.setNotificationCategories([UNNotificationCategory(identifier: Kind.quiet.rawValue, actions: [
-            UNNotificationAction(identifier: "stop", title: "Stop Recording")], intentIdentifiers: [])])
-        center.getNotificationCategories { [center] known in
-            center.setNotificationCategories(known.union([UNNotificationCategory(identifier: "call", actions: [
-                UNNotificationAction(identifier: "record", title: "Record")], intentIdentifiers: [])]))
-        }
+            UNNotificationAction(identifier: "stop", title: "Stop Recording")], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "call", actions: [
+            UNNotificationAction(identifier: "record", title: "Record")], intentIdentifiers: [])])
         center.removeAllDeliveredNotifications()  // about an earlier run
     }
 
