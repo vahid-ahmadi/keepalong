@@ -308,6 +308,8 @@ def test_tinyasr_writes_the_language_it_hears(tmp_path, monkeypatch):
         assert a.identify(b"\0" * 96000, "auto", t) == ("sr of en sr Ada and a few more words", "sr", True)
         assert t.current == "sr"
         assert a.transcribe(b"\0" * 320, "en").startswith("en of en")  # a chosen language is not second-guessed
+        a.fetched = {"en"}  # the other language is still being downloaded
+        assert a.identify(b"\0" * 320, "auto", t)[1:] == ("en", False)
     finally:
         a.stop()
 

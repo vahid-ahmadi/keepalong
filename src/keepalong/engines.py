@@ -360,7 +360,7 @@ class Tiny(Apple):
         request = {"languages": {c: [f"{TINY_LANGUAGES[c]}.tzf", c] for c in codes}, "names": self.hint}
         r = self._ask(pcm, request)
         if len(codes) == 1:
-            return r["text"], codes[0], True
+            return r["text"], codes[0], language != AUTO  # the others may still be on their way
         if not r["probabilities"]:  # nobody spoke
             return "", None, False
         if not tracker:
