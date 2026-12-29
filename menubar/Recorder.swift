@@ -286,7 +286,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         atLogin = Installer.opensAtLogin()
     }
 
-    func startCall() async { await send("/start", ["title": name("Call")], "Starting…") }
+    func startCall() async { await send("/start", ["title": name("Call"), "call": true], "Starting…") }
     func startRoom() async { await send("/start", ["title": name("Meeting"), "sources": ["mic"]], "Starting…") }
     func startWebinar() async { await send("/start", ["title": name("Webinar"), "sources": ["system"]], "Starting…") }
 
@@ -299,7 +299,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     /// With a link to a call, both sides are recorded; otherwise only the room.
     func start(_ e: Event) async {
         var body: [String: Any] = ["title": e.title.isEmpty ? "Meeting" : e.title]
-        if !e.online { body["sources"] = ["mic"] }
+        if e.online { body["call"] = true } else { body["sources"] = ["mic"] }
         await send("/start", body, "Starting…")
     }
 

@@ -25,7 +25,7 @@ from datetime import timedelta
 from pathlib import Path
 from socketserver import TCPServer
 
-from . import agents, conference, engines, languages, notes, providers, storage, todo
+from . import agents, conference, config, engines, languages, notes, providers, storage, todo
 from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import CalledOff, ConferenceRouter, MeetingRouter, Recording, Spool, shrink
 from .transcribe import RATE, Segmenter
@@ -34,7 +34,7 @@ TOKEN_FILE = SUPPORT / "token"
 AUDIO = re.compile(r"audio-(mic|system|device)(-\d{4}-\d\d-\d\d-\d{6})?\.wav")  # as recorder._audio names them
 BEAT = 30  # seconds between two signs of life while recording
 NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
-MISSED = "transcription failed for {} sentences"
+MISSED = "transcription failed for a part of it ({} times)"
 LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
 SAVED_AUDIO = "Saved audio of "  # and one it does not show
 NO_MODEL = "transcription failed, because the speech model did not start. The sound is kept for a week, and Keepalong tries again every hour"
@@ -69,6 +69,7 @@ class Daemon:
         self.called_off = threading.Event()  # that start has to end now
         self.kept: dict[Path, str] = {}  # sound that waits for a speech model: its folder, and the job that says so
         self.jobs: dict[str, str] = {}  # background jobs: target -> state
+        self.put_aside: float | None = None  # when a config.json with a mistake in it was, once that is said
         self.finishing: list[threading.Thread] = []  # recordings still being transcribed and filed
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
         self.work_lock = threading.Lock()  # one conference_work at a time (scheduler vs stop)
@@ -669,7 +670,7 @@ class Daemon:
             self.beginning = None
             self.starting.release()
 
-    def _start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
+    def _start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None, call=False) -> dict:
         language, error = self._language(language)
         if error:
             return {"ok": False, "error": error}
@@ -712,6 +713,7 @@ class Daemon:
                                                   "a drive, connect it. Or choose another folder in Settings > Change "
                                                   "Recordings Folder."}
             rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
+            rec.call = bool(call)
             rec.called_off, rec.on_capture = self.called_off, lambda: self._keep_mark(rec)
             self.beginning = rec
             try:
@@ -977,15 +979,17 @@ class Daemon:
                 with self.lock:
                     if not self.rec:
                         self.whisper.stop()
-                if rec.errors or rec.missed:
-                    raise RuntimeError("; ".join(rec.errors.values()) or MISSED.format(rec.missed))
-                self.jobs[key] = "transcribed"
+                if rec.errors or rec.missed and not rec.said:
+                    raise RuntimeError("; ".join(rec.errors.values()) or "the speech model could not write it down")
+                self.jobs[key] = MISSED.format(rec.missed) if rec.missed else "transcribed"
                 if isinstance(router, ConferenceRouter):
                     with self.work_lock:
                         router.conf.reopen([e for e in silent if router.conf.has_words(e)])
                     self.conference_work(router.conf, force=True, notes_on=do_summary)
                 elif do_summary and agents.spoken(folder):
                     self._meeting_notes(folder)
+                    if rec.missed and self.jobs[key] == "notes done":
+                        self.jobs[key] = "notes done, but " + MISSED.format(rec.missed)
             except Exception as e:
                 self.jobs[key] = f"failed: {e}"
                 log(traceback.format_exc())
@@ -1013,6 +1017,17 @@ class Daemon:
     def _busy(state: str) -> bool:
         return state.startswith(("finishing", "writing", "transcribing"))
 
+    def _check_settings(self):
+        """Say it once when config.json was edited by hand and put aside, whenever that is noticed."""
+        try:
+            when = config.beside("broken").stat().st_mtime
+        except OSError:
+            return
+        if when != self.put_aside:
+            self.put_aside = when
+            if time.time() - when < NEWS.total_seconds():
+                self.jobs["Settings"] = f"failed: config.json had a mistake in it and is now {config.beside('broken').name}. Check that your settings are right"
+
     def _job(self) -> str | None:
         """The one line about background work worth showing: what is being done, else what failed last.
         Empty for work that nobody needs to see, but that an update has to wait for."""
@@ -1024,6 +1039,7 @@ class Daemon:
     def status(self) -> dict:
         self.cfg.find_agents()
         with self._look():
+            self._check_settings()
             rec, new = self.rec, self.beginning  # once: they can change meanwhile
             job = self._job()
             starting = bool(new and new.threads and not rec)
@@ -1031,7 +1047,7 @@ class Daemon:
                 job = f"Starting. The {'sound' if new.sources == ['system'] else 'microphone'} is already on."
             s = {"recording": bool(rec), "starting": starting, "cut_off": self._cut_off(), "job": job,
                  "notes_language": self.cfg.notes_language,
-                 "working": any(self._busy(v) or v.startswith("download") for v in list(self.jobs.values())), "meetings_dir": str(self.cfg.meetings),
+                 "working": any(self._busy(v) or v.startswith("downloading") for v in list(self.jobs.values())), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "words": self.cfg.words, "my_name": self.cfg.my_name,
@@ -1059,7 +1075,7 @@ def serve(cfg: Config | None = None):
         ("GET", "/status"): lambda b: d.status(),
         ("POST", "/start"): lambda b: d.start(b.get("title"), b.get("sources"), b.get("event"),
                                               b.get("context", "meeting"), b.get("conference"),
-                                              b.get("language")),
+                                              b.get("language"), b.get("call", False)),
         ("GET", "/languages"): lambda b: {
             "languages": {c: n for c, n in languages.LANGUAGES.items() if cfg.engine != engines.APPLE or c in engines.APPLE_LANGUAGES},
             "english_only_model": cfg.engine != engines.APPLE and languages.english_only(cfg.model)},
@@ -1141,9 +1157,6 @@ def serve(cfg: Config | None = None):
     def on_term(*_):
         threading.Thread(target=srv.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, on_term)
-    from .config import BROKEN, CONFIG_FILE
-    if BROKEN.exists() and time.time() - BROKEN.stat().st_mtime < NEWS.total_seconds():
-        d.jobs["Settings"] = f"failed: {CONFIG_FILE.name} had a mistake in it, so your last settings are used. The other version is in {BROKEN}"
     log(f"daemon listening on 127.0.0.1:{cfg.daemon_port}; meetings in {cfg.meetings}")
     if cfg.speech_chosen:  # not before the first choice, which says that Apple's model is no download
         d._prepare()

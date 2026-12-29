@@ -73,7 +73,7 @@ class MeetingRouter:
         """Replace a line; an empty old one is inserted, an empty new one removed."""
         with self.lock:
             p = self.folder / "transcript.txt"
-            storage.write_atomic(p, storage.corrected(p.read_text(), old, new))
+            storage.write_atomic(p, storage.corrected(p.read_text(errors="surrogateescape"), old, new), errors="surrogateescape")
 
     def text(self, when: datetime) -> str:
         """The transcript with the lines of that time."""
@@ -267,6 +267,7 @@ class Recording:
         self.errors: dict[str, str] = {}
         self.error: str | None = None  # the files can't be written
         self.audio_lost = False
+        self.call = False  # started as a call, so someone else should be heard
         self.said = Counter()  # lines written, by label
         self.missed = self.missed_in_a_row = 0  # utterances the speech model failed to write down
         self.threads: list[threading.Thread] = []
@@ -937,7 +938,7 @@ class Recording:
     def _one_sided(self) -> bool:
         """You have been talking for a while, and the Mac has not played a sound: the others may be missing."""
         info = self.signal.get("system")
-        return bool("mic" in self.sources and info and info["bytes"] and info["last_sound"] is None
+        return bool(self.call and "mic" in self.sources and info and info["bytes"] and info["last_sound"] is None
                     and self.said[self.cfg.labels.get("mic", "Mic")] >= 5 and time.time() - self.started.timestamp() > ONE_SIDED_S)
 
     def _low_disk(self) -> str | None:

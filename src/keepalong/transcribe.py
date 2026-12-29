@@ -34,7 +34,7 @@ from .languages import AUTO, LANGUAGES, Tracker
 
 RATE = 16000
 FRAME = 480  # 30 ms
-NOISE = re.compile(r"^[\[\(\*♪].*[\]\)\*♪]$")
+NOISE = re.compile(r"^(?:♪.*♪|(?:[\[(*♪][^\])*♪]*[\])*♪]\s*)+)$")  # also several in a row, but not words between two
 # Latin/Arabic/Indic ends need a space after them ("0.8%" stays whole); CJK ends don't.
 SENTENCE_END = re.compile(r"(?<=[.!?؟۔।॥።])\s+|(?<=[。！？])")
 SIGNS = re.compile(r"(?<=\d)(?!,\d{3}(?!\d))[.,:/-](?=\d)|(?<!\S)[-\u2212](?=\d)")  # not the comma in 1,000

@@ -244,7 +244,7 @@ enum Brand {
     let day = [event("Planning", 8, 38, online: true), event("Holiday", -600, 600, allDay: true), event("Declined", 0, 30, off: true),
                event("Reading group", -20, 40), event("Tomorrow", 1400, 1460), event("Over", -60, -1), event("Planning", 8, 38)]
     precondition(Calendars.pick(day, now).map(\.title) == ["Reading group", "Planning"], "the wrong meetings are shown")
-    precondition(Calendars.online([nil, "Room 2", "Join: https://TEAMS.microsoft.com/l/x"]) && !Calendars.online([nil, "Room 2", "https://example.com"]), "calls are not recognised")
+    precondition(Calendars.online([nil, "Room 2", "Join: https://TEAMS.microsoft.com/l/x"]) && Calendars.online(["https://x.org/?q=https%3A%2F%2Facme.zoom.com%2Fj%2F1"]) && !Calendars.online(["https://zoom.com/pricing"]) && !Calendars.online([nil, "Room 2", "https://example.com"]), "calls are not recognised")
     shot("calendar") { r in
         r.calendar = true
         r.events = Calendars.pick(day, now)

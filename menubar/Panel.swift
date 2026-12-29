@@ -363,7 +363,7 @@ struct Panel: View {
 
     var calendarMenu: some View {
         Menu("Calendar") {
-            Toggle("Show Next Meeting", isOn: Binding(get: { r.calendar == true && Calendars.allowed }, set: { on in Task { await r.setCalendar(on) } }))
+            Toggle("Show Next Meeting", isOn: Binding(get: { r.calendar == true }, set: { on in Task { await r.setCalendar(on) } }))
             if r.calendar == true {
                 ForEach(Calendars.accounts(), id: \.name) { account in
                     Section(account.name) {
