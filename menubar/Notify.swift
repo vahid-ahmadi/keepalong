@@ -94,12 +94,40 @@ import UserNotifications
         center.delegate = self
         center.setNotificationCategories([UNNotificationCategory(identifier: Kind.quiet.rawValue, actions: [
             UNNotificationAction(identifier: "stop", title: "Stop Recording")], intentIdentifiers: [])])
+        center.getNotificationCategories { [center] known in
+            center.setNotificationCategories(known.union([UNNotificationCategory(identifier: "call", actions: [
+                UNNotificationAction(identifier: "record", title: "Record")], intentIdentifiers: [])]))
+        }
         center.removeAllDeliveredNotifications()  // about an earlier run
     }
 
     static func look(_ s: [String: Any]?, _ r: Recorder) { if let shared { shared.look(s, r.trouble, r.visible || shared.opening()) } }
 
+    private var calls: Set<String> = []  // those already told about
+
+    /// A call in the calendar is starting. Only a click on Record records it.
+    private func call(_ recording: Bool, _ open: Bool) {
+        if recording || open { center.removeDeliveredNotifications(withIdentifiers: ["call"]) }
+        guard !Calendars.silent, let e = Calendars.starting(r.events, .now, told: calls) else { return }
+        calls.insert(e.id)
+        if recording || open { return }  // open, the window shows it
+        let c = UNMutableNotificationContent()
+        (c.title, c.body) = (e.title.isEmpty ? "Your call is starting" : e.title, "Record it? Ask everyone first.")
+        c.categoryIdentifier = "call"
+        c.userInfo = ["folder": e.id]
+        center.add(UNNotificationRequest(identifier: "call", content: c, trigger: nil))
+    }
+
+    private func clicked(call id: String, _ action: String) async {
+        answered()
+        await r.refresh()
+        guard action == "record", !r.recording, !r.starting, let e = r.events.first(where: { $0.id == id }), e.end > .now else { return show() }
+        await r.start(e)
+        if !r.recording { show() }  // a question, or what went wrong
+    }
+
     private func look(_ s: [String: Any]?, _ trouble: Bool, _ open: Bool) {
+        if s != nil { call(s?["recording"] as? Bool ?? false || s?["starting"] as? Bool ?? false, open) }
         let was = memory.live, new = Self.due(&memory, s, trouble: trouble, open: open)
         let over = shown.filter { open || !memory.now.contains($0) }
         if !over.isEmpty {
@@ -146,6 +174,7 @@ import UserNotifications
                                             withCompletionHandler done: @escaping () -> Void) {
         let request = response.notification.request, info = request.content.userInfo, action = response.actionIdentifier
         let kind = Kind(rawValue: request.identifier), started = info["started"] as? String ?? "", folder = info["folder"] as? String ?? ""
+        if request.identifier == "call" { Task { @MainActor in await self.clicked(call: folder, action) }; return done() }
         Task { @MainActor in await self.clicked(kind, action, started, folder) }
         done()
     }
@@ -212,6 +241,11 @@ extension Notify {
         _ = due(&m, status("11:00").merging(["cut_off": cut]) { $1 }, trouble: false, open: false)
         precondition(m.cut == nil && m.now == [], "it goes away when a recording starts")
         precondition(words(.quiet, Memory(quiet: 30)).text == "Nothing has been said for 30 minutes." && words(.notes, Memory(title: "Call")).text == "Call")
+        let now = Date(timeIntervalSince1970: 1_767_000_000)
+        func at(_ seconds: Double, online: Bool = true) -> [Event] { [Event(id: "1", title: "Call", start: now + seconds, end: now + 1800, online: online)] }
+        precondition(Calendars.starting(at(50), now, told: [])?.id == "1" && Calendars.starting(at(-100), now, told: []) != nil, "a call that starts now is told")
+        precondition(Calendars.starting(at(300), now, told: []) == nil && Calendars.starting(at(-600), now, told: []) == nil, "not too early, nor long after")
+        precondition(Calendars.starting(at(0), now, told: ["1"]) == nil && Calendars.starting(at(0, online: false), now, told: []) == nil, "once, and only a call")
         precondition(usable(id: "x", path: "/Applications/Keepalong.app", args: ["Keepalong"]), "the app may show notices")
         precondition(!usable(id: nil, path: "/Applications/Keepalong.app", args: []) && !usable(id: "x", path: "/usr/local/bin", args: [])
             && !usable(id: "x", path: "/Applications/Keepalong.app", args: ["Keepalong", "--snapshot", "/tmp"]), "only the app itself may show notices")

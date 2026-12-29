@@ -208,7 +208,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
                 Line(time: $0["time"] ?? "", who: $0["who"] ?? "", text: $0["text"] ?? "")
             }.filter { $0.time > cleared ?? "" }
         }
-        if visible, looked.timeIntervalSinceNow < -15 { look() }
+        if visible && looked.timeIntervalSinceNow < -15 || Calendars.on == true && !Calendars.silent && looked.timeIntervalSinceNow < -30 { look() }
         pictures = current.map { Transcript.pictures(URL(fileURLWithPath: $0)).count } ?? 0
         writeWidget()
         Notify.look(s, self)
@@ -278,6 +278,25 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
 
     func writeNotes() async {
         if let current { await send("/notes", ["target": URL(fileURLWithPath: current).lastPathComponent], "Writing notes…") }
+    }
+
+    func rename(_ p: Past) async {
+        let a = NSAlert(), field = NSTextField(string: p.title)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        field.setAccessibilityLabel("Name of the recording")
+        a.messageText = "Rename Recording"
+        a.informativeText = "Its folder in Finder keeps its name."
+        a.accessoryView = field
+        a.addButton(withTitle: "Rename")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        a.window.level = .popUpMenu
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn, field.stringValue != p.title else { return }
+        await send("/rename", ["target": p.id, "title": field.stringValue], "Saving…")
+        tell()
+        await loadRecent()
+        if about?.id == p.id { about = recent.first { $0.id == p.id } }
     }
 
     func setLogin(_ on: Bool) {

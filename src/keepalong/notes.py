@@ -34,6 +34,12 @@ Questions raised and whether they were answered.
 
 {data}"""
 
+TITLE_PROMPT = """Before these, add one more section, whose text is only a title for the recording: three to seven words that say
+what it was about, with no date, no quotation marks and no full stop.
+## Title
+
+"""
+
 TALK_PROMPT = """Below is the transcript of one conference talk: "{title}" by {speaker}, {when}.
 It comes from a room microphone through speech recognition, so expect misheard
 jargon and names; fix obvious ones from context and the title, and flag guesses.
@@ -149,9 +155,16 @@ def _items(md: str) -> str | None:
 def generate_meeting(cfg: Config, folder: Path, meta: dict, transcript: str) -> Path:
     when = (meta.get("start") or "")[:16].replace("T", " ")
     prompt = who_is_who(cfg, meta) + "\n" + MEETING_PROMPT.format(title=meta.get("title", folder.name), when=when,
-                                   data=providers.data_block(transcript))
-    return _write(folder, providers.complete(cfg, _in_language(cfg, prompt + _done(folder))), MEETING_SECTIONS,
-                  header=f"# {meta.get('title', folder.name)}\n*{when}*\n")
+                                   data="{data}")
+    nameless = str(meta.get("title", "")).lower() in storage.PLAIN_TITLES
+    prompt = prompt.replace("{data}", (TITLE_PROMPT if nameless else "") + providers.data_block(transcript))
+    reply = providers.complete(cfg, _in_language(cfg, prompt + _done(folder)))
+    p = _write(folder, reply, MEETING_SECTIONS, header=f"# {meta.get('title', folder.name)}\n*{when}*\n")
+    title = sections(reply).get("Title", "").split("\n")[0].strip(" \"'#*.\u201c\u201d")
+    # Someone can have named it while the notes were being written.
+    if nameless and title and len(title) <= 100 and storage.read_meta(folder).get("title") == meta.get("title"):
+        storage.rename(folder, title)
+    return p
 
 
 def generate_talk(cfg: Config, folder: Path, entry: dict, transcript: str) -> Path:

@@ -34,7 +34,6 @@ FAILING = "The speech model keeps failing, so new words are not written down. St
 LOW_DISK = 500_000_000
 ONE_SIDED_S = 180
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
-PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
 CORRECT_S = 120  # lines this recent are rewritten if they turn out to be in another language
 
 
@@ -83,7 +82,7 @@ class MeetingRouter:
     def about(self, when: datetime) -> list[str]:
         """What is known about the words to come: here, the title."""
         title = storage.read_meta(self.folder).get("title") or ""
-        return [] if title.lower() in PLAIN_TITLES else [title]
+        return [] if title.lower() in storage.PLAIN_TITLES else [title]
 
     def finish(self):
         storage.update_meta(self.folder, end=datetime.now().isoformat(timespec="seconds"))
@@ -888,7 +887,7 @@ class Recording:
             known = self.router.about(when)
         except (OSError, ValueError, KeyError):
             known = []
-        return ", ".join(x.strip() for x in [*known, *self.cfg.words] if x.strip())[-500:]
+        return ", ".join(x.strip() for x in [*known, *self.cfg.words, self.cfg.my_name] if x.strip())[-500:]
 
     def _correct(self, before: str | None):
         """The language just became clear: redo the recent unclear lines that were written in another one."""
