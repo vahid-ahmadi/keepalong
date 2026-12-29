@@ -61,6 +61,7 @@ class Daemon:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        self.put_aside: float | None = None  # when a config.json with a mistake in it was, once that is said
         self.whisper_log = (LOG_DIR / "whisper-server.log").open("ab")
         self.whisper = engines.make(cfg, self.whisper_log)
         self.rec: Recording | None = None
@@ -69,7 +70,6 @@ class Daemon:
         self.called_off = threading.Event()  # that start has to end now
         self.kept: dict[Path, str] = {}  # sound that waits for a speech model: its folder, and the job that says so
         self.jobs: dict[str, str] = {}  # background jobs: target -> state
-        self.put_aside: float | None = None  # when a config.json with a mistake in it was, once that is said
         self.finishing: list[threading.Thread] = []  # recordings still being transcribed and filed
         self.watch: set[Path] = set()  # conferences with pending settle/notes/digest work
         self.work_lock = threading.Lock()  # one conference_work at a time (scheduler vs stop)
@@ -976,20 +976,22 @@ class Daemon:
                 rec.start()
                 rec.threads[0].join()
                 rec.stop()
+                if rec.missed and not rec.said:
+                    rec.errors["speech"] = "the speech model could not write it down"
                 with self.lock:
                     if not self.rec:
                         self.whisper.stop()
-                if rec.errors or rec.missed and not rec.said:
-                    raise RuntimeError("; ".join(rec.errors.values()) or "the speech model could not write it down")
-                self.jobs[key] = MISSED.format(rec.missed) if rec.missed else "transcribed"
+                if rec.errors:
+                    raise RuntimeError("; ".join(rec.errors.values()))
+                self.jobs[key] = "transcribed"
                 if isinstance(router, ConferenceRouter):
                     with self.work_lock:
                         router.conf.reopen([e for e in silent if router.conf.has_words(e)])
                     self.conference_work(router.conf, force=True, notes_on=do_summary)
                 elif do_summary and agents.spoken(folder):
                     self._meeting_notes(folder)
-                    if rec.missed and self.jobs[key] == "notes done":
-                        self.jobs[key] = "notes done, but " + MISSED.format(rec.missed)
+                if rec.missed and self.jobs[key] in ("transcribed", "notes done"):
+                    self.jobs[key] = self.jobs[key].replace("transcribed", "written down") + ", but " + MISSED.format(rec.missed)
             except Exception as e:
                 self.jobs[key] = f"failed: {e}"
                 log(traceback.format_exc())
