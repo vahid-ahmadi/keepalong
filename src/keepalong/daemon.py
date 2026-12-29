@@ -26,7 +26,7 @@ from pathlib import Path
 from socketserver import TCPServer
 
 from . import agents, conference, engines, languages, notes, providers, storage, todo
-from .config import BROKEN, CONFIG_FILE, LOG_DIR, SUPPORT, Config, load
+from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import CalledOff, ConferenceRouter, MeetingRouter, Recording, Spool, shrink
 from .transcribe import RATE, Segmenter
 
@@ -35,9 +35,9 @@ AUDIO = re.compile(r"audio-(mic|system|device)(-\d{4}-\d\d-\d\d-\d{6})?\.wav")  
 BEAT = 30  # seconds between two signs of life while recording
 NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
 LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
+MISSED = "transcription failed for {} sentences"
 SAVED_AUDIO = "Saved audio of "  # and one it does not show
 NO_MODEL = "transcription failed, because the speech model did not start. The sound is kept for a week, and Keepalong tries again every hour"
-MISSED = "transcription failed for {} sentences"
 LOST = "transcription failed, because the speech model did not start. Nothing was written down"
 KEEP_DAYS = 7  # sound that could not be written down is deleted after this long
 
@@ -1030,6 +1030,7 @@ class Daemon:
             if starting:
                 job = f"Starting. The {'sound' if new.sources == ['system'] else 'microphone'} is already on."
             s = {"recording": bool(rec), "starting": starting, "cut_off": self._cut_off(), "job": job,
+                 "notes_language": self.cfg.notes_language,
                  "working": any(self._busy(v) or v.startswith("download") for v in list(self.jobs.values())), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
@@ -1037,7 +1038,7 @@ class Daemon:
                  "capture_screen": self.cfg.capture_screen, "record_video": self.cfg.record_video, "agent": self.cfg.agent,
                  "agents": agents.installed(self.cfg), "needs_ai": agents.needed(self.cfg), "speech_model": engines.name(self.cfg),
                  "apple_speech": engines.apple_available(), "ask_model": self._ask_model(),
-                 "auto_notes": providers.automatic(self.cfg), "notes_language": self.cfg.notes_language, "ask_notes": self._ask_notes(), "notes_by": self._notes_by()}
+                 "auto_notes": providers.automatic(self.cfg), "ask_notes": self._ask_notes(), "notes_by": self._notes_by()}
             if rec:
                 s.update(rec.status())
             return s
@@ -1140,6 +1141,7 @@ def serve(cfg: Config | None = None):
     def on_term(*_):
         threading.Thread(target=srv.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, on_term)
+    from .config import BROKEN, CONFIG_FILE
     if BROKEN.exists() and time.time() - BROKEN.stat().st_mtime < NEWS.total_seconds():
         d.jobs["Settings"] = f"failed: {CONFIG_FILE.name} had a mistake in it, so your last settings are used. The other version is in {BROKEN}"
     log(f"daemon listening on 127.0.0.1:{cfg.daemon_port}; meetings in {cfg.meetings}")
