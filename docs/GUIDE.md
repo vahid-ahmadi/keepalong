@@ -36,7 +36,8 @@ Choose one in **Settings > Speech Model**, or with `keepalong model apple|small|
 | Whisper Large | 574 MB | 100, with the best accuracy |
 | [tinyasr](https://github.com/dkaraush/tinyasr) | about 40 MB for the first language, then about 35 MB | 70, up to 4 at a time |
 
-**tinyasr** is for languages that Apple's model does not know, when Whisper Large is too big or not good enough. In our tests with English it made
+**tinyasr** is for languages that Apple's model does not know, when Whisper Large is too big or not good enough. After choosing it, set your
+language in **Settings > Language**: on Automatic it listens only for the languages of your Mac, those you recorded before, and English. In our tests with English it made
 more mistakes than Apple's model and Whisper Large. It is a separate program under the GPL, downloaded from its author when you choose it.
 
 macOS 14 and 15 have no such model, so choose a Whisper one before the first recording.

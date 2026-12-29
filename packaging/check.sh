@@ -37,7 +37,8 @@ for H in capture screen speech tiny whisper-server; do
   if kill $P 2>/dev/null; then wait $P || true; else wait $P || CODE=$?; fi
   if [ "$CODE" -ge 128 ] || grep -q "dyld" "$HOME/$H.log"; then cat "$HOME/$H.log"; echo "$H does not run on macOS $MAC"; exit 1; fi
 done
-codesign -d --entitlements - --xml "$A/bin/tiny" 2>/dev/null | grep -q allow-jit || { echo "tiny may not compile code, so it would be too slow"; exit 1; }
+RIGHTS="$(codesign -d --entitlements - --xml "$A/bin/tiny" 2>/dev/null)" || true
+grep -q allow-jit <<< "$RIGHTS" || { echo "tiny may not compile code, so it would be too slow"; exit 1; }
 echo "ok  helpers load"
 
 say -o "$HOME/talk.wav" --data-format=LEI16@16000 "The central bank raised interest rates again. Households are saving more than last year."
