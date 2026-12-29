@@ -12,7 +12,6 @@ from pathlib import Path
 APP = "keepalong"
 SUPPORT = Path(os.environ.get("KEEPALONG_HOME", Path.home() / "Library/Application Support" / APP))
 CONFIG_FILE = SUPPORT / "config.json"
-BROKEN, LAST = SUPPORT / "config.broken.json", SUPPORT / "config.last.json"  # one with a mistake in it, and the last one saved here
 LOG_DIR = Path.home() / "Library/Logs" / APP
 
 
@@ -114,8 +113,11 @@ class Config:
         tmp = CONFIG_FILE.with_name(f".{CONFIG_FILE.name}.tmp")  # never a half-written file: the recorder could not start
         tmp.write_text(json.dumps(asdict(self), indent=2) + "\n")
         tmp.replace(CONFIG_FILE)
-        with suppress(OSError):
-            shutil.copyfile(CONFIG_FILE, LAST)
+
+
+def beside(kind: str) -> Path:
+    """config.broken.json: one with a mistake in it. config.last.json: the last one that was fine."""
+    return CONFIG_FILE.with_name(f"{CONFIG_FILE.stem}.{kind}{CONFIG_FILE.suffix}")
 
 
 def _read(path: Path) -> dict:
@@ -126,16 +128,28 @@ def _read(path: Path) -> dict:
 
 
 def _saved() -> dict:
-    """config.json. Edited by hand it can have a mistake: then it is put aside, and the last one saved here is used."""
+    """config.json. Edited by hand it can have a mistake: then it is put aside, and the last good one is used."""
+    last = beside("last")
     try:
-        return _read(CONFIG_FILE)
+        data = _read(CONFIG_FILE)
+        with suppress(OSError):
+            if not last.exists() or last.read_bytes() != CONFIG_FILE.read_bytes():
+                shutil.copyfile(CONFIG_FILE, last)
+        return data
+    except FileNotFoundError:  # another program is putting it aside right now
+        pass
     except ValueError as e:
-        print(f"{CONFIG_FILE} has a mistake in it ({e}). It is now {BROKEN.name}, and your last settings are used.", file=sys.stderr)
-        CONFIG_FILE.replace(BROKEN)
-        BROKEN.touch()
+        with suppress(OSError):
+            CONFIG_FILE.replace(beside("broken"))
+            beside("broken").touch()
+        print(f"{CONFIG_FILE} has a mistake in it ({e}). It is now {beside('broken').name}. "
+              + ("Your last good settings are used." if last.exists() else "The first settings are used."), file=sys.stderr)
     try:
-        data = _read(LAST)
-        shutil.copyfile(LAST, CONFIG_FILE)
+        data = _read(last)
+        with suppress(OSError):
+            back = CONFIG_FILE.with_name(".config.back.tmp")
+            shutil.copyfile(last, back)
+            back.replace(CONFIG_FILE)
         return data
     except (OSError, ValueError):
         return {}

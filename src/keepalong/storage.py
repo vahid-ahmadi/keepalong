@@ -131,9 +131,9 @@ def matches(root: Path, ref: str, items: list[Path] | None = None) -> list[Path]
     return exact or [p for p in items if ref.lower() in ident(root, p).lower()]
 
 
-def write_atomic(p: Path, text: str) -> None:
+def write_atomic(p: Path, text: str, errors: str = "strict") -> None:
     tmp = p.with_name(f".{p.name}.tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, errors=errors)
     tmp.replace(p)
 
 
@@ -166,7 +166,7 @@ def corrected(text: str, old: str, new: str) -> str:
 
 def lines(folder: Path) -> list[str]:
     p = folder / "transcript.txt"
-    return p.read_text().splitlines() if p.exists() else []
+    return p.read_text(errors="replace").splitlines() if p.exists() else []  # one damaged file must not hide the others
 
 
 def notes_path(folder: Path) -> Path:
@@ -195,7 +195,7 @@ def summary_info(folder: Path, root: Path | None = None) -> dict:
         "start": meta.get("start"),
         "end": meta.get("end"),
         "lines": len(spoken),
-        "has_notes": notes_path(folder).exists() and "## Summary" in notes_path(folder).read_text(),
+        "has_notes": notes_path(folder).exists() and "## Summary" in notes_path(folder).read_text(errors="replace"),
         "path": str(folder),
     }
 
@@ -213,7 +213,7 @@ def search(root: Path, query: str, limit: int = 30, context: int = 1) -> list[di
             out.append({"meeting": ident(root, folder), "line": 0, "text": f"Title: {title}"})
         notes = notes_path(folder)
         out += [{"meeting": ident(root, folder), "line": 0, "text": f"Notes: {l.strip()}"}
-                for l in (notes.read_text().splitlines() if notes.exists() else []) if all(w in l.lower() for w in words)][:3]
+                for l in (notes.read_text(errors="replace").splitlines() if notes.exists() else []) if all(w in l.lower() for w in words)][:3]
         if len(out) >= limit:
             return out[:limit]
         text = lines(folder)

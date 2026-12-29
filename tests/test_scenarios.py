@@ -516,11 +516,11 @@ def sound(path, seconds=3):
 
 
 def test_a_long_file_is_written_to_its_end(cfg, tmp_path, monkeypatch):
-    monkeypatch.setattr("keepalong.recorder.STANDSTILL_S", 0.3)  # each sentence takes 0.1 s, all of them much longer
+    monkeypatch.setattr("keepalong.recorder.STANDSTILL_S", 1.5)  # each sentence takes 0.2 s, all of them longer
 
     class Slow(Whisper):
         def identify(self, *a):
-            time.sleep(0.1)
+            time.sleep(0.2)
             self.said += 1
             return f"Sentence number {self.said} is a new one.", "en", True
     d = daemon(cfg)
@@ -573,6 +573,10 @@ def test_failed_notes_can_be_tried_again(cfg):
     f = recording(cfg, "Budget", "[09:00:01] Call: Eight percent less.\n")
     d = daemon(cfg)
     d.jobs[f.name] = "writing notes"
+    assert d.status()["working"]
+    d.jobs[f.name] = "download failed. Check the internet connection and try again."
+    assert not d.status()["working"]
+    d.jobs[f.name] = "downloading, 3%"
     assert d.status()["working"]
     d.jobs[f.name] = "notes failed: signed out"
     s = d.status()
@@ -632,7 +636,17 @@ def test_speech_that_cannot_be_written_down_is_said(cfg, tmp_path):
     d.whisper = Fails()
     r = d.transcribe_file(sound(tmp_path / "talk.wav"), "Talk", False)
     wait(lambda: d.jobs.get(r["meeting"], "").startswith("failed"))
-    assert "sentences" in d.jobs[r["meeting"]]
+    assert "could not write it down" in d.jobs[r["meeting"]]
+
+    class Once(Whisper):
+        def identify(self, *a):
+            if self.said < 1:
+                return super().identify(*a)
+            raise RuntimeError("the speech helper stopped")
+    d.whisper = Once()
+    r = d.transcribe_file(sound(tmp_path / "talk.wav"), "Half", False)
+    wait(lambda: "a part of it" in d.jobs.get(r["meeting"], ""))
+    assert Path(r["path"]).exists() and WORDS[0] in (Path(r["path"]) / "transcript.txt").read_text()
     f = recording(cfg, "Call", "")
     rec = Recording(cfg, d.whisper, MeetingRouter(f), ["mic"], log=lambda m: None)
     for n in range(3):
@@ -682,18 +696,21 @@ def test_a_voice_question_does_not_leave_the_microphone_on(cfg, tmp_path):
     assert time.monotonic() - began < 5
 
 
-def test_a_mistake_in_the_settings_keeps_the_last_good_ones(cfg, tmp_path, monkeypatch, capsys):
+def test_a_mistake_in_the_settings_keeps_the_last_good_ones(cfg, tmp_path, capsys):
     s = tmp_path / "s"
-    for name, file in (("BROKEN", "config.broken.json"), ("LAST", "config.last.json")):
-        monkeypatch.setattr(settings, name, s / file)
-    cfg.words = ["Keepalong"]
-    cfg.save()
-    settings.CONFIG_FILE.write_text(settings.CONFIG_FILE.read_text().replace("\n}", ",\n}"))
-    assert settings.load().words == ["Keepalong"] and "mistake" in capsys.readouterr().err
+    s.mkdir()
+    settings.CONFIG_FILE.write_text('{"words": ["Keepalong"]}')  # from an earlier version, which kept no copy
+    assert settings.load().words == ["Keepalong"]
+    settings.CONFIG_FILE.write_text('{"words": ["Keepalong"],}')
+    d = daemon(cfg)
+    assert settings.load().words == ["Keepalong"] and "last good" in capsys.readouterr().err
     assert (s / "config.broken.json").exists() and settings.load().words == ["Keepalong"] and not capsys.readouterr().err
+    assert "Check that your settings" in d.status()["job"]
+    d.jobs.clear()
+    assert not d.status()["job"]  # said once
     settings.CONFIG_FILE.write_text("[]")
-    settings.LAST.unlink()
-    assert settings.load().words == []  # the first ones, rather than no recorder
+    (s / "config.last.json").unlink()
+    assert settings.load().words == [] and "first settings" in capsys.readouterr().err  # rather than no recorder
 
 
 def test_what_an_ai_service_says_is_passed_on():
@@ -744,10 +761,40 @@ def test_a_used_up_plan_is_not_called_signed_out(tmp_path):
 def test_a_call_with_only_your_side_is_said(cfg, tmp_path):
     rec = Recording(cfg, Whisper(), MeetingRouter(recording(cfg, "Call", "")), ["mic", "system"], log=lambda m: None)
     rec.started = datetime.now() - timedelta(minutes=5)
+    rec.call = True
     rec.signal["system"] = {"bytes": 1000, "last_sound": None, "restarts": 0}
     assert not rec.status()["one_sided"]  # nobody spoke yet
     for n in range(5):
         rec._write_down(datetime.now(), "Mic", bytes(32000))
     assert rec.status()["one_sided"]
+    rec.call = False  # perhaps a room: an AI starts both sources by itself
+    assert not rec.status()["one_sided"]
+    rec.call = True
     rec.signal["system"]["last_sound"] = time.time()
     assert not rec.status()["one_sided"]
+
+
+def test_a_damaged_text_does_not_hide_the_other_recordings(cfg):
+    f = recording(cfg, "Damaged", "")
+    (f / "transcript.txt").write_bytes("[09:00:01] Mic: Größe".encode()[:-2] + b"\xff\n[09:00:05] Mic: Willows.\n")
+    (f / "notes.md").write_bytes(b"## Summary\n\xff willows\n")
+    recording(cfg, "Fine", "[09:00:01] Mic: Forty willows.\n")
+    assert len(daemon(cfg).recent()["recordings"]) == 2 and len(storage.search(cfg.meetings, "willows")) == 3
+    MeetingRouter(f).correct(datetime.now(), "[09:00:05] Mic: Willows.\n", "[09:00:05] Mic: Oaks.\n")
+    assert b"\xff\n[09:00:05] Mic: Oaks." in (f / "transcript.txt").read_bytes()  # the rest stays as it was
+
+
+def test_words_between_two_noises_are_kept():
+    def kept(text):
+        return Cleaner().sentences(text, "Mic", datetime.now())
+    assert kept("[Music] Welcome everyone, let us start. [Applause]") and kept("(sighs) Fine (laughs)")
+    assert not any(map(kept, ("[Music]", "[Music] [Applause]", "(wind blowing)", "*cough*", "\u266a la \u266a la \u266a")))
+
+
+@pytest.mark.parametrize("provider, reply", [("ollama", {"choices": [{"finish_reason": "length", "message": {"content": "## Summ"}}]}),
+                                             ("anthropic", {"stop_reason": "max_tokens", "content": [{"text": "## Summ"}]})])
+def test_an_answer_that_was_cut_off_is_not_saved(monkeypatch, provider, reply):
+    monkeypatch.setattr(providers, "_post", lambda *a: reply)
+    monkeypatch.setattr(providers, "api_key", lambda name: "x")
+    with pytest.raises(RuntimeError, match="cut off"):
+        providers.complete(Config(summary={"provider": provider}), "Hello")
