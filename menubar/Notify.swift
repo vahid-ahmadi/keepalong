@@ -38,6 +38,8 @@ import UserNotifications
         m.quiet = m.live ? s["quiet_minutes"] as? Int ?? 0 : 0
         m.cut = Recorder.cutOff(s)
         m.now = []
+        m.failed = !m.live && m.meeting.flatMap { (s["jobs"] as? [String: String])?[$0] }?.hasPrefix("notes failed") == true
+        if m.failed { m.now.insert(.notes) }
         if m.trouble > 0 { m.now.insert(.trouble) }
         if m.quiet > 0 { m.now.insert(.quiet) }
         if m.cut != nil, let c = s["cut_off"] as? [String: Any] {
@@ -46,10 +48,7 @@ import UserNotifications
             if id == m.last { m.told.insert(.stopped) }
             m.last = id
         }
-        if !m.live, let id = m.meeting, let job = (s["jobs"] as? [String: String])?[id] {
-            m.failed = job.hasPrefix("notes failed")
-            if m.failed || job == "notes done" { m.now.insert(.notes) }
-        }
+        if !m.live, let id = m.meeting, (s["jobs"] as? [String: String])?[id] == "notes done" { m.now.insert(.notes) }
         let sure = m.now.filter { $0 != .trouble || m.trouble >= patience }  // a passing hiccup must not use up the one notice
         let new = Kind.allCases.filter { sure.contains($0) && !m.told.contains($0) }
         m.told.formUnion(sure)
@@ -60,8 +59,9 @@ import UserNotifications
         switch kind {
         case .trouble: ("Something may not be recorded", "Click to see what is wrong.")
         case .quiet: ("Still recording?", "Nothing has been said for \(m.quiet) minutes.")
+        case .notes where m.failed: ("The notes were not written", "Open Keepalong to see why, and to try again.")
         case .stopped: ("Recording stopped", m.cut ?? "")
-        case .notes: m.failed ? ("The notes were not written", "Open Keepalong to see why, and to try again.") : ("Notes are ready", m.title)
+        case .notes: ("Notes are ready", m.title)
         }
     }
 

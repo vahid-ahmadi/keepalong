@@ -34,8 +34,8 @@ TOKEN_FILE = SUPPORT / "token"
 AUDIO = re.compile(r"audio-(mic|system|device)(-\d{4}-\d\d-\d\d-\d{6})?\.wav")  # as recorder._audio names them
 BEAT = 30  # seconds between two signs of life while recording
 NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
-LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
 MISSED = "transcription failed for {} sentences"
+LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
 SAVED_AUDIO = "Saved audio of "  # and one it does not show
 NO_MODEL = "transcription failed, because the speech model did not start. The sound is kept for a week, and Keepalong tries again every hour"
 LOST = "transcription failed, because the speech model did not start. Nothing was written down"
