@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 import wave
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -32,6 +32,7 @@ LOAD_S = 23  # the start waits this long for the speech model: the terminal and 
 STANDSTILL_S = 600  # no sentence was finished for this long after a stop: the speech model hangs
 FAILING = "The speech model keeps failing, so new words are not written down. Stop, and start the recording again"
 LOW_DISK = 500_000_000
+ONE_SIDED_S = 180
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
 PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
 CORRECT_S = 120  # lines this recent are rewritten if they turn out to be in another language
@@ -266,6 +267,7 @@ class Recording:
         self.errors: dict[str, str] = {}
         self.error: str | None = None  # the files can't be written
         self.audio_lost = False
+        self.said = Counter()  # lines written, by label
         self.missed = self.missed_in_a_row = 0  # utterances the speech model failed to write down
         self.threads: list[threading.Thread] = []
         self.write_lock = threading.Lock()
@@ -806,6 +808,7 @@ class Recording:
         line = self._line(when, label, kept)
         saved = True
         if kept:
+            self.said[label] += 1
             if file:
                 self._spool("writing", file, line)
             saved = self._write(when, line)
@@ -931,6 +934,12 @@ class Recording:
         minutes = int((time.time() - self.last_words) / 60)
         return minutes if minutes >= QUIET_MIN and not self.no_model and isinstance(self.router, MeetingRouter) else 0
 
+    def _one_sided(self) -> bool:
+        """You have been talking for a while, and the Mac has not played a sound: the others may be missing."""
+        info = self.signal.get("system")
+        return bool("mic" in self.sources and info and info["bytes"] and info["last_sound"] is None
+                    and self.said[self.cfg.labels.get("mic", "Mic")] >= 5 and time.time() - self.started.timestamp() > ONE_SIDED_S)
+
     def _low_disk(self) -> str | None:
         try:
             free = shutil.disk_usage(self.folder).free
@@ -944,6 +953,7 @@ class Recording:
             "started": self.started.isoformat(timespec="seconds"),
             "error": self.error or self._model_error() or (FAILING if self.missed_in_a_row >= 3 else None) or self._low_disk(),
             "quiet_minutes": self._quiet(),
+            "one_sided": self._one_sided(),
             "sources": {s: self._source_state(s) for s in self.sources},
             "screen": {"on": bool(self.screen and self.screen.poll() is None), "count": self.screen_count,
                        "error": self.screen_error},

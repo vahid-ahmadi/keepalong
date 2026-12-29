@@ -103,17 +103,20 @@ def ident(root: Path, folder: Path) -> str:
 
 
 def find(root: Path, ref: str | None) -> Path | None:
-    """A meeting/talk by id (path relative to the meetings folder), unique substring, or None for the latest."""
+    """A meeting/talk by id (path relative to the meetings folder), part of it (the latest one that has it), or None for the latest."""
     items = meetings(root)
     if not items:
         return None
     if not ref:  # an empty one only if there is nothing else
         return next((p for p in items if any(LINE.match(l) for l in lines(p))), items[0])
-    for p in items:
-        if ident(root, p) == ref or p.name == ref:
-            return p
-    hits = [p for p in items if ref.lower() in ident(root, p).lower()]
-    return hits[0] if hits else None
+    return next(iter(matches(root, ref, items)), None)
+
+
+def matches(root: Path, ref: str, items: list[Path] | None = None) -> list[Path]:
+    """What `ref` can mean, the latest first. Its exact id or folder name means only that one."""
+    items = meetings(root) if items is None else items
+    exact = [p for p in items if ident(root, p) == ref] or [p for p in items if p.name == ref][:1]
+    return exact or [p for p in items if ref.lower() in ident(root, p).lower()]
 
 
 def write_atomic(p: Path, text: str) -> None:

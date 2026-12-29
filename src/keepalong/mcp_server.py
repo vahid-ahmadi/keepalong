@@ -67,6 +67,15 @@ def _meeting(ref):
     return m
 
 
+def _only(ref):
+    """The one to write notes in. A name that fits several is not guessed: the notes of another one would be replaced."""
+    several = storage.matches(_cfg().meetings, ref) if ref else []
+    if len(several) > 1:
+        names = "; ".join(storage.ident(_cfg().meetings, p) for p in several[:5])
+        raise ToolError(f"{len(several)} recordings match {ref!r}. Give the whole id of one: {names}")
+    return _meeting(ref)
+
+
 def _conf(ref):
     try:
         c = conf_mod.find(_cfg(), ref)
@@ -221,7 +230,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         and '## My questions' are kept); without sections the file is replaced. Meetings: Summary,
         Key points, Action items (each "- [ ] who does what (by when)"), Open questions. Talks: Summary,
         Key points. Items the user has ticked stay ticked."""
-        return {"saved": str(notes.save(_meeting(meeting), markdown, []))}
+        return {"saved": str(notes.save(_only(meeting), markdown, []))}
 
     if control:  # writing notes is not offered over read-only HTTP
         tool("Save notes", CHANGES)(save_notes)
@@ -323,7 +332,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         @tool("Generate notes", REWRITES)
         def generate_notes(meeting: str | None = None) -> dict:
             """Have the configured notes provider (re)write notes.md for a meeting or talk."""
-            return _daemon("/notes", {"target": storage.ident(_cfg().meetings, _meeting(meeting))})
+            return _daemon("/notes", {"target": storage.ident(_cfg().meetings, _only(meeting))})
 
         @tool("Write a day digest", REWRITES)
         def day_digest(conference: str | None = None, day: str | None = None) -> dict:

@@ -6,7 +6,7 @@ import os
 import threading
 import time
 import wave
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -714,3 +714,40 @@ def test_what_an_ai_service_says_is_passed_on():
     server.server_close()
     with pytest.raises(RuntimeError, match="Open Ollama"):
         providers._post(url, {}, {}, 5)
+
+
+def test_notes_are_not_saved_in_the_wrong_meeting(cfg, monkeypatch):
+    monkeypatch.setattr(mcp_server, "load", lambda: cfg)
+    for when in ("2026-01-05T10:00", "2026-01-12T10:00"):
+        storage.new_meeting(cfg.meetings, "Weekly sync", datetime.fromisoformat(when))
+
+    def save(**to):
+        return asyncio.run(mcp_server.build().call_tool("save_notes", {"markdown": "## Summary\nDone.", **to}))
+    with pytest.raises(mcp_server.ToolError, match="2 recordings match.*2026-01-12 1000 Weekly sync"):
+        save(meeting="weekly sync")
+    save(meeting="2026-01-05 1000 Weekly sync")
+    save(meeting="01-12")
+    assert len(list(cfg.meetings.rglob("notes.md"))) == 2
+    assert storage.find(cfg.meetings, "weekly").exists()  # reading still takes the latest
+
+
+def test_a_used_up_plan_is_not_called_signed_out(tmp_path):
+    def run(text):
+        with pytest.raises(RuntimeError) as e:
+            providers.complete(Config(claude_bin=script(tmp_path / "claude", text), summary={"provider": "claude-cli"}), "Hello")
+        return str(e.value)
+    used = run("echo 'You have hit your limit. It resets at 5 pm.'; echo 'a warning' >&2; exit 1\n")
+    assert "resets at 5 pm" in used and "signed out" not in used
+    assert "signed out" in run("echo 'Please log in' >&2; exit 1\n")
+
+
+def test_a_call_with_only_your_side_is_said(cfg, tmp_path):
+    rec = Recording(cfg, Whisper(), MeetingRouter(recording(cfg, "Call", "")), ["mic", "system"], log=lambda m: None)
+    rec.started = datetime.now() - timedelta(minutes=5)
+    rec.signal["system"] = {"bytes": 1000, "last_sound": None, "restarts": 0}
+    assert not rec.status()["one_sided"]  # nobody spoke yet
+    for n in range(5):
+        rec._write_down(datetime.now(), "Mic", bytes(32000))
+    assert rec.status()["one_sided"]
+    rec.signal["system"]["last_sound"] = time.time()
+    assert not rec.status()["one_sided"]

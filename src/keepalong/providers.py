@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -97,7 +98,9 @@ def _run(who: str, cmd: list[str], **kw) -> subprocess.CompletedProcess:
 
 
 def _failed(who: str, program: str, r: subprocess.CompletedProcess) -> RuntimeError:
-    said = (r.stderr.strip() or r.stdout.strip())[-300:]
+    said = " ".join(x.strip()[-300:] for x in (r.stdout, r.stderr) if x.strip())
+    if re.search(r"\b(limit|quota|credits?|billing)\b", said, re.I):  # signing in again would not help
+        return RuntimeError(f"{who} could not answer: {said}")
     return RuntimeError(f"{who} could not answer. If you are signed out, open Terminal, run {Path(program).name} and "
                         f"sign in, then try again." + (f" It said: {said}" if said else ""))
 
