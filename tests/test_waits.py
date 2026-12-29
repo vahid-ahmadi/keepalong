@@ -41,11 +41,13 @@ def recorder(tmp_path, request):
         port = s.getsockname()[1]
     home, asked = tmp_path / "k", tmp_path / "asked"
     asked.touch()
+    if getattr(request, "param", "") == "slow":  # macOS takes long to fetch a language
+        (tmp_path / "slow").touch()
     speech = script(home / "bin/speech", f'[ "$1" = get ] && echo $2 >> "{asked}"\n'
                     f'for n in $(seq 600); do [ -e "{tmp_path}/slow" ] || exit 0; sleep 0.1; done\nexit 1\n')
     config = home / "config.json"
     config.write_text(json.dumps({
-        "engine": "apple", "daemon_port": port, "asks_first": True, "speech_chosen": getattr(request, "param", True),
+        "engine": "apple", "daemon_port": port, "asks_first": True,
         "meetings_dir": str(tmp_path / "m"), "detect_among": ["en", "fr"],
         "speech_bin": speech, "capture_bin": script(home / "bin/capture", "exec sleep 60\n"),
         "screen_bin": script(home / "bin/screen", "exit 1\n"), "summary": {"provider": "none"}}))
@@ -74,15 +76,8 @@ def test_the_languages_are_fetched_before_the_first_recording(recorder):
     assert recorder.asked() == ["en", "fr"]  # so the recording had nothing left to wait for
 
 
-@pytest.mark.parametrize("recorder", [False], indirect=True)
-def test_nothing_is_fetched_before_a_speech_model_is_chosen(recorder):
-    time.sleep(1.5)
-    assert recorder("/status")["speech_model"] == "apple" and recorder.asked() == []
-
-
-@pytest.mark.parametrize("recorder", [False], indirect=True)
+@pytest.mark.parametrize("recorder", ["slow"], indirect=True)
 def test_a_slow_download_holds_up_nothing_else(recorder, tmp_path):
-    (tmp_path / "slow").touch()
     replies = []
     first, second = (threading.Thread(target=lambda: replies.append(recorder("/start", {"title": "Call", "sources": ["mic"]}))) for _ in range(2))
     first.start()

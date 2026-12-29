@@ -21,6 +21,21 @@ struct Past: Identifiable, Equatable {
 }
 struct Line: Identifiable, Equatable { let time, who, text: String; var id: String { time + who + text } }
 
+/// A language that Apple's speech model does not know: one of this Mac's, or one it did not understand (then you say which).
+struct Offer: Equatable {
+    var language: String?, name = "", megabytes = 0, choices: [String: String] = [:]
+
+    init(language: String? = nil, name: String = "", megabytes: Int = 0, choices: [String: String] = [:]) {
+        (self.language, self.name, self.megabytes, self.choices) = (language, name, megabytes, choices)
+    }
+
+    init?(_ s: [String: Any]?) {
+        guard let s else { return nil }
+        self.init(language: s["language"] as? String, name: s["name"] as? String ?? "", megabytes: s["megabytes"] as? Int ?? 0,
+                  choices: s["choices"] as? [String: String] ?? [:])
+    }
+}
+
 @MainActor final class Recorder: ObservableObject {
     @Published var running = false  // the background recorder answers
     @Published var recording = false
@@ -38,7 +53,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var speechModel = "large"
     @Published var appleSpeech = false
     @Published var tinySpeech = false
-    @Published var askModel = false  // offer the larger speech model, until someone chooses
+    @Published var offer: Offer?  // tinyasr, for a language that Apple's model does not know
     @Published var missing: String?  // an agent that was clicked but is not on this Mac
     @Published var keepAudio = false
     @Published var autoNotes = false
@@ -158,7 +173,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         if model != speechModel { speechModel = model; languages = [:] }  // each model knows its own languages
         appleSpeech = s?["apple_speech"] as? Bool ?? false
         tinySpeech = s?["tiny_speech"] as? Bool ?? false
-        askModel = s?["ask_model"] as? Bool ?? false
+        offer = Offer(s?["offer"] as? [String: Any])
         keepAudio = s?["keep_audio"] as? Bool ?? false
         autoNotes = s?["auto_notes"] as? Bool ?? false
         askNotes = s?["ask_notes"] as? String

@@ -1,6 +1,7 @@
 """The languages Whisper can transcribe, and how one is chosen for each utterance."""
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 import threading
@@ -65,6 +66,7 @@ def check(model: str, language: str) -> None:
             "multilingual model (./install.sh --model large-v3-turbo-q5_0) or run: keepalong language en")
 
 
+@functools.cache
 def of_this_mac() -> list[str]:
     """The languages set up in System Settings, as a first guess at what people here speak."""
     try:
