@@ -180,7 +180,7 @@ struct Panel: View {
     var recording: some View {
         VStack(alignment: .leading, spacing: 0) {
             if r.recording { if !r.lines.isEmpty { transcript } } else if !r.recent.isEmpty { choosing }
-            let write = !r.recording && !r.hasNotes && r.askNotes == nil && r.job == nil ? r.notesBy : nil
+            let write = !r.recording && !r.hasNotes && r.askNotes == nil && !r.working ? r.notesBy : nil
             let notes = r.hasNotes && !r.recording || write != nil, pictures = r.pictures > 0
             VStack(spacing: 5) {  // four of them need two lines
                 HStack(spacing: 5) {
@@ -686,6 +686,13 @@ struct Panel: View {
                 }.pickerStyle(.inline)
                 Divider()
                 toggle("Write Notes Automatically", r.autoNotes, "/auto-notes")
+                Picker("Language of Notes", selection: Binding(get: { r.notesLanguage }, set: { l in
+                    Task { await r.send("/notes-language", ["language": l], "Saving…") }
+                })) {
+                    Text("English").tag("English")
+                    Text("Same as the Recording").tag("same")
+                    if !["English", "same"].contains(r.notesLanguage) { Text(r.notesLanguage).tag(r.notesLanguage) }
+                }
                 }
                 calendarMenu
                 Divider()

@@ -71,7 +71,7 @@ struct Event: Identifiable, Equatable {
 
     /// Whether the invitation has a link to a call. The link is never opened.
     static func online(_ texts: [String?]) -> Bool {
-        texts.contains { $0?.range(of: #"(zoom\.us/|meet\.google\.com/|teams\.(microsoft|live)\.com/|webex\.com/|whereby\.com/|facetime\.apple\.com/|meet\.jit\.si/)"#,
+        texts.contains { $0?.range(of: #"(zoom(gov)?\.(us|com)/|meet\.google\.com/|teams\.(microsoft|live)\.com/|teams\.cloud\.microsoft/|webex\.com/|meet\.goto\.com/|gotomeet\.me/|chime\.aws/|app\.slack\.com/huddle/|whereby\.com/|facetime\.apple\.com/|meet\.jit\.si/)"#,
                                    options: [.regularExpression, .caseInsensitive]) != nil }
     }
 

@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 import secrets
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -55,6 +56,8 @@ def _daemon(path, body=None) -> dict:
         return call(path, body)
     except DaemonDown as e:
         return {"ok": False, "error": str(e), "daemon_down": True}
+    except TimeoutError:
+        return {"ok": False, "error": "The recorder did not answer in time. It may still be working on this: see recording_status."}
 
 
 def _meeting(ref):
@@ -117,7 +120,10 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
                                 language: str | None = None) -> dict:
                 """Transcribe an existing audio/video file (any format macOS reads) into a new meeting
                 folder. language: a name or code, or "auto"; default is the user's setting."""
-                return _daemon("/transcribe", {"path": path, "title": title, "summarize": write_notes,
+                file = Path(path).expanduser()
+                if not file.is_absolute():
+                    raise ToolError("Give the whole path of the file, starting with / or ~.")
+                return _daemon("/transcribe", {"path": str(file), "title": title, "summarize": write_notes,
                                                "language": language})
 
     @tool("Recording status", READS)

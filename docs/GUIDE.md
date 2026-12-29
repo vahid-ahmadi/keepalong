@@ -170,8 +170,8 @@ keepalong transcribe talk.m4a --language German
 ```
 
 Or tell your AI: *"Record this call in Spanish"*. Accuracy differs by language: it is best for widely
-spoken ones and weaker for those with little training data. Notes are in English by default; set
-`"notes_language"` to another language, or to `"same"` for the language spoken. English-only (`.en`)
+spoken ones and weaker for those with little training data. Notes are in English by default.
+**Settings > AI > Language of Notes** changes that to the language spoken; for another one, set `"notes_language"` in `config.json`. English-only (`.en`)
 models refuse other languages, because they would invent English text.
 
 ## Meetings and calls

@@ -26,7 +26,10 @@ def _which(name: str, *extra: str) -> str:
 
 def agent_bin(name: str) -> str:
     """Where an agent's command-line program is, or its bare name if this Mac has none."""
-    return _which(name, str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+    home = Path.home()
+    return _which(name, str(home / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", str(home / ".claude/local"),
+                  *(str(home / d) for d in (".volta/bin", ".bun/bin", ".npm-global/bin", "Library/pnpm")),
+                  *(str(p) for p in sorted(home.glob(".nvm/versions/node/*/bin"), key=lambda p: p.stat().st_mtime, reverse=True)))
 
 
 @dataclass

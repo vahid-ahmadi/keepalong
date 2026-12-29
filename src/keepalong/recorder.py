@@ -29,6 +29,7 @@ STALL_S = 4  # a source sends sound all the time, silence too; after this long w
 GAP_S = 3  # sound this far behind the clock means the Mac slept or a device was away
 STEADY_S = 60  # a source that ran this long was fine, so losing it is a new problem
 LOAD_S = 23  # the start waits this long for the speech model: the terminal and an AI give up after 30 s
+STANDSTILL_S = 600  # no sentence was finished for this long after a stop: the speech model hangs
 LOW_DISK = 500_000_000
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
 PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
@@ -408,7 +409,10 @@ class Recording:
     def stop(self):
         self._end_capture()
         self.jobs.put(None)
-        self.worker.join(600)  # let queued utterances finish
+        left = None
+        while self.worker.is_alive() and (waiting := self.jobs.qsize()) != left:  # a long file takes long; only a standstill ends it
+            left = waiting
+            self.worker.join(STANDSTILL_S)
         if self.awake:
             self.awake.terminate()
             self.awake.wait()
@@ -518,8 +522,9 @@ class Recording:
         r = subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", path, str(tmp)],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            self.errors["file"] = f"afconvert failed: {r.stderr.strip()}"
-            self.log(self.errors["file"])
+            tmp.unlink(missing_ok=True)
+            self.errors["file"] = "macOS can't read this file. Choose a sound or video file"
+            self.log(f"afconvert failed: {r.stderr.strip()}")
             return
         start = getattr(self, "file_start", None) or datetime.fromisoformat(storage.read_meta(self.folder)["start"])
         with wave.open(str(tmp), "rb") as w:

@@ -1,12 +1,17 @@
 """What a user can run into: a missing agent, a folder that goes away, a film that fails, an old config.
 Nothing here records: the microphone and the screen are shell scripts, and Whisper is a stub."""
+import asyncio
 import json
 import os
+import threading
 import time
+import wave
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 
-from keepalong import agents, conference, engines, providers, storage
+from keepalong import agents, conference, engines, mcp_server, providers, storage
 from keepalong import config as settings
 from keepalong.config import Config
 from keepalong.daemon import Daemon
@@ -478,7 +483,6 @@ def test_nothing_is_recorded_until_the_user_says_they_ask_everyone(cfg):
 
 
 def test_the_claude_plugin():
-    import asyncio
     import pathlib
     from keepalong import mcp_server
     folder = pathlib.Path(__file__).parent.parent / "plugin"
@@ -497,3 +501,113 @@ def test_the_claude_plugin():
     # The plugin works from the files alone: the directory refuses one that leans on tools it does not declare.
     text = (folder / "skills/keepalong/SKILL.md").read_text() + (folder / "README.md").read_text()
     assert not [n for n in names if n in text] and "mcp" not in text.lower() and "plugin install" not in text
+
+
+# ------------------------------------------------------------------ files, and what goes wrong after a recording
+
+def sound(path, seconds=3):
+    """Loud noise, as a file of the kind macOS reads."""
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.writeframes(os.urandom(32000 * seconds))
+    return str(path)
+
+
+def test_a_long_file_is_written_to_its_end(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.recorder.STANDSTILL_S", 0.3)  # each sentence takes 0.1 s, all of them much longer
+
+    class Slow(Whisper):
+        def identify(self, *a):
+            time.sleep(0.1)
+            self.said += 1
+            return f"Sentence number {self.said} is a new one.", "en", True
+    d = daemon(cfg)
+    d.whisper = Slow()
+    folder = Path(d.transcribe_file(sound(tmp_path / "talk.wav", 12), "Long", False)["path"])
+    wait(lambda: d.jobs.get(folder.name) == "transcribed", 20)
+    lines = (folder / "transcript.txt").read_text().splitlines()
+    assert len(lines) - 2 == d.whisper.said > 10 and lines[-1].startswith("=== Stopped")
+
+
+def test_a_speech_model_that_hangs_does_not_hold_a_stop_for_ever(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.recorder.STANDSTILL_S", 0.2)
+    release = threading.Event()
+
+    class Hangs(Whisper):
+        def identify(self, *a):
+            release.wait(20)
+            return "", "en", True
+    d = daemon(cfg)
+    d.whisper = Hangs()
+    name = d.transcribe_file(sound(tmp_path / "talk.wav"), "Stuck", False)["meeting"]
+    wait(lambda: d.jobs.get(name) == "transcribed", 5)
+    release.set()
+
+
+def test_a_file_that_cannot_be_read_leaves_no_empty_recording(cfg, tmp_path):
+    (tmp_path / "letter.pdf").write_text("not a sound")
+    d = daemon(cfg)
+    r = d.transcribe_file(str(tmp_path / "letter.pdf"), None, False)
+    wait(lambda: d.jobs.get(r["meeting"], "").startswith("failed"))
+    wait(lambda: not Path(r["path"]).exists())
+    assert "can't read this file" in d.status()["job"] and not d.status()["working"]
+    assert not list(settings.SUPPORT.glob(".input-*"))
+
+
+def test_a_file_that_was_cut_short_is_said_and_closed(cfg):
+    now = datetime.now().isoformat(timespec="seconds")
+    new = storage.new_meeting(cfg.meetings, "Interview", source_file="/x/interview.m4a")
+    old = storage.new_meeting(cfg.meetings, "Lecture", source_file="/x/lecture.m4a")
+    done = storage.new_meeting(cfg.meetings, "Done", source_file="/x/done.m4a")
+    storage.update_meta(old, start="2026-01-05T10:00:00")
+    storage.update_meta(done, end=now)
+    d = daemon(cfg)
+    d._recover()
+    assert storage.read_meta(new)["interrupted"] and storage.read_meta(old)["interrupted"] and "interrupted" not in storage.read_meta(done)
+    assert "Transcribe it again" in d.jobs[new.name] and old.name not in d.jobs and new.exists()
+
+
+def test_failed_notes_can_be_tried_again(cfg):
+    f = recording(cfg, "Budget", "[09:00:01] Call: Eight percent less.\n")
+    d = daemon(cfg)
+    d.jobs[f.name] = "writing notes"
+    assert d.status()["working"]
+    d.jobs[f.name] = "notes failed: signed out"
+    s = d.status()
+    assert "signed out" in s["job"] and not s["working"]  # said, but nothing waits for it
+
+
+def test_the_language_of_notes(cfg):
+    d = daemon(cfg)
+    assert d.status()["notes_language"] == "English"
+    assert d.set_notes_language(" Same ")["notes_language"] == settings.load().notes_language == "same"
+    assert d.set_notes_language("French")["ok"] and not d.set_notes_language("  ")["ok"]
+    assert d.cfg.notes_language == "French"
+
+
+def test_an_ai_can_name_a_file_in_the_home_folder(monkeypatch):
+    asked = []
+    monkeypatch.setattr(mcp_server, "call", lambda path, body: asked.append(body["path"]) or {"ok": True})
+    monkeypatch.setenv("HOME", "/Users/someone")
+    asyncio.run(mcp_server.build().call_tool("transcribe_file", {"path": "~/talk.m4a"}))
+    assert asked == ["/Users/someone/talk.m4a"]
+    with pytest.raises(mcp_server.ToolError, match="whole path"):
+        asyncio.run(mcp_server.build().call_tool("transcribe_file", {"path": "talk.m4a"}))
+
+    def slow(path, body=None):
+        raise TimeoutError
+    monkeypatch.setattr(mcp_server, "call", slow)
+    assert "did not answer in time" in mcp_server._daemon("/stop")["error"]
+
+
+def test_an_agent_installed_with_npm_is_found_and_runs(tmp_path, monkeypatch):
+    bin = tmp_path / ".nvm/versions/node/v24.0.0/bin"
+    bin.mkdir(parents=True)
+    script(bin / "node", "echo from node")
+    (bin / "claude").write_text("#!/usr/bin/env node\n")
+    (bin / "claude").chmod(0o755)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(settings, "_which", lambda name, *extra: next((f"{d}/{name}" for d in extra if (Path(d) / name).exists()), name))
+    found = settings.agent_bin("claude")
+    assert found == str(bin / "claude") and providers._run("Claude Code", [found]).stdout == "from node\n"

@@ -41,6 +41,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var missing: String?  // an agent that was clicked but is not on this Mac
     @Published var keepAudio = false
     @Published var autoNotes = false
+    @Published var notesLanguage = "English"  // or "same": the one that was spoken
+    @Published var working = false  // it still writes something, or downloads
     @Published var askNotes: String?  // the AI that could write notes, until someone says whether it may
     @Published var screenOn = false
     @Published var screenCount = 0
@@ -159,6 +161,8 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         askModel = s?["ask_model"] as? Bool ?? false
         keepAudio = s?["keep_audio"] as? Bool ?? false
         autoNotes = s?["auto_notes"] as? Bool ?? false
+        notesLanguage = s?["notes_language"] as? String ?? "English"
+        working = s?["working"] as? Bool ?? false
         askNotes = s?["ask_notes"] as? String
         notesBy = s?["notes_by"] as? String
         let screen = s?["screen"] as? [String: Any]

@@ -84,8 +84,10 @@ def available(cfg: Config) -> bool:
 
 
 def _run(who: str, cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    # Installed with npm, it needs the node next to it, and launchd does not know that folder.
+    env = {**os.environ, "PATH": f"{os.environ.get('PATH', '/usr/bin:/bin')}:{Path(cmd[0]).parent}"}
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, **kw)
+        return subprocess.run(cmd, capture_output=True, text=True, env=env, **kw)
     except FileNotFoundError:
         raise NoProvider(f"{who} is not installed for the terminal on this Mac. Install it, or choose another AI in "
                          "Settings > Answers From.") from None
