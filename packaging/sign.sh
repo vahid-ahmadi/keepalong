@@ -55,6 +55,7 @@ while IFS= read -r F; do
     # Python loads its libraries itself. Signed only for this Mac they have no common owner, which macOS would refuse.
     "$RT"/python/bin/*) codesign "${FLAGS[@]}" --identifier local.keepalong.python --entitlements "$HERE/entitlements/python.plist" "$F" ;;
     "$RT"/bin/capture) codesign "${FLAGS[@]}" --identifier local.keepalong.capture --entitlements "$HERE/entitlements/capture.plist" "$F" ;;
+    "$RT"/bin/tiny) codesign "${FLAGS[@]}" --identifier local.keepalong.tiny --entitlements "$HERE/entitlements/tiny.plist" "$F" ;;
     "$RT"/bin/*) codesign "${FLAGS[@]}" --identifier "local.keepalong.$(basename "$F")" "$F" ;;
     ?*) LIBS+=("$F") ;;
   esac

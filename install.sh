@@ -119,11 +119,24 @@ if [ "$APPLE" = 1 ]; then
   fi
 fi
 
+TINY=()
+if [ "$(uname -m)" = arm64 ]; then
+  TINY=(--tiny-bin "$HOME_DIR/bin/tiny")
+  RIGHTS="$REPO/packaging/entitlements/tiny.plist"
+  TINY_SUM="$(cat "$REPO/capture/tiny.swift" "$RIGHTS" | shasum -a 256 | cut -d' ' -f1)"
+  if [ ! -x "$HOME_DIR/bin/tiny" ] || [ "$(cat "$HOME_DIR/bin/tiny.sha256" 2>/dev/null)" != "$TINY_SUM" ]; then
+    say "Building the tinyasr helper"
+    swiftc -O -target arm64-apple-macos14.4 -o "$HOME_DIR/bin/tiny" "$REPO/capture/tiny.swift"
+    codesign -s - -f --identifier local.keepalong.tiny --entitlements "$RIGHTS" "$HOME_DIR/bin/tiny" 2>/dev/null
+    echo "$TINY_SUM" > "$HOME_DIR/bin/tiny.sha256"
+  fi
+fi
+
 say "Installing the keepalong CLI"
 uv tool install --force --quiet $EDITABLE "$REPO"
 BIN="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
 "$BIN/keepalong" init --fresh ${INIT[@]+"${INIT[@]}"} --capture-bin "$HOME_DIR/bin/capture" \
-  --screen-bin "$HOME_DIR/bin/screen" --speech-bin "$HOME_DIR/bin/speech"
+  --screen-bin "$HOME_DIR/bin/screen" --speech-bin "$HOME_DIR/bin/speech" ${TINY[@]+"${TINY[@]}"}
 
 if [ "$SERVICE" = 1 ]; then
   not_recording  # one may have been started meanwhile

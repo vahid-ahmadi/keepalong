@@ -47,6 +47,13 @@ def sentence_key(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch == " " or unicodedata.category(ch)[0] in "LNM").strip()
 
 
+def letters(text: str) -> int:
+    """How much a text says. Nothing, if it is what a model writes in silence."""
+    key = sentence_key(text)
+    n = 0 if key in GHOSTS or NOISE.match(text) else len(key.replace(" ", ""))
+    return n * 3 if any(ch >= "\u2e80" for ch in key) else n  # a Chinese, Japanese or Korean character says about as much as 3 letters
+
+
 # ---------------------------------------------------------------- VAD
 
 class Segmenter:
@@ -239,12 +246,8 @@ class Whisper:
         detected = CODES.get(str(r.get("detected_language", "")).lower())
         if not tracker or not detected:
             return text, detected, False
-        key = sentence_key(text)
-        letters = 0 if key in GHOSTS or NOISE.match(text) else len(key.replace(" ", ""))
-        if any(ch >= "\u2e80" for ch in key):  # Chinese, Japanese, Korean: a character says about as much as 3 letters
-            letters *= 3
         probabilities = r.get("language_probabilities") or {detected: float(r.get("detected_language_probability") or 0)}
-        use, clear = tracker.resolve(probabilities, letters, len(pcm) / 2 / RATE)
+        use, clear = tracker.resolve(probabilities, letters(text), len(pcm) / 2 / RATE)
         if use and use != detected:
             text = self._infer(pcm, use)["text"].strip()
         return text, use or detected, clear

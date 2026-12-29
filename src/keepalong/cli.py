@@ -115,7 +115,8 @@ def _language_ok(cfg) -> bool:
 def doctor():
     cfg = load()
     checks = [
-        *([("speech model", Path(cfg.speech_bin).exists(), f"built into macOS ({cfg.speech_bin})")] if cfg.engine == engines.APPLE else [
+        *([("speech model", Path(cfg.speech_bin).exists(), f"built into macOS ({cfg.speech_bin})")] if cfg.engine == engines.APPLE else
+          [("speech model", Path(cfg.tiny_bin).exists(), f"tinyasr ({cfg.tiny_bin})")] if cfg.engine == engines.TINY else [
             ("whisper-server", Path(cfg.whisper_server).exists(), cfg.whisper_server),
             ("model", Path(cfg.model).exists(), cfg.model)]),
         ("language", _language_ok(cfg), f"{languages.name(cfg.language)} ({cfg.language})"),
@@ -267,6 +268,7 @@ def main(argv=None):
     s.add_argument("--meetings-dir")
     s.add_argument("--capture-bin")
     s.add_argument("--speech-bin")
+    s.add_argument("--tiny-bin")
     s.add_argument("--whisper-server")
     s.add_argument("--fresh", action="store_true", help="first install: use the speech model built into macOS if there is one")
     s.add_argument("--screen-bin")
@@ -286,8 +288,8 @@ def main(argv=None):
     s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("folder", help="show or change where new recordings are saved")
     s.add_argument("path", nargs="?")
-    s = sub.add_parser("model", help="speech model: apple (built into macOS 26), small (190 MB) or large (574 MB)")
-    s.add_argument("name", nargs="?", choices=["apple", "small", "large"])
+    s = sub.add_parser("model", help="speech model: apple (built into macOS 26), small (190 MB), large (574 MB) or tinyasr (about 40 MB)")
+    s.add_argument("name", nargs="?", choices=["apple", "small", "large", "tinyasr"])
     s = sub.add_parser("video", help="also film the screen, from the next recording: on | off (default off)")
     s.add_argument("action", choices=["on", "off"])
     s = sub.add_parser("agent", help="who answers your questions: claude | codex | auto")
@@ -436,6 +438,8 @@ def main(argv=None):
     elif a.cmd == "init":
         if a.speech_bin:
             cfg.speech_bin = a.speech_bin
+        if a.tiny_bin:
+            cfg.tiny_bin = a.tiny_bin
         if a.whisper_server:
             cfg.whisper_server = a.whisper_server
         if a.model:

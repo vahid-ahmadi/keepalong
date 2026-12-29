@@ -30,13 +30,14 @@ bash "$APP/Contents/Resources/setup.sh"
 echo "ok  set up"
 
 # Every helper loads on this macOS. A library or function that is missing ends a program with a signal (128 or more).
-for H in capture screen speech whisper-server; do
+for H in capture screen speech tiny whisper-server; do
   CODE=0
   "$A/bin/$H" --help > "$HOME/$H.log" 2>&1 & P=$!
   for _ in $(seq 20); do kill -0 $P 2>/dev/null || break; sleep 0.25; done
   if kill $P 2>/dev/null; then wait $P || true; else wait $P || CODE=$?; fi
   if [ "$CODE" -ge 128 ] || grep -q "dyld" "$HOME/$H.log"; then cat "$HOME/$H.log"; echo "$H does not run on macOS $MAC"; exit 1; fi
 done
+codesign -d --entitlements - --xml "$A/bin/tiny" 2>/dev/null | grep -q allow-jit || { echo "tiny may not compile code, so it would be too slow"; exit 1; }
 echo "ok  helpers load"
 
 say -o "$HOME/talk.wav" --data-format=LEI16@16000 "The central bank raised interest rates again. Households are saving more than last year."

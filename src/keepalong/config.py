@@ -33,7 +33,7 @@ def agent_bin(name: str) -> str:
 class Config:
     meetings_dir: str = str(Path.home() / "Meetings")
     asks_first: bool = False  # the user said they ask everyone before they record; until then nothing is recorded
-    engine: str = "whisper"  # "apple": the speech models built into macOS 26; "whisper": the model below
+    engine: str = "whisper"  # "apple": the speech models built into macOS 26; "tinyasr": small extra models; "whisper": the model below
     model: str = str(Path.home() / ".cache/whisper-models/ggml-large-v3-turbo-q5_0.bin")
     speech_chosen: bool = False  # someone picked the speech model; until then the window offers the larger one, once
     language: str = "auto"  # or a code/name: "fa", "French"; English-only (.en) models need "en"
@@ -47,6 +47,7 @@ class Config:
     whisper_server: str = _which("whisper-server", "/opt/homebrew/bin", "/usr/local/bin")
     capture_bin: str = str(SUPPORT / "bin/capture")
     speech_bin: str = str(SUPPORT / "bin/speech")
+    tiny_bin: str = str(SUPPORT / "bin/tiny")
     claude_bin: str = agent_bin("claude")
     codex_bin: str = agent_bin("codex")
     agent: str = "auto"  # who answers questions: "claude", "codex", or "auto" (the notes provider)

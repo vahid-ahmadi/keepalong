@@ -670,6 +670,7 @@ struct Panel: View {
                     if r.appleSpeech { Text("Built into macOS (33 languages)").tag("apple") }
                     Text("Whisper Small, 190 MB (100 languages)").tag("small")
                     Text("Whisper Large, 574 MB (100 languages, best accuracy)").tag("large")
+                    if r.tinySpeech { Text("tinyasr, about 40 MB (70 languages)").tag("tinyasr") }
                     if r.speechModel == "none" { Text("None yet").tag("none") }
                     if r.speechModel == "other" { Text("Your own Whisper model").tag("other") }
                 }.disabled(r.recording || r.busy != nil)

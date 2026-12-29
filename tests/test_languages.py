@@ -1,6 +1,8 @@
 """Languages: names and codes, steady detection, model guard, cleanup in many scripts. All text is invented."""
+import gzip
 import hashlib
 import sys
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -281,3 +283,95 @@ def test_a_model_download_is_whole_or_not_at_all(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         engines.fetch("small")
     assert [p.name for p in (tmp_path / "models").iterdir()] == ["source"]  # no half file is left
+
+
+# ------------------------------------------------------------------ tinyasr
+
+def tiny(tmp_path, monkeypatch, heard, **config):
+    """tinyasr's engine with a helper that hears `heard`, and writes "<language> of <asked>"."""
+    monkeypatch.setattr(engines, "tiny_fetch", lambda codes, progress=None: None)
+    helper = tmp_path / "tiny"
+    helper.write_text(f"#!{sys.executable}\nimport json, sys\nfor line in sys.stdin.buffer:\n    ask = json.loads(line)\n"
+                      f"    sys.stdin.buffer.read(ask['bytes'])\n    p = {heard!r} if len(ask['languages']) > 1 and 'use' not in ask else {{}}\n"
+                      "    use = ask.get('use') or max(ask['languages'], key=lambda c: p.get(c, 0))\n"
+                      "    text = ' '.join([use, 'of', *ask['languages'], ask['names'], 'and a few more words'])\n"
+                      "    print(json.dumps({'language': use, 'text': text, 'probabilities': p}), flush=True)\n")
+    helper.chmod(0o755)
+    return engines.Tiny(Config(engine="tinyasr", tiny_bin=str(helper), **config))
+
+
+def test_tinyasr_writes_the_language_it_hears(tmp_path, monkeypatch):
+    a = tiny(tmp_path, monkeypatch, {"sr": 0.97, "en": 0.03}, detect_among=["en", "sr"])
+    a.hint = "Ada"
+    try:
+        t = languages.Tracker()
+        assert a.identify(b"\0" * 96000, "auto", t) == ("sr of en sr Ada and a few more words", "sr", True)
+        assert t.current == "sr"
+        assert a.transcribe(b"\0" * 320, "en").startswith("en of en")  # a chosen language is not second-guessed
+    finally:
+        a.stop()
+
+
+def test_tinyasr_writes_an_unsure_sentence_in_the_language_of_the_recording(tmp_path, monkeypatch):
+    a = tiny(tmp_path, monkeypatch, {"sr": 0.55, "en": 0.45}, detect_among=["en", "sr"])
+    try:
+        t = languages.Tracker()
+        t.current, t.sure, t.evidence = "en", True, {"en": 1.0}
+        assert a.identify(b"\0" * 32000, "auto", t)[:2] == ("en of en sr  and a few more words", "en")
+    finally:
+        a.stop()
+    b = tiny(tmp_path, monkeypatch, {}, detect_among=["en", "sr"])
+    try:
+        assert b.identify(b"\0" * 32000, "auto", languages.Tracker()) == ("", None, False)  # nobody spoke
+    finally:
+        b.stop()
+
+
+def test_tinyasr_languages(tmp_path, monkeypatch):
+    assert set(engines.TINY_LANGUAGES) <= set(languages.LANGUAGES)
+    assert len(engines.TINY_LANGUAGES) == sum(len(codes.split()) for codes, *_ in engines.TINY_MODELS.values())  # none twice
+    monkeypatch.setattr(languages, "of_this_mac", lambda: ["cy", "sr"])
+    assert tiny(tmp_path, monkeypatch, {}).spoken() == ["sr", "en"]  # Welsh is not one of them
+    with pytest.raises(ValueError, match="Whisper"):
+        engines.check(Config(engine="tinyasr"), "cy")
+    engines.check(Config(engine="tinyasr"), "auto")
+
+
+def test_tinyasr_downloads_only_what_a_language_needs(tmp_path, monkeypatch):
+    def made(path, data):
+        (tmp_path / "web" / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "web" / path).write_bytes(data)
+        return path, len(data), hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    monkeypatch.setattr(engines, "TINY_SOURCE", (tmp_path / "web").as_uri() + "/")
+    monkeypatch.setattr(engines, "TINY_FOLDER", tmp_path / "models")
+    monkeypatch.setattr(engines, "TINY_PARTS", {"tinyasr.wasm": made("tinyasr.wasm", b"program")})
+    _, size, digest = made("models/hu-fi-et.tzf.gz", gzip.compress(b"model"))
+    monkeypatch.setitem(engines.TINY_MODELS, "hu-fi-et", ("hu fi et", size, digest))
+    seen = []
+    engines.tiny_fetch(["fi", "hu"], seen.append)  # one file for both
+    assert {p.name: p.read_bytes() for p in (tmp_path / "models").iterdir()} == {"tinyasr.wasm": b"program", "hu-fi-et.tzf": b"model"}
+    assert seen == sorted(seen) and seen[-1] == 99 and not engines.tiny_missing(["fi"])
+    (tmp_path / "models/hu-fi-et.tzf").unlink()
+    made("models/hu-fi-et.tzf.gz", gzip.compress(b"other"))  # changed at the source
+    with pytest.raises(OSError):
+        engines.tiny_fetch(["fi"])
+    assert [p.name for p in (tmp_path / "models").iterdir()] == ["tinyasr.wasm"]
+
+
+def test_choosing_tinyasr_downloads_first_and_keeps_only_languages_it_knows(tmp_path, monkeypatch):
+    monkeypatch.setattr(Daemon, "_prepare", lambda self: None)
+    helper = tmp_path / "tiny"
+    d = Daemon(Config(engine="apple", meetings_dir=str(tmp_path / "m"), tiny_bin=str(helper), detect_among=["cy", "sr"], summary={"provider": "none"}))
+    assert "newest version" in d.set_model("tinyasr")["error"]
+    helper.write_text("")
+    asked = []
+    monkeypatch.setattr(engines, "tiny_missing", lambda codes: {"sr": 1})
+    monkeypatch.setattr(engines, "tiny_fetch", lambda codes, progress: asked.append(codes))
+    assert d.set_model("tinyasr")["downloading"]
+    for _ in range(100):
+        if d.cfg.engine == "tinyasr" and "Speech model" not in d.jobs:
+            break
+        time.sleep(0.02)
+    assert asked == [["sr"]] and d.cfg.detect_among == ["sr"] and isinstance(d.whisper, engines.Tiny)
+    assert engines.name(d.cfg) == "tinyasr" and not d._ask_model()
+

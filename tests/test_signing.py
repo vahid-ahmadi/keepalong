@@ -46,6 +46,7 @@ def app(tmp_path):
     make(WIDGET + "/Contents/MacOS/KeepalongWidget")
     make(CAPTURE, "-Wl,-sectcreate,__TEXT,__info_plist," + str(ROOT / "capture/Info.plist"))
     make("Contents/Resources/runtime/bin/screen")
+    make("Contents/Resources/runtime/bin/tiny")
     make(PYTHON)
     (app / PYTHON).with_name("python3").symlink_to("python3.12")
     make("Contents/Resources/runtime/python/lib/one.so", "-dynamiclib", "-arch", "arm64", "-arch", "x86_64", source=library)
@@ -81,7 +82,7 @@ def test_nothing_is_signed_unless_asked(app):
 @on_a_mac
 def test_every_program_and_library_is_found_once(app):
     found = run(PACKAGING / "sign.sh", "--list", app).stdout.splitlines()
-    assert sorted(Path(f).name for f in found) == ["Keepalong", "KeepalongWidget", "capture", "one.so", "python3.12", "screen"]
+    assert sorted(Path(f).name for f in found) == ["Keepalong", "KeepalongWidget", "capture", "one.so", "python3.12", "screen", "tiny"]
 
 
 @on_a_mac
@@ -94,6 +95,8 @@ def test_strict_signing_without_a_certificate(app):
     assert "Identifier=local.keepalong.capture\n" in capture and AUDIO in capture and "library-validation" not in capture
     assert "Identifier=local.keepalong.python\n" in python and AUDIO in python and "library-validation" in python
     assert "Identifier=local.keepalong.screen\n" in screen and "com.apple.security" not in screen
+    tiny = signature(app / CAPTURE.replace("capture", "tiny"))  # tinyasr's WebAssembly is far too slow without it
+    assert "Identifier=local.keepalong.tiny\n" in tiny and "allow-jit" in tiny and AUDIO not in tiny
     assert "app-sandbox" in signature(app / WIDGET) and "calendars" in signature(app)
     assert run("codesign", "--verify", "--deep", "--strict", app).returncode == 0
     # Without a team, the same words as before: nobody's helpers are replaced.
@@ -105,7 +108,7 @@ def test_the_check_finds_what_is_wrong(app):
     check = lambda **env: run(PACKAGING / "signed.sh", app, **env)
     run(PACKAGING / "sign.sh", app, KEEPALONG_HARDENED="1")
     good = check(KEEPALONG_HARDENED="1")
-    assert good.returncode == 0 and "6 programs and libraries" in good.stdout, good.stdout + good.stderr
+    assert good.returncode == 0 and "7 programs and libraries" in good.stdout, good.stdout + good.stderr
     assert "not signed with a Developer ID" in check(KEEPALONG_REQUIRE_NOTARY="1").stdout
     # A capture without its right records silence.
     run("codesign", "-s", "-", "-f", "--options", "runtime", app / CAPTURE)
@@ -124,7 +127,7 @@ def test_a_certificate_signs_from_the_inside_out(app, fake):
         r = run(PACKAGING / "sign.sh", app, KEEPALONG_SIGN="A", PATH=fake.path)
         assert r.returncode == 0, r.stderr
         assert (app / (CAPTURE + ".source")).read_text() == "abc123 TEAM123456\n"
-    signed = [c for c in calls() if not c.startswith("-dvv")][:6]
+    signed = [c for c in calls() if not c.startswith("-dvv")][:7]
     assert all(c.startswith("-s A -f --options runtime --timestamp ") and "--deep" not in c for c in signed)
     assert signed[-2].endswith("KeepalongWidget.appex") and signed[-1].endswith("Keepalong.app")
     assert any(c.endswith("one.so") for c in signed[:-2])
