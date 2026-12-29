@@ -7,6 +7,7 @@ import threading
 import time
 import wave
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from keepalong import config as settings
 from keepalong.config import Config
 from keepalong.daemon import Daemon
 from keepalong.recorder import ConferenceRouter, MeetingRouter, Recording
+from keepalong.transcribe import Cleaner, same_words, sentence_key
 
 WORDS = ["Rents rose in the north.", "The budget has eight lines.", "Trains run late on Monday.",
          "Nobody answered the survey.", "Paint the fence green first.", "Whales sing below the ice."]
@@ -611,3 +613,104 @@ def test_an_agent_installed_with_npm_is_found_and_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "_which", lambda name, *extra: next((f"{d}/{name}" for d in extra if (Path(d) / name).exists()), name))
     found = settings.agent_bin("claude")
     assert found == str(bin / "claude") and providers._run("Claude Code", [found]).stdout == "from node\n"
+
+
+@pytest.mark.parametrize("a, b", [("The rate is now 3.5 percent.", "The rate is now 35 percent."), ("It fell by -2 points today.", "It fell by 2 points today."),
+                                  ("We meet at 10:30 in the hall.", "We meet at 1030 in the hall.")])
+def test_another_number_is_another_sentence(a, b):
+    c = Cleaner()
+    now = datetime.now()
+    assert c.sentences(a, "Call", now) == [a] and c.sentences(b, "Call", now) == [b] and c.sentences(b, "Call", now) == []
+    assert not same_words(sentence_key(a), sentence_key(b)) and sentence_key("1,000 people") == sentence_key("1000 people")
+
+
+def test_speech_that_cannot_be_written_down_is_said(cfg, tmp_path):
+    class Fails(Whisper):
+        def identify(self, *a):
+            raise RuntimeError("the speech helper stopped")
+    d = daemon(cfg)
+    d.whisper = Fails()
+    r = d.transcribe_file(sound(tmp_path / "talk.wav"), "Talk", False)
+    wait(lambda: d.jobs.get(r["meeting"], "").startswith("failed"))
+    assert "sentences" in d.jobs[r["meeting"]]
+    f = recording(cfg, "Call", "")
+    rec = Recording(cfg, d.whisper, MeetingRouter(f), ["mic"], log=lambda m: None)
+    for n in range(3):
+        assert "keeps failing" not in (rec.status()["error"] or "")
+        rec._write_down(datetime.now(), "Mic", bytes(32000))
+    assert "keeps failing" in rec.status()["error"]
+    rec.whisper = Whisper()
+    rec._write_down(datetime.now(), "Mic", bytes(32000))
+    assert "keeps failing" not in (rec.status()["error"] or "") and rec.missed == 3
+
+
+def test_a_speech_helper_that_hangs_is_ended(tmp_path, monkeypatch):
+    hangs = Config(engine="apple", speech_bin=script(tmp_path / "speech", '[ "$1" = get ] || exec sleep 60\n'))
+    monkeypatch.setattr(engines, "ANSWER_S", 0.5)
+    apple = engines.Apple(hangs)
+    with pytest.raises(RuntimeError, match="stopped"):
+        apple.identify(bytes(640_000), "en")  # more than a pipe holds, so the question itself waits too
+    monkeypatch.setattr(engines, "ANSWER_S", 60)
+    asking = threading.Thread(target=lambda: pytest.raises(RuntimeError, apple.identify, bytes(3200), "en"))
+    asking.start()
+    wait(lambda: apple.proc)
+    began = time.monotonic()
+    apple.stop()
+    asking.join(5)
+    assert time.monotonic() - began < 9 and not asking.is_alive() and apple.proc is None
+
+
+def test_no_notes_about_silence(cfg, tmp_path, monkeypatch):
+    cfg.summary, cfg.auto_summarize = {"provider": "ollama"}, True
+    asked = []
+    monkeypatch.setattr(providers, "complete", lambda *a, **k: asked.append(a) or "## Summary\nNothing.")
+
+    class Silent(Whisper):
+        def identify(self, *a):
+            return "", "en", True
+    d = daemon(cfg)
+    d.whisper = Silent()
+    r = d.transcribe_file(sound(tmp_path / "talk.wav"), "Talk")
+    wait(lambda: d.jobs.get(r["meeting"]) == "transcribed")
+    assert "Nobody said a word" in d.generate_notes(r["meeting"])["error"] and not asked
+
+
+def test_a_voice_question_does_not_leave_the_microphone_on(cfg, tmp_path):
+    cfg.capture_bin = script(tmp_path / "capture", "exec sleep 60\n")
+    began = time.monotonic()
+    assert daemon(cfg).listen(-24) == {"ok": True, "text": ""}  # it gives up 25 s after that
+    assert time.monotonic() - began < 5
+
+
+def test_a_mistake_in_the_settings_keeps_the_last_good_ones(cfg, tmp_path, monkeypatch, capsys):
+    s = tmp_path / "s"
+    for name, file in (("BROKEN", "config.broken.json"), ("LAST", "config.last.json")):
+        monkeypatch.setattr(settings, name, s / file)
+    cfg.words = ["Keepalong"]
+    cfg.save()
+    settings.CONFIG_FILE.write_text(settings.CONFIG_FILE.read_text().replace("\n}", ",\n}"))
+    assert settings.load().words == ["Keepalong"] and "mistake" in capsys.readouterr().err
+    assert (s / "config.broken.json").exists() and settings.load().words == ["Keepalong"] and not capsys.readouterr().err
+    settings.CONFIG_FILE.write_text("[]")
+    settings.LAST.unlink()
+    assert settings.load().words == []  # the first ones, rather than no recorder
+
+
+def test_what_an_ai_service_says_is_passed_on():
+    class Page(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(b'{"error": {"message": "Your credit balance is too low."}}')
+
+        def log_message(self, *a):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    with pytest.raises(RuntimeError, match="credit balance is too low"):
+        providers._post(url, {}, {}, 5)
+    server.server_close()
+    with pytest.raises(RuntimeError, match="Open Ollama"):
+        providers._post(url, {}, {}, 5)

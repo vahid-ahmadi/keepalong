@@ -30,6 +30,7 @@ GAP_S = 3  # sound this far behind the clock means the Mac slept or a device was
 STEADY_S = 60  # a source that ran this long was fine, so losing it is a new problem
 LOAD_S = 23  # the start waits this long for the speech model: the terminal and an AI give up after 30 s
 STANDSTILL_S = 600  # no sentence was finished for this long after a stop: the speech model hangs
+FAILING = "The speech model keeps failing, so new words are not written down. Stop, and start the recording again"
 LOW_DISK = 500_000_000
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
 PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
@@ -265,6 +266,7 @@ class Recording:
         self.errors: dict[str, str] = {}
         self.error: str | None = None  # the files can't be written
         self.audio_lost = False
+        self.missed = self.missed_in_a_row = 0  # utterances the speech model failed to write down
         self.threads: list[threading.Thread] = []
         self.write_lock = threading.Lock()
         self.stopping = False
@@ -792,9 +794,12 @@ class Recording:
                 text, used, clear = self.whisper.identify(pcm, self.language, self.tracker)
             except Exception as again:  # keep recording even if one chunk fails
                 self.log(f"{len(pcm) / 2 / RATE:.0f} s of speech could not be written down: {again}")
+                self.missed += 1
+                self.missed_in_a_row += 1
                 if file:
                     self._spool("failed", file)
                 return
+        self.missed_in_a_row = 0
         if self.spool and self.tracker.current != self.spool.known.get("heard"):
             self._spool("know", self.tracker.current)
         kept = self.cleaner.sentences(text, label, when)
@@ -937,7 +942,7 @@ class Recording:
         return {
             **self.router.info(self.cfg.meetings),
             "started": self.started.isoformat(timespec="seconds"),
-            "error": self.error or self._model_error() or self._low_disk(),
+            "error": self.error or self._model_error() or (FAILING if self.missed_in_a_row >= 3 else None) or self._low_disk(),
             "quiet_minutes": self._quiet(),
             "sources": {s: self._source_state(s) for s in self.sources},
             "screen": {"on": bool(self.screen and self.screen.poll() is None), "count": self.screen_count,

@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -167,5 +168,19 @@ def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
     # A model on this Mac is reached directly; the cloud goes through the proxy, if there is one.
     local = urlsplit(url).hostname in ("localhost", "127.0.0.1", "0.0.0.0", "::1")
     opener = urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if local else []))
-    with opener.open(req, timeout=timeout) as r:
-        return json.loads(r.read())
+    where = urlsplit(url).hostname
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:  # its page says why: no credit left, a model it does not have
+        try:
+            said = json.loads(e.read())["error"]
+            said = said["message"] if isinstance(said, dict) else said
+        except (OSError, ValueError, KeyError, TypeError):
+            said = e.reason
+        raise RuntimeError(f"{where} refused ({e.code}): {str(said)[:300]}") from None
+    except TimeoutError:
+        raise RuntimeError(f"{where} took too long to answer. Try again.") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError("The AI model on this Mac does not answer. Open Ollama, or the program it runs in, and try again."
+                           if local else f"{where} can't be reached ({e.reason}). Check the internet connection.") from None

@@ -21,6 +21,7 @@ from .transcribe import GHOSTS, NOISE, RATE, Whisper, sentence_key
 APPLE = "apple"
 # Apple's list on macOS 26. The helper has the last word.
 APPLE_LANGUAGES = set("ar ca cs da de el en es fi fr he hi hr hu id it ja ko ms nl no pl pt ro ru sk sv th tr uk vi yue zh".split())
+ANSWER_S = 120  # for one utterance, which is 20 s at most
 GET_S, AGAIN_S = 600, 60  # how long macOS may take for a language, and when one that failed at launch is tried again
 AT_ONCE = 4  # macOS keeps five languages for an app; each one also costs a little time per sentence
 FOLDER = Path.home() / ".cache/whisper-models"
@@ -168,7 +169,12 @@ class Apple:
             raise RuntimeError("macOS is still fetching the speech model for your language. Try again in a few minutes")
 
     def stop(self) -> None:
-        with self.lock:
+        busy = self.proc
+        if not self.lock.acquire(timeout=5):  # it does not answer, and whoever asked it has the lock
+            if busy:
+                busy.kill()
+            self.lock.acquire()
+        try:
             proc, self.proc = self.proc, None
             if proc and proc.poll() is None:
                 proc.stdin.close()
@@ -177,6 +183,8 @@ class Apple:
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+        finally:
+            self.lock.release()
 
     def _infer(self, pcm: bytes, codes: list[str]) -> list[dict]:
         if not self.fetched & set(codes):  # one that is still on its way must not hold up the others
@@ -185,12 +193,16 @@ class Apple:
             if not self.proc or self.proc.poll() is not None:
                 self.proc = subprocess.Popen([self.cfg.speech_bin, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=self.log or subprocess.DEVNULL)
+            late = threading.Timer(ANSWER_S, self.proc.kill)  # one that hangs would hold up the recording, and its stop
+            late.start()
             try:
                 self.proc.stdin.write(json.dumps({"languages": codes, "bytes": len(pcm)}).encode() + b"\n" + pcm)
                 self.proc.stdin.flush()
                 line = self.proc.stdout.readline()
             except BrokenPipeError:
                 line = b""
+            finally:
+                late.cancel()
             if not line:
                 self.proc.kill()
                 self.proc.wait()

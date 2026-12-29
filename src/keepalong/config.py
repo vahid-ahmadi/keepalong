@@ -4,12 +4,15 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 APP = "keepalong"
 SUPPORT = Path(os.environ.get("KEEPALONG_HOME", Path.home() / "Library/Application Support" / APP))
 CONFIG_FILE = SUPPORT / "config.json"
+BROKEN, LAST = SUPPORT / "config.broken.json", SUPPORT / "config.last.json"  # one with a mistake in it, and the last one saved here
 LOG_DIR = Path.home() / "Library/Logs" / APP
 
 
@@ -111,12 +114,37 @@ class Config:
         tmp = CONFIG_FILE.with_name(f".{CONFIG_FILE.name}.tmp")  # never a half-written file: the recorder could not start
         tmp.write_text(json.dumps(asdict(self), indent=2) + "\n")
         tmp.replace(CONFIG_FILE)
+        with suppress(OSError):
+            shutil.copyfile(CONFIG_FILE, LAST)
+
+
+def _read(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError("it is not a list of settings")
+    return data
+
+
+def _saved() -> dict:
+    """config.json. Edited by hand it can have a mistake: then it is put aside, and the last one saved here is used."""
+    try:
+        return _read(CONFIG_FILE)
+    except ValueError as e:
+        print(f"{CONFIG_FILE} has a mistake in it ({e}). It is now {BROKEN.name}, and your last settings are used.", file=sys.stderr)
+        CONFIG_FILE.replace(BROKEN)
+        BROKEN.touch()
+    try:
+        data = _read(LAST)
+        shutil.copyfile(LAST, CONFIG_FILE)
+        return data
+    except (OSError, ValueError):
+        return {}
 
 
 def load() -> Config:
     cfg = Config()
     if CONFIG_FILE.exists():
-        data = json.loads(CONFIG_FILE.read_text())
+        data = _saved()
         if "summary_model" in data and "summary" not in data:  # v0.1 config
             cfg.summary["model"] = data.pop("summary_model")
         for k, v in data.items():

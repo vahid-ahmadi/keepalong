@@ -26,7 +26,7 @@ from pathlib import Path
 from socketserver import TCPServer
 
 from . import agents, conference, engines, languages, notes, providers, storage, todo
-from .config import LOG_DIR, SUPPORT, Config, load
+from .config import BROKEN, CONFIG_FILE, LOG_DIR, SUPPORT, Config, load
 from .recorder import CalledOff, ConferenceRouter, MeetingRouter, Recording, Spool, shrink
 from .transcribe import RATE, Segmenter
 
@@ -37,6 +37,7 @@ NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
 LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
 SAVED_AUDIO = "Saved audio of "  # and one it does not show
 NO_MODEL = "transcription failed, because the speech model did not start. The sound is kept for a week, and Keepalong tries again every hour"
+MISSED = "transcription failed for {} sentences"
 LOST = "transcription failed, because the speech model did not start. Nothing was written down"
 KEEP_DAYS = 7  # sound that could not be written down is deleted after this long
 
@@ -620,6 +621,8 @@ class Daemon:
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
             return {"ok": False, "error": str(e)}
         spoken, heard = None, 0
+        late = threading.Timer(wait + 25, proc.kill)  # a microphone that sends nothing must not stay on
+        late.start()
         try:
             while spoken is None and (seg.cur or heard < wait * RATE * 2):
                 data = proc.stdout.read(3200)
@@ -628,6 +631,7 @@ class Daemon:
                 heard += len(data)
                 spoken = next((pcm for _, pcm in seg.feed(data)), None)
         finally:
+            late.cancel()
             proc.terminate()
             proc.wait()
         try:
@@ -767,7 +771,7 @@ class Daemon:
                 if rec.unwritten:
                     self.kept[rec.spool.folder] = name
                 # Whatever happened, it is no longer being finished.
-                self.jobs[name] = NO_MODEL if rec.unwritten else LOST if rec.lost else "transcribed"
+                self.jobs[name] = NO_MODEL if rec.unwritten else LOST if rec.lost else MISSED.format(rec.missed) if rec.missed else "transcribed"
                 with self.lock:
                     if not self.rec and not any(v.startswith(("transcribing", "finishing")) for v in self.jobs.values()):
                         self.whisper.stop()
@@ -807,6 +811,8 @@ class Daemon:
         folder = storage.find(self.cfg.meetings, ref)
         if not folder:
             return {"ok": False, "error": f"No meeting or talk matches {ref!r}."}
+        if not agents.spoken(folder):  # an AI would make something up
+            return {"ok": False, "error": "Nobody said a word in this recording, so there is nothing to write notes about."}
         conf_root = next((p for p in [folder, *folder.parents] if (p / "conference.json").exists()), None)
 
         def run():
@@ -971,14 +977,14 @@ class Daemon:
                 with self.lock:
                     if not self.rec:
                         self.whisper.stop()
-                if rec.errors:
-                    raise RuntimeError("; ".join(rec.errors.values()))
+                if rec.errors or rec.missed:
+                    raise RuntimeError("; ".join(rec.errors.values()) or MISSED.format(rec.missed))
                 self.jobs[key] = "transcribed"
                 if isinstance(router, ConferenceRouter):
                     with self.work_lock:
                         router.conf.reopen([e for e in silent if router.conf.has_words(e)])
                     self.conference_work(router.conf, force=True, notes_on=do_summary)
-                elif do_summary:
+                elif do_summary and agents.spoken(folder):
                     self._meeting_notes(folder)
             except Exception as e:
                 self.jobs[key] = f"failed: {e}"
@@ -1134,6 +1140,8 @@ def serve(cfg: Config | None = None):
     def on_term(*_):
         threading.Thread(target=srv.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, on_term)
+    if BROKEN.exists() and time.time() - BROKEN.stat().st_mtime < NEWS.total_seconds():
+        d.jobs["Settings"] = f"failed: {CONFIG_FILE.name} had a mistake in it, so your last settings are used. The other version is in {BROKEN}"
     log(f"daemon listening on 127.0.0.1:{cfg.daemon_port}; meetings in {cfg.meetings}")
     if cfg.speech_chosen:  # not before the first choice, which says that Apple's model is no download
         d._prepare()
