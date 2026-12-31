@@ -111,8 +111,9 @@ def check(cfg: Config, language: str) -> None:
     if cfg.engine != APPLE:
         return languages.check(cfg.model, language)
     if language != AUTO and language not in APPLE_LANGUAGES:
+        other = "tinyasr or a Whisper model" if language in TINY_LANGUAGES else "a Whisper model"
         raise ValueError(f"The speech model built into macOS doesn't know {languages.name(language)}. "
-                         "Choose a Whisper model in Settings > Speech Model: it knows 100 languages.")
+                         f"Choose {other} in Settings > Speech Model.")
 
 
 def make(cfg: Config, log=None):
@@ -182,6 +183,7 @@ class Apple:
         self.lock = threading.Lock()
         self.fetching = threading.Lock()
         self.fetched: set[str] = set()
+        self.certainty: float | None = None  # of the last utterance: 0 to 1, near 0 for a language it does not know
 
     def spoken(self) -> list[str]:
         """The languages to listen for: the ones you chose, else those you recorded before and those of this Mac."""
@@ -308,9 +310,11 @@ class Apple:
 
         Apple's models are told their language, so every likely one listens. The right one is sure of its
         words, and the words read as that language."""
+        found = self._infer(pcm, self.spoken() if language == AUTO else [language])
+        self.certainty = max((r["confidence"] * r["reads_as"] for r in found if r["text"]), default=None)
         if language != AUTO:
-            return next((r["text"] for r in self._infer(pcm, [language])), ""), language, True
-        results = {r["language"]: r for r in self._infer(pcm, self.spoken())}
+            return next((r["text"] for r in found), ""), language, True
+        results = {r["language"]: r for r in found}
         points = {c: r["confidence"] ** 2 * r["reads_as"] for c, r in results.items() if r["text"]}
         total = sum(points.values())
         if not total:

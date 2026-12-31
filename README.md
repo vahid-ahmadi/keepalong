@@ -47,7 +47,7 @@ Privacy & Security** and click **Open Anyway**.
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/vahid-ahmadi/keepalong/main/get.sh)"
 ```
 
-Keepalong opens its window and puts an icon in the menu bar. The first time, choose a [speech model](docs/GUIDE.md#speech-models). [No icon?](docs/GUIDE.md#menu-bar)
+Keepalong opens its window and puts an icon in the menu bar. It uses the speech model built into macOS 26, and offers [another](docs/GUIDE.md#speech-models) if that one does not know your language. [No icon?](docs/GUIDE.md#menu-bar)
 To update, use **Settings > Check for Updates**.
 
 ## Use it with Claude or Codex

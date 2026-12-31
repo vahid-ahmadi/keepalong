@@ -27,7 +27,10 @@ miss the prompt, enable both in System Settings > Privacy & Security. Without pe
 
 ## Speech models
 
-Choose one in **Settings > Speech Model**, or with `keepalong model apple|small|large|tinyasr`:
+On macOS 26, Keepalong uses Apple's model. When that one does not know a language of your Mac, or was unsure of all that was said in a
+recording, the window offers **tinyasr** or asks for the language, downloads what is needed and changes over. **Not Now** is remembered.
+
+You can always choose another one in **Settings > Speech Model**, or with `keepalong model apple|small|large|tinyasr`:
 
 | Model | Download | Languages |
 |---|---|---|
@@ -36,8 +39,8 @@ Choose one in **Settings > Speech Model**, or with `keepalong model apple|small|
 | Whisper Large | 574 MB | 100, with the best accuracy |
 | [tinyasr](https://github.com/dkaraush/tinyasr) | about 40 MB for the first language, then about 35 MB | 70, up to 4 at a time |
 
-**tinyasr** is for languages that Apple's model does not know, when Whisper Large is too big or not good enough. After choosing it, set your
-language in **Settings > Language**: on Automatic it listens only for the languages of your Mac, those you recorded before, and English. In our tests with English it made
+**tinyasr** is for languages that Apple's model does not know, when Whisper Large is too big or not good enough. If you choose it
+yourself, set your language in **Settings > Language**: on Automatic it listens only for the languages of your Mac, those you recorded before, and English. In our tests with English it made
 more mistakes than Apple's model and Whisper Large. It is a separate program under the GPL, downloaded from its author when you choose it.
 
 macOS 14 and 15 have no such model, so choose a Whisper one before the first recording.

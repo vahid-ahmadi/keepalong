@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from keepalong import engines, languages, macapps, notes, storage
-from keepalong.config import Config
+from keepalong.config import Config, load
 from keepalong.daemon import Daemon
 from keepalong.recorder import MeetingRouter, Recording
 from keepalong.transcribe import Cleaner, Whisper
@@ -375,5 +375,100 @@ def test_choosing_tinyasr_downloads_first_and_keeps_only_languages_it_knows(tmp_
             break
         time.sleep(0.02)
     assert asked == [["sr"]] and d.cfg.detect_among == ["sr"] and isinstance(d.whisper, engines.Tiny)
-    assert engines.name(d.cfg) == "tinyasr" and not d._ask_model()
+    assert engines.name(d.cfg) == "tinyasr"
 
+
+@pytest.fixture
+def apple_mac(tmp_path, monkeypatch):
+    """A recorder on Apple's model, on a Mac set to English and Serbian. Downloads end at once."""
+    helper = tmp_path / "tiny"
+    helper.write_text("")
+    monkeypatch.setattr(Daemon, "_prepare", lambda self: None)
+    monkeypatch.setattr("keepalong.daemon.MAC_LANGUAGES", ["en", "sr"])
+    monkeypatch.setattr(languages, "of_this_mac", lambda: ["en", "sr"])
+    monkeypatch.setattr(engines, "TINY_FOLDER", tmp_path / "models")
+    cfg = Config(engine="apple", meetings_dir=str(tmp_path / "m"), tiny_bin=str(helper), summary={"provider": "none"})
+    cfg.save()
+    return Daemon(cfg)
+
+
+def downloaded(d, monkeypatch, fail=False):
+    def fetch(codes, progress):
+        d.asked = codes
+        if fail:
+            raise OSError("no network")
+    monkeypatch.setattr(engines, "tiny_fetch", fetch)
+
+    def wait():
+        for _ in range(100):
+            if not d.jobs.get("Speech model", "").startswith("downloading"):
+                return
+            time.sleep(0.02)
+    return wait
+
+
+def test_tinyasr_is_offered_for_a_language_of_this_mac(apple_mac, monkeypatch):
+    d = apple_mac
+    offer = d.status()["offer"]
+    assert (offer["language"], offer["name"]) == ("sr", "Serbian") and 70 < offer["megabytes"] < 85  # with English
+    wait = downloaded(d, monkeypatch)
+    assert d.add_language("sr")["ok"]
+    wait()
+    assert set(d.asked) == {"sr", "en"} and load().engine == d.cfg.engine == "tinyasr" and load().usual_languages == ["sr"]
+    assert d.status()["offer"] is None
+
+
+def test_a_refused_offer_does_not_come_back_and_a_failed_one_does(apple_mac, monkeypatch):
+    d = apple_mac
+    wait = downloaded(d, monkeypatch, fail=True)
+    d.add_language("sr")
+    wait()
+    assert d.cfg.engine == "apple" and "failed" in d.jobs["Speech model"] and d.status()["offer"]["language"] == "sr"
+    assert d.add_language(None)["ok"] and d.status()["offer"] is None and load().declined_languages == ["sr"]
+    d.puzzled = True  # another matter
+    assert d.status()["offer"]["language"] is None
+    d.add_language(None)
+    assert d.status()["offer"] is None and load().declined_languages == ["sr", "?"]
+
+
+def test_whoever_chose_the_languages_is_not_asked(apple_mac):
+    d = apple_mac
+    d.cfg.language = "en"
+    assert d.status()["offer"] is None
+    d.cfg.language, d.cfg.detect_among = "auto", ["en", "fr"]
+    assert d.status()["offer"] is None
+    d.cfg.detect_among, d.cfg.engine = [], "whisper"
+    assert d.status()["offer"] is None
+
+
+def test_the_language_that_was_not_understood(apple_mac, monkeypatch):
+    d = apple_mac
+    d.cfg.language, d.puzzled = "en", True
+    choices = d.status()["offer"]["choices"]
+    assert {"fr", "is", "en"} <= set(choices) and "cy" not in choices  # Welsh needs Whisper
+    assert "Whisper" in d.add_language("cy")["error"] and d.puzzled
+    assert d.add_language("fr") == {"ok": True, "speech_model": "apple", "language": "fr"}  # Apple's model knows it
+    assert (load().language, load().usual_languages) == ("auto", ["fr", "en"]) and d.status()["offer"]["language"] == "sr"
+    d.jobs["Call"] = "transcribing"
+    assert not d.add_language("is")["ok"] and d.cfg.usual_languages == ["fr", "en"]  # nothing half done
+    d.jobs.clear()
+    wait = downloaded(d, monkeypatch)
+    d.add_language("is")
+    wait()
+    assert d.cfg.engine == "tinyasr" and "is" in d.asked
+
+
+@pytest.mark.parametrize("sure, seconds, n, puzzled", [
+    (0.15, 5, 4, True), (0.15, 5, 3, False), (0.15, 2, 6, False), (0.37, 5, 9, False), (0.9, 5, 9, False), (None, 5, 9, False)])
+def test_speech_that_was_not_understood(tmp_path, sure, seconds, n, puzzled):
+    class Model:
+        certainty = sure
+
+        def identify(self, pcm, language, tracker):
+            return "a sentence of words that say nothing " * 2, "en", False
+    folder = tmp_path / "Call"
+    folder.mkdir()
+    rec = Recording(Config(), Model(), MeetingRouter(folder), ["mic"], log=lambda m: None)
+    for i in range(n):
+        rec._write_down(datetime(2026, 1, 5, 10, 0, i), "Call", bytes(32000 * seconds))
+    assert rec.puzzled is puzzled
