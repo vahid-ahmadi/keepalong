@@ -31,18 +31,31 @@ struct MenuBackground: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) {}
 }
 
+/// Glass, as every menu has since macOS 26, or the menu material of the macOS before it.
+struct MenuLook: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), !MenuBackground.plain {
+            content.glassEffect(.regular, in: .rect(cornerRadius: 13))
+        } else { content.background(MenuBackground()) }
+        #else
+        content.background(MenuBackground())
+        #endif
+    }
+}
+
 extension Color {
     /// The green of the logo; lighter on a dark window.
     static let brand = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.42, green: 0.78, blue: 0.68, alpha: 1)
             : NSColor(srgbRed: 0.09, green: 0.35, blue: 0.30, alpha: 1)
     })
+    /// Under the pointer, behind white text: as in every menu, in the colour chosen in System Settings.
+    static let lit = Color(nsColor: .selectedContentBackgroundColor)
     /// The chosen half of a switch: white, or a lighter grey on a dark window.
     static let raised = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : .white
     })
-    /// Under the pointer, behind white text.
-    static let lit = Color(red: 0.12, green: 0.43, blue: 0.37)
 }
 
 /// A menu item: plain text that lights up under the pointer.
@@ -59,7 +72,7 @@ struct Row: ButtonStyle {
             let lit = enabled && (over || c.isPressed)
             c.label.lineLimit(1).labelStyle(Icon(badge: badge, lit: lit, enabled: enabled))
                 .foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                .frame(maxWidth: .infinity, minHeight: badge ? 34 : 27, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: badge ? 28 : 24, alignment: .leading)
                 .padding(.horizontal, 9)
                 .background(lit ? Color.lit : .clear, in: .rect(cornerRadius: 8))
                 .contentShape(.rect).onHover { over = $0 }
@@ -67,21 +80,13 @@ struct Row: ButtonStyle {
     }
 }
 
-/// An icon in a column of its own, so the names of all rows line up. The ways to record have theirs on a disc.
+/// An icon in a column of its own, so the names of all rows line up.
 struct Icon: LabelStyle {
     var badge = false, lit = false, enabled = true
     func makeBody(configuration c: Configuration) -> some View {
-        HStack(spacing: badge ? 10 : 8) {
-            if badge {
-                c.icon.font(.system(size: 12, weight: .medium)).foregroundStyle(lit ? .white : .brand)
-                    .frame(width: 26, height: 26)
-                    .background(lit ? Color.white.opacity(0.18) : Color.brand.opacity(0.13), in: .circle)
-                    .opacity(enabled ? 1 : 0.5)
-                c.title.fontWeight(.medium)
-            } else {
-                c.icon.font(.system(size: 12.5)).foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary)).frame(width: 18)
-                c.title
-            }
+        HStack(spacing: 7) {
+            c.icon.font(.system(size: badge ? 13.5 : 12.5)).foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary)).frame(width: 20)
+            c.title
         }
     }
 }
@@ -98,9 +103,9 @@ struct Tile: ButtonStyle {
             let lit = over || c.isPressed
             HStack(spacing: 5) { c.label }.lineLimit(1).labelStyle(Close()).font(.system(size: 12))
                 .fontWeight(main ? .semibold : .regular)
-                .foregroundStyle(lit || main ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .frame(maxWidth: .infinity, minHeight: 27)
-                .background(lit || main ? AnyShapeStyle(Color.lit) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .rect(cornerRadius: 8))
+                .foregroundStyle(main ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .frame(maxWidth: .infinity, minHeight: 25)
+                .background(main ? AnyShapeStyle(Color.lit) : AnyShapeStyle(.quaternary.opacity(lit ? 1 : 0.6)), in: .rect(cornerRadius: 7))
                 .brightness(main && lit ? 0.06 : 0)
                 .contentShape(.rect).onHover { over = $0 }
         }
@@ -114,8 +119,7 @@ struct Close: LabelStyle {
     }
 }
 
-/// A group of its own.
-/// One of several choices in a card, over its whole width.
+/// One of several choices, over the whole width.
 struct Choice: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View { Item(c: c) }
     struct Item: View {
@@ -125,20 +129,36 @@ struct Choice: ButtonStyle {
         var body: some View {
             let lit = enabled && (over || c.isPressed)
             c.label.lineLimit(1).foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .padding(.horizontal, 9).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
-                .background(lit ? AnyShapeStyle(Color.lit) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .rect(cornerRadius: 8))
+                .padding(.horizontal, 9).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
+                .background(lit ? Color.lit : .clear, in: .rect(cornerRadius: 8))
                 .contentShape(.rect).onHover { over = $0 }
         }
     }
 }
 
+/// A group of its own, with the line of a menu above it.
 struct Card: ViewModifier {
     func body(content: Content) -> some View {
-        content.padding(6)
-            .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: 11))
-            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.07)) }
-            .padding(.top, 8)
+        VStack(alignment: .leading, spacing: 0) {
+            Divider().padding(.horizontal, 9).padding(.vertical, 5)
+            content.padding(.horizontal, 4)
+        }
     }
+}
+
+/// The rows at the end: the line, and nothing else that would move their names.
+struct LastRows: ViewModifier {
+    func body(content: Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Divider().padding(.horizontal, 9).padding(.vertical, 5)
+            content
+        }
+    }
+}
+
+/// What a row opens, below it and in line with its name.
+struct Inside: ViewModifier {
+    func body(content: Content) -> some View { content.padding(.leading, 27).padding(.bottom, 5) }
 }
 
 /// Settings, in the corner of the window.
@@ -190,20 +210,20 @@ struct Panel: View {
                         if r.calendar == nil || r.adding != nil { connectCalendar }
                         if r.job == nil, let offer = r.offer { otherModels(offer) }
                         responsibly
-                    }.padding(.top, 6)
+                    }.modifier(LastRows())
                 }
             }
         }
-        .padding(8)
+        .padding(6)
         .frame(width: 312)
-        .background(MenuBackground())
+        .modifier(MenuLook())
         .font(.system(size: 13))
     }
 
     /// What was recorded: the live recording, or the one chosen here, and its files.
     var recording: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if r.recording { if !r.lines.isEmpty { transcript } } else if !r.recent.isEmpty { choosing }
+            if r.recording { if !r.lines.isEmpty { transcript } } else if !r.recent.isEmpty { choosing.padding(.horizontal, -4) }
             let write = !r.recording && !r.hasNotes && r.askNotes == nil && !r.working ? r.notesBy : nil
             let notes = r.hasNotes && !r.recording || write != nil, pictures = r.pictures > 0
             VStack(spacing: 5) {  // four of them need two lines
@@ -222,8 +242,8 @@ struct Panel: View {
             if !r.recording, !r.hasNotes, let name = r.askNotes {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 10) {
-                        Image(systemName: "note.text.badge.plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
-                            .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                        Image(systemName: "note.text.badge.plus").font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
+                            .frame(width: 28, height: 28).background(.quaternary.opacity(0.6), in: .circle).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Write notes automatically?").font(.system(size: 12.5, weight: .semibold))
                             Text("When you stop, the text is sent to \(name).").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -252,7 +272,7 @@ struct Panel: View {
 
     func point(_ icon: String, _ name: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Color.brand).frame(width: 20).accessibilityHidden(true)
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(.primary).frame(width: 20).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).fontWeight(.semibold).foregroundStyle(.primary)
                 Text(text).fixedSize(horizontal: false, vertical: true)
@@ -311,8 +331,8 @@ struct Panel: View {
     /// A meeting from the calendar, with the one button it needs.
     func meeting(_ e: Event) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: e.online ? "video" : "calendar").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
-                .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+            Image(systemName: e.online ? "video" : "calendar").font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
+                .frame(width: 28, height: 28).background(.quaternary.opacity(0.6), in: .circle).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(e.title.isEmpty ? "Meeting" : e.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                 Text(e.when()).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
@@ -320,7 +340,7 @@ struct Panel: View {
             Spacer(minLength: 4)
             Button("Record") { Task { await r.start(e) } }.buttonStyle(Tile(main: true)).frame(width: 66)
                 .help(e.online ? "Record both sides of the call" : "Record the room, from the microphone")
-        }.padding(.leading, 4).disabled(r.busy != nil).modifier(Card()).padding(.top, -8).padding(.bottom, 8)
+        }.padding(.leading, 4).disabled(r.busy != nil).padding(.trailing, 5).padding(.bottom, 8)
     }
 
     static let request = "I'd like to record this, turn it into text on my Mac and use AI to help with the notes. Is that OK with everyone?"
@@ -329,8 +349,8 @@ struct Panel: View {
     var askCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "person.2").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
-                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                Image(systemName: "person.2").font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
+                    .frame(width: 28, height: 28).background(.quaternary.opacity(0.6), in: .circle).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Will you ask everyone first?").font(.system(size: 12.5, weight: .semibold))
                     Text("Keepalong does not tell other people that you record. Ask them every time, and don't record if someone says no.")
@@ -350,7 +370,7 @@ struct Panel: View {
         Button("Copy a Message to Ask Them") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(Self.request, forType: .string)
-        }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.brand).help(Self.request)
+        }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor).help(Self.request)
     }
 
     /// From the first time the window opens, until someone chooses or says no.
@@ -359,11 +379,11 @@ struct Panel: View {
         return VStack(alignment: .leading, spacing: 0) {
             fold("Connect Your Calendar", "calendar", open) { r.choosingCalendar = !open; r.adding = nil }
             if open {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 1) {
                     if let kind = r.adding { addAccount(kind) } else {
                         Text("Keepalong shows your next meeting, with a button to record it. Which calendar do you use?")
                             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 4).padding(.vertical, 2)
+                            .padding(.horizontal, 9).padding(.vertical, 2)
                         ForEach([("Google", "Gmail or Google Workspace"), ("Microsoft", "Microsoft 365, Outlook.com or Exchange"), ("Apple", "iCloud, or all calendars on this Mac"),
                                  ("Calendar Link", "From the web, without adding an account")], id: \.0) { kind, note in
                             Button { Task { await r.setCalendar(true, kind) } } label: { model(kind, note, "") }
@@ -372,10 +392,10 @@ struct Panel: View {
                             Text("It stays on this Mac.").foregroundStyle(.secondary)
                             Spacer()
                             Button("Don't Show Again") { Task { await r.setCalendar(false) } }
-                                .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Color.brand).help("You can always turn it on in Settings")
-                        }.font(.system(size: 11)).padding(.horizontal, 4).padding(.vertical, 2)
+                                .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Color.accentColor).help("You can always turn it on in Settings")
+                        }.font(.system(size: 11)).padding(.horizontal, 9).padding(.vertical, 2)
                     }
-                }.buttonStyle(Choice()).modifier(Card()).padding(.top, -5).padding(.bottom, 4)
+                }.buttonStyle(Choice()).modifier(Inside())
             }
         }
     }
@@ -394,22 +414,22 @@ struct Panel: View {
                      "3. Set Auto-refresh to Every 5 minutes, or changes arrive late."], id: \.self) {
                 Text($0).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Button("Where Is the Link?") { open(Self.links) }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.brand)
-        }.padding(.horizontal, 4).padding(.vertical, 2)
+            Button("Where Is the Link?") { open(Self.links) }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
+        }.padding(.horizontal, 9).padding(.top, 2).padding(.bottom, 6)
         HStack(spacing: 5) {
             Button("Done") { r.adding = nil }.buttonStyle(Tile())
             Button("Open Calendar") { Calendars.openApp(); close() }.buttonStyle(Tile(main: true))
-        }
+        }.padding(.horizontal, 9)
     }
 
     @ViewBuilder func addSignIn(_ kind: String) -> some View {
-        Text("Add your \(kind) account to this Mac").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 4).padding(.top, 2)
+        Text("Add your \(kind) account to this Mac").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 9).padding(.top, 2)
         Text("In System Settings, choose \(kind == "Microsoft" ? "Microsoft Exchange" : kind), sign in and turn Calendars on. Keepalong never sees your password.")
-            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.bottom, 3)
+            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 9).padding(.bottom, 6)
         HStack(spacing: 5) {
             Button("Later") { r.adding = nil }.buttonStyle(Tile())
             Button("Open Settings") { Calendars.addAccount(); close() }.buttonStyle(Tile(main: true))
-        }
+        }.padding(.horizontal, 9)
     }
 
     var calendarMenu: some View {
@@ -438,7 +458,7 @@ struct Panel: View {
         let on = r.video == video
         return Button { if !on { Task { await r.setVideo(video) } } } label: {
             Label(name, systemImage: icon).labelStyle(Close()).font(.system(size: 12, weight: on ? .semibold : .regular))
-                .foregroundStyle(on ? AnyShapeStyle(Color.brand) : AnyShapeStyle(.secondary))
+                .foregroundStyle(on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 .frame(maxWidth: .infinity, minHeight: 25)
                 .background { if on { RoundedRectangle(cornerRadius: 7).fill(Color.raised).shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5) } }
                 .contentShape(.rect)
@@ -456,9 +476,9 @@ struct Panel: View {
                     point("film", "Respect copyright", "No films, music, courses or online videos without permission.")
                     point("lock", "Saved on your Mac", "Text goes to an AI only if you use one. We never receive it.")
                     point("person.badge.shield.checkmark", "You are responsible", "Free software, provided as is. No liability, as far as the law allows.")
-                    Button("Legal and Privacy") { open(Self.legal) }.buttonStyle(.plain).foregroundStyle(Color.brand).fontWeight(.semibold).padding(.leading, 28)
+                    Button("Legal and Privacy") { open(Self.legal) }.buttonStyle(.plain).foregroundStyle(Color.accentColor).fontWeight(.semibold).padding(.leading, 28)
                 }.font(.system(size: 11)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(4).modifier(Card()).padding(.top, -5)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 3).modifier(Inside())
             }
         }
     }
@@ -520,8 +540,8 @@ struct Panel: View {
     var hiddenCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "menubar.rectangle").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
-                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                Image(systemName: "menubar.rectangle").font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
+                    .frame(width: 28, height: 28).background(.quaternary.opacity(0.6), in: .circle).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Your menu bar is hiding the icon").font(.system(size: 12.5, weight: .semibold))
                     Text("Make room: quit an app that has an icon there, or remove one in Settings. Until then, open Keepalong from Applications.")
@@ -532,7 +552,7 @@ struct Panel: View {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!)
                 close()
             }.buttonStyle(Tile(main: true))
-        }.modifier(Card()).padding(.top, 6)
+        }.modifier(Card())
     }
 
     /// Apple's model is the default. This comes up when it may not be enough, and "Don't Show Again" is remembered.
@@ -544,11 +564,11 @@ struct Panel: View {
         return VStack(alignment: .leading, spacing: 0) {
             fold("Better Speech Models", "waveform.badge.plus", open) { r.choosingModel = !open }
             if open {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(offer.language == nil ? "Apple's model was not sure of the words in your last recording. You can try another one."
                          : "Apple's model doesn't know every language of your Mac. You can download another one.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 2)
+                        .padding(.horizontal, 9).padding(.top, 2).padding(.bottom, 2)
                     if let code = offer.language {
                         Button { add(code) } label: { model("tinyasr", "70 languages, less accurate in English", offer.megabytes > 0 ? "\(offer.megabytes) MB" : "Downloaded") }
                     } else {
@@ -563,9 +583,9 @@ struct Panel: View {
                         Text("All run on this Mac.").foregroundStyle(.secondary)
                         Spacer()
                         Button("Don't Show Again") { Task { await r.send("/add-language", [:], "Saving…") } }
-                            .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Color.brand).help("You can always change the model in Settings")
-                    }.font(.system(size: 11)).padding(.horizontal, 4).padding(.vertical, 2)
-                }.buttonStyle(Choice()).disabled(r.busy != nil).modifier(Card()).padding(.top, -5).padding(.bottom, 4)
+                            .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Color.accentColor).help("You can always change the model in Settings")
+                    }.font(.system(size: 11)).padding(.horizontal, 9).padding(.vertical, 2)
+                }.buttonStyle(Choice()).disabled(r.busy != nil).modifier(Inside())
             }
         }
     }
@@ -573,7 +593,7 @@ struct Panel: View {
     func model(_ name: String, _ note: String, _ size: String) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.system(size: 12, weight: .semibold))
+                Text(name)
                 Text(note).font(.system(size: 11)).opacity(0.75)
             }
             Spacer(minLength: 4)
@@ -604,8 +624,8 @@ struct Panel: View {
         }
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "waveform.badge.plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
-                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                Image(systemName: "waveform.badge.plus").font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
+                    .frame(width: 28, height: 28).background(.quaternary.opacity(0.6), in: .circle).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Choose a speech model").font(.system(size: 12.5, weight: .semibold))
                     Text("For better transcripts, download Large. It knows 100 languages\(r.appleSpeech ? ", Apple's 33" : ""). All run on this Mac.")
@@ -618,7 +638,7 @@ struct Panel: View {
                 pick("large", "Large, best", "574 MB", main: true)
             }
             Text("You can change this in Settings.").font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 4)
-        }.disabled(r.busy != nil).modifier(Card()).padding(.top, 6)
+        }.disabled(r.busy != nil).modifier(Card())
     }
 
     var transcript: some View {
@@ -626,7 +646,7 @@ struct Panel: View {
             ForEach(r.lines.suffix(r.turns.isEmpty ? 4 : 2)) { l in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(l.time.prefix(5)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                    Text("\(Text(l.who).fontWeight(.semibold).foregroundStyle(l.who == "Mic" ? Color.primary : .brand))  \(l.text)")
+                    Text("\(Text(l.who).fontWeight(.semibold).foregroundStyle(l.who == "Mic" ? Color.primary : .accentColor))  \(l.text)")
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -712,13 +732,13 @@ struct Panel: View {
                         .foregroundStyle(r.voice ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).frame(width: 24, height: 24).contentShape(.rect)
                 }.buttonStyle(.plain).help("Ask out loud").accessibilityLabel(r.voice ? "Stop listening" : "Ask out loud")
                 Button(action: submit) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 17)).foregroundStyle(Color.brand)
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 17)).foregroundStyle(.primary)
                         .frame(width: 24, height: 24).contentShape(.rect)
                 }.buttonStyle(.plain).disabled(question.isEmpty).opacity(question.isEmpty ? 0.35 : 1).accessibilityLabel("Ask")
             }
             .padding(.leading, 9).padding(.trailing, 3).frame(height: 30)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.75), in: .rect(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(typing ? AnyShapeStyle(Color.brand.opacity(0.55)) : AnyShapeStyle(Color.primary.opacity(0.1))) }
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(typing ? AnyShapeStyle(Color.accentColor.opacity(0.55)) : AnyShapeStyle(Color.primary.opacity(0.1))) }
         }.padding(.bottom, 5)
     }
 
