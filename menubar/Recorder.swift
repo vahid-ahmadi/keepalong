@@ -57,6 +57,8 @@ struct Offer: Equatable {
     @Published var missing: String?  // an agent that was clicked but is not on this Mac
     @Published var keepAudio = false
     @Published var autoNotes = false
+    @Published var notesLanguage = "English"  // or "same": the one that was spoken
+    @Published var working = false  // it still writes something, or downloads
     @Published var askNotes: String?  // the AI that could write notes, until someone says whether it may
     @Published var screenOn = false
     @Published var screenCount = 0
@@ -176,6 +178,8 @@ struct Offer: Equatable {
         offer = Offer(s?["offer"] as? [String: Any])
         keepAudio = s?["keep_audio"] as? Bool ?? false
         autoNotes = s?["auto_notes"] as? Bool ?? false
+        notesLanguage = s?["notes_language"] as? String ?? "English"
+        working = s?["working"] as? Bool ?? false
         askNotes = s?["ask_notes"] as? String
         notesBy = s?["notes_by"] as? String
         let screen = s?["screen"] as? [String: Any]
@@ -191,19 +195,22 @@ struct Offer: Equatable {
             .map { "\($0.key == "system" ? "Sound from the Mac" : $0.key == "mic" ? "Microphone" : $0.key): \($0.value)" }
         let mic = (s?["sources"] as? [String: String])?["mic"] ?? "ok"
         if let error = s?["error"] as? String { problems.insert(error, at: 0) }
-        trouble = recording && (s?["error"] is String || mic != "ok" && !mic.hasPrefix("starting") || problems.contains { $0.contains(": error") })
+        trouble = recording && (s?["error"] is String || s?["one_sided"] as? Bool == true || mic != "ok" && !mic.hasPrefix("starting") || problems.contains { $0.contains(": error") })
         if let quiet = s?["quiet_minutes"] as? Int, quiet > 0 {
             problems.append("Nothing has been said for \(quiet) minutes, and Keepalong is still recording.")
         }
         if let cut = Self.cutOff(s) { problems.append(cut) }
+        if Calendars.on == true, [.denied, .restricted, .writeOnly].contains(Calendars.status) {
+            problems.append("macOS no longer lets Keepalong see your calendar. Allow it in System Settings under Privacy & Security > Calendars, or turn the calendar off in Settings.")
+        }
         words = s?["words"] as? [String] ?? []
         if let error = screen?["error"] as? String { problems.append("Screen: \(error)") }
         if let error = film?["error"] as? String { problems.append("Video: \(error)") }
         if film?["protected"] as? Bool == true { problems.append("A paid streaming service is open. Its window and the sound the Mac plays are left out of the video.") }
-        let working = job != nil
+        let busyBefore = job != nil
         job = s?["job"] as? String
         // Read at the start, after a recording or its notes, and at most once a minute while the window is open.
-        if running, !recording, was || working && job == nil || todosRead == .distantPast || visible && todosRead.timeIntervalSinceNow < -60 {
+        if running, !recording, was || busyBefore && job == nil || todosRead == .distantPast || visible && todosRead.timeIntervalSinceNow < -60 {
             todosRead = .now
             Task { await loadTodos() }  // there can be many recordings to look through, and the timer must not wait
         }
@@ -296,7 +303,7 @@ struct Offer: Equatable {
         atLogin = Installer.opensAtLogin()
     }
 
-    func startCall() async { await send("/start", ["title": name("Call")], "Starting…") }
+    func startCall() async { await send("/start", ["title": name("Call"), "call": true], "Starting…") }
     func startRoom() async { await send("/start", ["title": name("Meeting"), "sources": ["mic"]], "Starting…") }
     func startWebinar() async { await send("/start", ["title": name("Webinar"), "sources": ["system"]], "Starting…") }
 
@@ -309,7 +316,7 @@ struct Offer: Equatable {
     /// With a link to a call, both sides are recorded; otherwise only the room.
     func start(_ e: Event) async {
         var body: [String: Any] = ["title": e.title.isEmpty ? "Meeting" : e.title]
-        if !e.online { body["sources"] = ["mic"] }
+        if e.online { body["call"] = true } else { body["sources"] = ["mic"] }
         await send("/start", body, "Starting…")
     }
 

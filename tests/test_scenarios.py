@@ -1,16 +1,23 @@
 """What a user can run into: a missing agent, a folder that goes away, a film that fails, an old config.
 Nothing here records: the microphone and the screen are shell scripts, and Whisper is a stub."""
+import asyncio
 import json
 import os
+import threading
 import time
+import wave
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
-from keepalong import agents, conference, engines, providers, storage
+from keepalong import agents, conference, engines, mcp_server, providers, storage
 from keepalong import config as settings
 from keepalong.config import Config
 from keepalong.daemon import Daemon
 from keepalong.recorder import ConferenceRouter, MeetingRouter, Recording
+from keepalong.transcribe import Cleaner, same_words, sentence_key
 
 WORDS = ["Rents rose in the north.", "The budget has eight lines.", "Trains run late on Monday.",
          "Nobody answered the survey.", "Paint the fence green first.", "Whales sing below the ice."]
@@ -46,7 +53,9 @@ def cfg(tmp_path, monkeypatch):
     mic = tmp_path / "capture"  # two seconds of loud noise, then silence until it is stopped
     mic.write_text("#!/bin/sh\nhead -c 64000 /dev/urandom\nexec sleep 30\n")
     mic.chmod(0o755)
-    return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/false", capture_bin=str(mic),
+    model = tmp_path / "model.bin"  # there is one, on a computer without any too; no test reads it
+    model.touch()
+    return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/false", capture_bin=str(mic), model=str(model),
                   claude_bin=str(tmp_path / "no claude"), codex_bin=str(tmp_path / "no codex"),
                   language="en", asks_first=True, max_utterance_s=0.6, auto_summarize=False, summary={"provider": "none"})
 
@@ -468,7 +477,6 @@ def test_nothing_is_recorded_until_the_user_says_they_ask_everyone(cfg):
 
 
 def test_the_claude_plugin():
-    import asyncio
     import pathlib
     from keepalong import mcp_server
     folder = pathlib.Path(__file__).parent.parent / "plugin"
@@ -487,3 +495,298 @@ def test_the_claude_plugin():
     # The plugin works from the files alone: the directory refuses one that leans on tools it does not declare.
     text = (folder / "skills/keepalong/SKILL.md").read_text() + (folder / "README.md").read_text()
     assert not [n for n in names if n in text] and "mcp" not in text.lower() and "plugin install" not in text
+
+
+# ------------------------------------------------------------------ files, and what goes wrong after a recording
+
+def sound(path, seconds=3):
+    """Loud noise, as a file of the kind macOS reads."""
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.writeframes(os.urandom(32000 * seconds))
+    return str(path)
+
+
+def test_a_long_file_is_written_to_its_end(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.recorder.STANDSTILL_S", 1.5)  # each sentence takes 0.2 s, all of them longer
+
+    class Slow(Whisper):
+        def identify(self, *a):
+            time.sleep(0.2)
+            self.said += 1
+            return f"Sentence number {self.said} is a new one.", "en", True
+    d = daemon(cfg)
+    d.whisper = Slow()
+    folder = Path(d.transcribe_file(sound(tmp_path / "talk.wav", 12), "Long", False)["path"])
+    wait(lambda: d.jobs.get(folder.name) == "transcribed", 20)
+    lines = (folder / "transcript.txt").read_text().splitlines()
+    assert len(lines) - 2 == d.whisper.said > 10 and lines[-1].startswith("=== Stopped")
+
+
+def test_a_speech_model_that_hangs_does_not_hold_a_stop_for_ever(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr("keepalong.recorder.STANDSTILL_S", 0.2)
+    release = threading.Event()
+
+    class Hangs(Whisper):
+        def identify(self, *a):
+            release.wait(20)
+            return "", "en", True
+    d = daemon(cfg)
+    d.whisper = Hangs()
+    name = d.transcribe_file(sound(tmp_path / "talk.wav"), "Stuck", False)["meeting"]
+    wait(lambda: d.jobs.get(name) == "transcribed", 5)
+    release.set()
+
+
+def test_a_file_that_cannot_be_read_leaves_no_empty_recording(cfg, tmp_path):
+    (tmp_path / "letter.pdf").write_text("not a sound")
+    d = daemon(cfg)
+    r = d.transcribe_file(str(tmp_path / "letter.pdf"), None, False)
+    wait(lambda: d.jobs.get(r["meeting"], "").startswith("failed"))
+    wait(lambda: not Path(r["path"]).exists())
+    assert "can't read this file" in d.status()["job"] and not d.status()["working"]
+    assert not list(settings.SUPPORT.glob(".input-*"))
+
+
+def test_a_file_that_was_cut_short_is_said_and_closed(cfg):
+    now = datetime.now().isoformat(timespec="seconds")
+    new = storage.new_meeting(cfg.meetings, "Interview", source_file="/x/interview.m4a")
+    old = storage.new_meeting(cfg.meetings, "Lecture", source_file="/x/lecture.m4a")
+    done = storage.new_meeting(cfg.meetings, "Done", source_file="/x/done.m4a")
+    storage.update_meta(old, start="2026-01-05T10:00:00")
+    storage.update_meta(done, end=now)
+    d = daemon(cfg)
+    d._recover()
+    assert storage.read_meta(new)["interrupted"] and storage.read_meta(old)["interrupted"] and "interrupted" not in storage.read_meta(done)
+    assert "Transcribe it again" in d.jobs[new.name] and old.name not in d.jobs and new.exists()
+
+
+def test_failed_notes_can_be_tried_again(cfg):
+    f = recording(cfg, "Budget", "[09:00:01] Call: Eight percent less.\n")
+    d = daemon(cfg)
+    d.jobs[f.name] = "writing notes"
+    assert d.status()["working"]
+    d.jobs[f.name] = "download failed. Check the internet connection and try again."
+    assert not d.status()["working"]
+    d.jobs[f.name] = "downloading, 3%"
+    assert d.status()["working"]
+    d.jobs[f.name] = "notes failed: signed out"
+    s = d.status()
+    assert "signed out" in s["job"] and not s["working"]  # said, but nothing waits for it
+
+
+def test_the_language_of_notes(cfg):
+    d = daemon(cfg)
+    assert d.status()["notes_language"] == "English"
+    assert d.set_notes_language(" Same ")["notes_language"] == settings.load().notes_language == "same"
+    assert d.set_notes_language("French")["ok"] and not d.set_notes_language("  ")["ok"]
+    assert d.cfg.notes_language == "French"
+
+
+def test_an_ai_can_name_a_file_in_the_home_folder(monkeypatch):
+    asked = []
+    monkeypatch.setattr(mcp_server, "call", lambda path, body: asked.append(body["path"]) or {"ok": True})
+    monkeypatch.setenv("HOME", "/Users/someone")
+    asyncio.run(mcp_server.build().call_tool("transcribe_file", {"path": "~/talk.m4a"}))
+    assert asked == ["/Users/someone/talk.m4a"]
+    with pytest.raises(mcp_server.ToolError, match="whole path"):
+        asyncio.run(mcp_server.build().call_tool("transcribe_file", {"path": "talk.m4a"}))
+
+    def slow(path, body=None):
+        raise TimeoutError
+    monkeypatch.setattr(mcp_server, "call", slow)
+    assert "did not answer in time" in mcp_server._daemon("/stop")["error"]
+
+
+def test_an_agent_installed_with_npm_is_found_and_runs(tmp_path, monkeypatch):
+    bin = tmp_path / ".nvm/versions/node/v24.0.0/bin"
+    bin.mkdir(parents=True)
+    script(bin / "node", "echo from node")
+    (bin / "claude").write_text("#!/usr/bin/env node\n")
+    (bin / "claude").chmod(0o755)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(settings, "_which", lambda name, *extra: next((f"{d}/{name}" for d in extra if (Path(d) / name).exists()), name))
+    found = settings.agent_bin("claude")
+    assert found == str(bin / "claude") and providers._run("Claude Code", [found]).stdout == "from node\n"
+
+
+@pytest.mark.parametrize("a, b", [("The rate is now 3.5 percent.", "The rate is now 35 percent."), ("It fell by -2 points today.", "It fell by 2 points today."),
+                                  ("We meet at 10:30 in the hall.", "We meet at 1030 in the hall.")])
+def test_another_number_is_another_sentence(a, b):
+    c = Cleaner()
+    now = datetime.now()
+    assert c.sentences(a, "Call", now) == [a] and c.sentences(b, "Call", now) == [b] and c.sentences(b, "Call", now) == []
+    assert not same_words(sentence_key(a), sentence_key(b)) and sentence_key("1,000 people") == sentence_key("1000 people")
+
+
+def test_speech_that_cannot_be_written_down_is_said(cfg, tmp_path):
+    class Fails(Whisper):
+        def identify(self, *a):
+            raise RuntimeError("the speech helper stopped")
+    d = daemon(cfg)
+    d.whisper = Fails()
+    r = d.transcribe_file(sound(tmp_path / "talk.wav"), "Talk", False)
+    wait(lambda: d.jobs.get(r["meeting"], "").startswith("failed"))
+    assert "could not write it down" in d.jobs[r["meeting"]]
+
+    class Once(Whisper):
+        def identify(self, *a):
+            if self.said < 1:
+                return super().identify(*a)
+            raise RuntimeError("the speech helper stopped")
+    d.whisper = Once()
+    r = d.transcribe_file(sound(tmp_path / "talk.wav"), "Half", False)
+    wait(lambda: "a part of it" in d.jobs.get(r["meeting"], ""))
+    assert Path(r["path"]).exists() and WORDS[0] in (Path(r["path"]) / "transcript.txt").read_text()
+    f = recording(cfg, "Call", "")
+    rec = Recording(cfg, d.whisper, MeetingRouter(f), ["mic"], log=lambda m: None)
+    for n in range(3):
+        assert "keeps failing" not in (rec.status()["error"] or "")
+        rec._write_down(datetime.now(), "Mic", bytes(32000))
+    assert "keeps failing" in rec.status()["error"]
+    rec.whisper = Whisper()
+    rec._write_down(datetime.now(), "Mic", bytes(32000))
+    assert "keeps failing" not in (rec.status()["error"] or "") and rec.missed == 3
+
+
+def test_a_speech_helper_that_hangs_is_ended(tmp_path, monkeypatch):
+    hangs = Config(engine="apple", speech_bin=script(tmp_path / "speech", '[ "$1" = get ] || exec sleep 60\n'))
+    monkeypatch.setattr(engines, "ANSWER_S", 0.5)
+    apple = engines.Apple(hangs)
+    with pytest.raises(RuntimeError, match="stopped"):
+        apple.identify(bytes(640_000), "en")  # more than a pipe holds, so the question itself waits too
+    monkeypatch.setattr(engines, "ANSWER_S", 60)
+    asking = threading.Thread(target=lambda: pytest.raises(RuntimeError, apple.identify, bytes(3200), "en"))
+    asking.start()
+    wait(lambda: apple.proc)
+    began = time.monotonic()
+    apple.stop()
+    asking.join(5)
+    assert time.monotonic() - began < 9 and not asking.is_alive() and apple.proc is None
+
+
+def test_no_notes_about_silence(cfg, tmp_path, monkeypatch):
+    cfg.summary, cfg.auto_summarize = {"provider": "ollama"}, True
+    asked = []
+    monkeypatch.setattr(providers, "complete", lambda *a, **k: asked.append(a) or "## Summary\nNothing.")
+
+    class Silent(Whisper):
+        def identify(self, *a):
+            return "", "en", True
+    d = daemon(cfg)
+    d.whisper = Silent()
+    r = d.transcribe_file(sound(tmp_path / "talk.wav"), "Talk")
+    wait(lambda: d.jobs.get(r["meeting"]) == "transcribed")
+    assert "Nobody said a word" in d.generate_notes(r["meeting"])["error"] and not asked
+
+
+def test_a_voice_question_does_not_leave_the_microphone_on(cfg, tmp_path):
+    cfg.capture_bin = script(tmp_path / "capture", "exec sleep 60\n")
+    began = time.monotonic()
+    assert daemon(cfg).listen(-24) == {"ok": True, "text": ""}  # it gives up 25 s after that
+    assert time.monotonic() - began < 5
+
+
+def test_a_mistake_in_the_settings_keeps_the_last_good_ones(cfg, tmp_path, capsys):
+    s = tmp_path / "s"
+    s.mkdir()
+    settings.CONFIG_FILE.write_text('{"words": ["Keepalong"]}')  # from an earlier version, which kept no copy
+    assert settings.load().words == ["Keepalong"]
+    settings.CONFIG_FILE.write_text('{"words": ["Keepalong"],}')
+    d = daemon(cfg)
+    assert settings.load().words == ["Keepalong"] and "last good" in capsys.readouterr().err
+    assert (s / "config.broken.json").exists() and settings.load().words == ["Keepalong"] and not capsys.readouterr().err
+    assert "Check that your settings" in d.status()["job"]
+    d.jobs.clear()
+    assert not d.status()["job"]  # said once
+    settings.CONFIG_FILE.write_text("[]")
+    (s / "config.last.json").unlink()
+    assert settings.load().words == [] and "first settings" in capsys.readouterr().err  # rather than no recorder
+
+
+def test_what_an_ai_service_says_is_passed_on():
+    class Page(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(b'{"error": {"message": "Your credit balance is too low."}}')
+
+        def log_message(self, *a):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    with pytest.raises(RuntimeError, match="credit balance is too low"):
+        providers._post(url, {}, {}, 5)
+    server.server_close()
+    with pytest.raises(RuntimeError, match="Open Ollama"):
+        providers._post(url, {}, {}, 5)
+
+
+def test_notes_are_not_saved_in_the_wrong_meeting(cfg, monkeypatch):
+    monkeypatch.setattr(mcp_server, "load", lambda: cfg)
+    for when in ("2026-01-05T10:00", "2026-01-12T10:00"):
+        storage.new_meeting(cfg.meetings, "Weekly sync", datetime.fromisoformat(when))
+
+    def save(**to):
+        return asyncio.run(mcp_server.build().call_tool("save_notes", {"markdown": "## Summary\nDone.", **to}))
+    with pytest.raises(mcp_server.ToolError, match="2 recordings match.*2026-01-12 1000 Weekly sync"):
+        save(meeting="weekly sync")
+    save(meeting="2026-01-05 1000 Weekly sync")
+    save(meeting="01-12")
+    assert len(list(cfg.meetings.rglob("notes.md"))) == 2
+    assert storage.find(cfg.meetings, "weekly").exists()  # reading still takes the latest
+
+
+def test_a_used_up_plan_is_not_called_signed_out(tmp_path):
+    def run(text):
+        with pytest.raises(RuntimeError) as e:
+            providers.complete(Config(claude_bin=script(tmp_path / "claude", text), summary={"provider": "claude-cli"}), "Hello")
+        return str(e.value)
+    used = run("echo 'You have hit your limit. It resets at 5 pm.'; echo 'a warning' >&2; exit 1\n")
+    assert "resets at 5 pm" in used and "signed out" not in used
+    assert "signed out" in run("echo 'Please log in' >&2; exit 1\n")
+
+
+def test_a_call_with_only_your_side_is_said(cfg, tmp_path):
+    rec = Recording(cfg, Whisper(), MeetingRouter(recording(cfg, "Call", "")), ["mic", "system"], log=lambda m: None)
+    rec.started = datetime.now() - timedelta(minutes=5)
+    rec.call = True
+    rec.signal["system"] = {"bytes": 1000, "last_sound": None, "restarts": 0}
+    assert not rec.status()["one_sided"]  # nobody spoke yet
+    for n in range(5):
+        rec._write_down(datetime.now(), "Mic", bytes(32000))
+    assert rec.status()["one_sided"]
+    rec.call = False  # perhaps a room: an AI starts both sources by itself
+    assert not rec.status()["one_sided"]
+    rec.call = True
+    rec.signal["system"]["last_sound"] = time.time()
+    assert not rec.status()["one_sided"]
+
+
+def test_a_damaged_text_does_not_hide_the_other_recordings(cfg):
+    f = recording(cfg, "Damaged", "")
+    (f / "transcript.txt").write_bytes("[09:00:01] Mic: Größe".encode()[:-2] + b"\xff\n[09:00:05] Mic: Willows.\n")
+    (f / "notes.md").write_bytes(b"## Summary\n\xff willows\n")
+    recording(cfg, "Fine", "[09:00:01] Mic: Forty willows.\n")
+    assert len(daemon(cfg).recent()["recordings"]) == 2 and len(storage.search(cfg.meetings, "willows")) == 3
+    MeetingRouter(f).correct(datetime.now(), "[09:00:05] Mic: Willows.\n", "[09:00:05] Mic: Oaks.\n")
+    assert b"\xff\n[09:00:05] Mic: Oaks." in (f / "transcript.txt").read_bytes()  # the rest stays as it was
+
+
+def test_words_between_two_noises_are_kept():
+    def kept(text):
+        return Cleaner().sentences(text, "Mic", datetime.now())
+    assert kept("[Music] Welcome everyone, let us start. [Applause]") and kept("(sighs) Fine (laughs)")
+    assert not any(map(kept, ("[Music]", "[Music] [Applause]", "(wind blowing)", "*cough*", "\u266a la \u266a la \u266a")))
+
+
+@pytest.mark.parametrize("provider, reply", [("ollama", {"choices": [{"finish_reason": "length", "message": {"content": "## Summ"}}]}),
+                                             ("anthropic", {"stop_reason": "max_tokens", "content": [{"text": "## Summ"}]})])
+def test_an_answer_that_was_cut_off_is_not_saved(monkeypatch, provider, reply):
+    monkeypatch.setattr(providers, "_post", lambda *a: reply)
+    monkeypatch.setattr(providers, "api_key", lambda name: "x")
+    with pytest.raises(RuntimeError, match="cut off"):
+        providers.complete(Config(summary={"provider": provider}), "Hello")

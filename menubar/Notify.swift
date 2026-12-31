@@ -10,6 +10,7 @@ import UserNotifications
     struct Memory {
         var started, meeting, folder: String?
         var title = ""
+        var failed = false  // its notes could not be written
         var live = false
         var trouble = 0  // answers in a row that said something is not being recorded
         var quiet = 0  // minutes
@@ -37,6 +38,8 @@ import UserNotifications
         m.quiet = m.live ? s["quiet_minutes"] as? Int ?? 0 : 0
         m.cut = Recorder.cutOff(s)
         m.now = []
+        m.failed = !m.live && m.meeting.flatMap { (s["jobs"] as? [String: String])?[$0] }?.hasPrefix("notes failed") == true
+        if m.failed { m.now.insert(.notes) }
         if m.trouble > 0 { m.now.insert(.trouble) }
         if m.quiet > 0 { m.now.insert(.quiet) }
         if m.cut != nil, let c = s["cut_off"] as? [String: Any] {
@@ -57,6 +60,7 @@ import UserNotifications
         switch kind {
         case .trouble: ("Something may not be recorded", "Click to see what is wrong.")
         case .quiet: ("Still recording?", "Nothing has been said for \(m.quiet) minutes.")
+        case .notes where m.failed: ("The notes were not written", "Open Keepalong to see why, and to try again.")
         case .stopped: ("Recording stopped", m.cut ?? "")
         case .notes: ("Notes are ready", m.title)
         case .language: ("Which language was that?", "Keepalong did not understand it well. Click to choose the language.")
@@ -132,7 +136,7 @@ import UserNotifications
             // An old notice must not stop the next meeting.
             if r.recording, memory.live, memory.started == started { await r.stop() } else { return show() }
             if r.message != nil { show() }
-        case .notes:
+        case .notes where !memory.failed:
             await r.loadRecent()  // its name is in there
             if !r.recording, r.about != nil { r.choose(nil) }
             Transcript.show(folder: URL(fileURLWithPath: folder), .notes, r: r)
@@ -187,6 +191,8 @@ extension Notify {
         precondition(run(good + stopped + written) == [.notes], "notes are said once")
         precondition(run(good + gone + written) == [.notes], "a stop between two answers counts")
         precondition(run(good + times(1, status(nil, jobs: ["A": "notes done"]), open: true) + written) == [], "the window already shows the notes")
+        let failed = times(2, status(nil, jobs: ["A": "notes failed: signed out"]))
+        precondition(run(good + stopped + failed) == [.notes] && words(.notes, Memory(failed: true)).title.contains("not written"), "failed notes are said")
         precondition(run(written) == [] && run(good + times(1, status(nil, jobs: ["B": "notes done"]))) == [], "only the recording just made")
         precondition(run(good + stopped + times(1, status("11:00", jobs: ["A": "notes done"]))) == [], "no notes of the last meeting during the next")
         precondition(run(times(1, status(context: "conference")) + written) == [], "a conference says nothing about notes")

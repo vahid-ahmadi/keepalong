@@ -26,7 +26,7 @@ from datetime import timedelta
 from pathlib import Path
 from socketserver import TCPServer
 
-from . import agents, conference, engines, languages, notes, providers, storage, todo
+from . import agents, conference, config, engines, languages, notes, providers, storage, todo
 from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import MAC_LANGUAGES, CalledOff, ConferenceRouter, MeetingRouter, Recording, Spool, shrink
 from .transcribe import RATE, Segmenter
@@ -35,6 +35,7 @@ TOKEN_FILE = SUPPORT / "token"
 AUDIO = re.compile(r"audio-(mic|system|device)(-\d{4}-\d\d-\d\d-\d{6})?\.wav")  # as recorder._audio names them
 BEAT = 30  # seconds between two signs of life while recording
 NEWS = timedelta(hours=12)  # a recording that broke off longer ago is no news
+MISSED = "transcription failed for a part of it ({} times)"
 LAST_WORDS = "Writing down the last sentences of "  # a job the window shows as it is
 SAVED_AUDIO = "Saved audio of "  # and one it does not show
 NO_MODEL = "transcription failed, because the speech model did not start. The sound is kept for a week, and Keepalong tries again every hour"
@@ -62,6 +63,7 @@ class Daemon:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         LOG_DIR.mkdir(parents=True, exist_ok=True)
+        self.put_aside: float | None = None  # when a config.json with a mistake in it was, once that is said
         self.whisper_log = (LOG_DIR / "whisper-server.log").open("ab")
         self.whisper = engines.make(cfg, self.whisper_log)
         self.rec: Recording | None = None
@@ -85,13 +87,20 @@ class Daemon:
 
     def _recover(self):
         """Close recordings that a crash or a power cut left open, and write down the sound they left."""
+        for left in SUPPORT.glob(".input-*.wav"):  # the copy of a file that was being written down
+            left.unlink(missing_ok=True)
         wavs = []  # listed now, before a new recording can start one of its own
         broken_off = self._broken_off()
         for c in conference.all_conferences(self.cfg):
             wavs += [p for p in c.root.glob("audio-*.wav") if (m := AUDIO.fullmatch(p.name)) and m[2]]
         for folder in storage.meetings(self.cfg.meetings)[:20]:
             meta = storage.read_meta(folder)
-            if not meta.get("start") or meta.get("end") or "source_file" in meta or meta.get("context") != "meeting":
+            if not meta.get("start") or meta.get("end"):
+                continue
+            if "source_file" in meta:
+                self._cut_short(folder, meta)
+                continue
+            if meta.get("context") != "meeting":
                 continue
             try:
                 wavs += [p for p in folder.glob("audio-*.wav") if AUDIO.fullmatch(p.name)]
@@ -111,6 +120,16 @@ class Daemon:
                     broken_off = None
                 time.sleep(3600)  # for what could not be written yet: no speech model, a drive that is away
         threading.Thread(target=run, daemon=True).start()
+
+    def _cut_short(self, folder: Path, meta: dict):
+        """A file that was being written down when the last recorder died. Its sound is still where it was."""
+        try:
+            storage.update_meta(folder, end=datetime.now().isoformat(timespec="seconds"), interrupted=True)
+            if datetime.now() - datetime.fromisoformat(meta["start"]) < NEWS:
+                self.jobs[folder.name] = "failed: Keepalong was closed before the whole file was written down. Transcribe it again"
+            log(f"closed {folder.name}, a file that was only partly written down")
+        except (OSError, ValueError) as e:
+            log(f"could not close {folder.name}: {e}")
 
     def _late_notes(self, folder: Path):
         """The notes that a recording would have got when it stopped. Conferences get theirs from the scheduler."""
@@ -517,6 +536,16 @@ class Daemon:
         saved.save()
         return {"ok": True, "keep_audio": saved.keep_audio}
 
+    def set_notes_language(self, value: str) -> dict:
+        """The language of notes and digests: any name, or "same" for the one that was spoken."""
+        value = " ".join(str(value).split())[:40]
+        if not value:
+            return {"ok": False, "error": "Name a language, or \"same\" for the one that was spoken."}
+        saved = load()
+        saved.notes_language = self.cfg.notes_language = "same" if value.lower() == "same" else value
+        saved.save()
+        return {"ok": True, "notes_language": saved.notes_language}
+
     def set_auto_notes(self, on: bool) -> dict:
         """Write notes when a recording stops, which sends its text to the chosen AI."""
         saved = load()
@@ -672,6 +701,8 @@ class Daemon:
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
             return {"ok": False, "error": str(e)}
         spoken, heard = None, 0
+        late = threading.Timer(wait + 25, proc.kill)  # a microphone that sends nothing must not stay on
+        late.start()
         try:
             while spoken is None and (seg.cur or heard < wait * RATE * 2):
                 data = proc.stdout.read(3200)
@@ -680,6 +711,7 @@ class Daemon:
                 heard += len(data)
                 spoken = next((pcm for _, pcm in seg.feed(data)), None)
         finally:
+            late.cancel()
             proc.terminate()
             proc.wait()
         try:
@@ -717,7 +749,7 @@ class Daemon:
             self.beginning = None
             self.starting.release()
 
-    def _start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None) -> dict:
+    def _start(self, title=None, sources=None, event=None, context="meeting", conf_ref=None, language=None, call=False) -> dict:
         language, error = self._language(language)
         if error:
             return {"ok": False, "error": error}
@@ -760,6 +792,7 @@ class Daemon:
                                                   "a drive, connect it. Or choose another folder in Settings > Change "
                                                   "Recordings Folder."}
             rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
+            rec.call = bool(call)
             rec.called_off, rec.on_capture = self.called_off, lambda: self._keep_mark(rec)
             self.beginning = rec
             try:
@@ -819,7 +852,7 @@ class Daemon:
                 if rec.unwritten:
                     self.kept[rec.spool.folder] = name
                 # Whatever happened, it is no longer being finished.
-                self.jobs[name] = NO_MODEL if rec.unwritten else LOST if rec.lost else "transcribed"
+                self.jobs[name] = NO_MODEL if rec.unwritten else LOST if rec.lost else MISSED.format(rec.missed) if rec.missed else "transcribed"
                 with self.lock:
                     if not self.rec and not any(v.startswith(("transcribing", "finishing")) for v in self.jobs.values()):
                         self.whisper.stop()
@@ -859,6 +892,8 @@ class Daemon:
         folder = storage.find(self.cfg.meetings, ref)
         if not folder:
             return {"ok": False, "error": f"No meeting or talk matches {ref!r}."}
+        if not agents.spoken(folder):  # an AI would make something up
+            return {"ok": False, "error": "Nobody said a word in this recording, so there is nothing to write notes about."}
         conf_root = next((p for p in [folder, *folder.parents] if (p / "conference.json").exists()), None)
 
         def run():
@@ -1020,6 +1055,8 @@ class Daemon:
                 rec.start()
                 rec.threads[0].join()
                 rec.stop()
+                if rec.missed and not rec.said:
+                    rec.errors["speech"] = "the speech model could not write it down"
                 with self.lock:
                     if not self.rec:
                         self.whisper.stop()
@@ -1031,11 +1068,15 @@ class Daemon:
                     with self.work_lock:
                         router.conf.reopen([e for e in silent if router.conf.has_words(e)])
                     self.conference_work(router.conf, force=True, notes_on=do_summary)
-                elif do_summary:
+                elif do_summary and agents.spoken(folder):
                     self._meeting_notes(folder)
+                if rec.missed and self.jobs[key] in ("transcribed", "notes done"):
+                    self.jobs[key] = self.jobs[key].replace("transcribed", "written down") + ", but " + MISSED.format(rec.missed)
             except Exception as e:
                 self.jobs[key] = f"failed: {e}"
                 log(traceback.format_exc())
+                if conf_ref is None and not agents.spoken(folder) and {p.name for p in folder.iterdir()} <= {"meta.json", "transcript.txt"}:
+                    shutil.rmtree(folder, ignore_errors=True)  # made for this file, and empty: it would stay in the list
         threading.Thread(target=run, daemon=True).start()
         return {"ok": True, "meeting": storage.ident(self.cfg.meetings, folder), "path": str(folder)}
 
@@ -1058,6 +1099,17 @@ class Daemon:
     def _busy(state: str) -> bool:
         return state.startswith(("finishing", "writing", "transcribing"))
 
+    def _check_settings(self):
+        """Say it once when config.json was edited by hand and put aside, whenever that is noticed."""
+        try:
+            when = config.beside("broken").stat().st_mtime
+        except OSError:
+            return
+        if when != self.put_aside:
+            self.put_aside = when
+            if time.time() - when < NEWS.total_seconds():
+                self.jobs["Settings"] = f"failed: config.json had a mistake in it and is now {config.beside('broken').name}. Check that your settings are right"
+
     def _job(self) -> str | None:
         """The one line about background work worth showing: what is being done, else what failed last.
         Empty for work that nobody needs to see, but that an update has to wait for."""
@@ -1069,12 +1121,15 @@ class Daemon:
     def status(self) -> dict:
         self.cfg.find_agents()
         with self._look():
+            self._check_settings()
             rec, new = self.rec, self.beginning  # once: they can change meanwhile
             job = self._job()
             starting = bool(new and new.threads and not rec)
             if starting:
                 job = f"Starting. The {'sound' if new.sources == ['system'] else 'microphone'} is already on."
-            s = {"recording": bool(rec), "starting": starting, "cut_off": self._cut_off(), "job": job, "meetings_dir": str(self.cfg.meetings),
+            s = {"recording": bool(rec), "starting": starting, "cut_off": self._cut_off(), "job": job,
+                 "notes_language": self.cfg.notes_language,
+                 "working": any(self._busy(v) or v.startswith("downloading") for v in list(self.jobs.values())), "meetings_dir": str(self.cfg.meetings),
                  "notes_provider": providers.resolve(self.cfg)[0], "jobs": dict(self.jobs),
                  "default_language": self.cfg.language, "detect_among": self.cfg.detect_among, "keep_audio": self.cfg.keep_audio,
                  "words": self.cfg.words, "my_name": self.cfg.my_name,
@@ -1102,7 +1157,7 @@ def serve(cfg: Config | None = None):
         ("GET", "/status"): lambda b: d.status(),
         ("POST", "/start"): lambda b: d.start(b.get("title"), b.get("sources"), b.get("event"),
                                               b.get("context", "meeting"), b.get("conference"),
-                                              b.get("language")),
+                                              b.get("language"), b.get("call", False)),
         ("GET", "/languages"): lambda b: {
             "languages": {c: n for c, n in languages.LANGUAGES.items() if c in engines.known(cfg.engine)},
             "english_only_model": cfg.engine == "whisper" and languages.english_only(cfg.model)},
@@ -1114,6 +1169,7 @@ def serve(cfg: Config | None = None):
         ("POST", "/words"): lambda b: d.set_words(b["words"]),
         ("POST", "/name"): lambda b: d.set_name(b["name"]),
         ("POST", "/keep-audio"): lambda b: d.set_keep_audio(b["on"]),
+        ("POST", "/notes-language"): lambda b: d.set_notes_language(b["language"]),
         ("POST", "/auto-notes"): lambda b: d.set_auto_notes(b["on"]),
         ("POST", "/screen"): lambda b: d.set_screen(b["on"]),
         ("POST", "/folder"): lambda b: d.set_folder(b["path"]),

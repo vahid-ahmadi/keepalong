@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -26,7 +28,10 @@ def _which(name: str, *extra: str) -> str:
 
 def agent_bin(name: str) -> str:
     """Where an agent's command-line program is, or its bare name if this Mac has none."""
-    return _which(name, str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+    home = Path.home()
+    return _which(name, str(home / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", str(home / ".claude/local"),
+                  *(str(home / d) for d in (".volta/bin", ".bun/bin", ".npm-global/bin", "Library/pnpm")),
+                  *(str(p) for p in sorted(home.glob(".nvm/versions/node/*/bin"), key=lambda p: p.stat().st_mtime, reverse=True)))
 
 
 @dataclass
@@ -111,10 +116,50 @@ class Config:
         tmp.replace(CONFIG_FILE)
 
 
+def beside(kind: str) -> Path:
+    """config.broken.json: one with a mistake in it. config.last.json: the last one that was fine."""
+    return CONFIG_FILE.with_name(f"{CONFIG_FILE.stem}.{kind}{CONFIG_FILE.suffix}")
+
+
+def _read(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError("it is not a list of settings")
+    return data
+
+
+def _saved() -> dict:
+    """config.json. Edited by hand it can have a mistake: then it is put aside, and the last good one is used."""
+    last = beside("last")
+    try:
+        data = _read(CONFIG_FILE)
+        with suppress(OSError):
+            if not last.exists() or last.read_bytes() != CONFIG_FILE.read_bytes():
+                shutil.copyfile(CONFIG_FILE, last)
+        return data
+    except FileNotFoundError:  # another program is putting it aside right now
+        pass
+    except ValueError as e:
+        with suppress(OSError):
+            CONFIG_FILE.replace(beside("broken"))
+            beside("broken").touch()
+        print(f"{CONFIG_FILE} has a mistake in it ({e}). It is now {beside('broken').name}. "
+              + ("Your last good settings are used." if last.exists() else "The first settings are used."), file=sys.stderr)
+    try:
+        data = _read(last)
+        with suppress(OSError):
+            back = CONFIG_FILE.with_name(".config.back.tmp")
+            shutil.copyfile(last, back)
+            back.replace(CONFIG_FILE)
+        return data
+    except (OSError, ValueError):
+        return {}
+
+
 def load() -> Config:
     cfg = Config()
     if CONFIG_FILE.exists():
-        data = json.loads(CONFIG_FILE.read_text())
+        data = _saved()
         if "summary_model" in data and "summary" not in data:  # v0.1 config
             cfg.summary["model"] = data.pop("summary_model")
         for k, v in data.items():

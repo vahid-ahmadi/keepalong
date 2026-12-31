@@ -34,17 +34,21 @@ from .languages import AUTO, LANGUAGES, Tracker
 
 RATE = 16000
 FRAME = 480  # 30 ms
-NOISE = re.compile(r"^[\[\(\*♪].*[\]\)\*♪]$")
+NOISE = re.compile(r"^(?:♪.*♪|(?:[\[(*♪][^\])*♪]*[\])*♪]\s*)+)$")  # also several in a row, but not words between two
 # Latin/Arabic/Indic ends need a space after them ("0.8%" stays whole); CJK ends don't.
 SENTENCE_END = re.compile(r"(?<=[.!?؟۔।॥።])\s+|(?<=[。！？])")
+SIGNS = re.compile(r"(?<=\d)(?!,\d{3}(?!\d))[.,:/-](?=\d)|(?<!\S)[-\u2212](?=\d)")  # not the comma in 1,000
 GHOSTS = {"you", "thanks for watching", "thank you for watching", "bye", "thank you",
           "please subscribe", "ご視聴ありがとうございました", "продолжение следует", "시청해주셔서 감사합니다"}
 GHOST_MARKS = ("amaraorg", "dimatorzok")  # subtitle credits Whisper adds in many languages
 
 
 def sentence_key(s: str) -> str:
-    """Letters, digits and combining marks (vowel signs in Hindi, Thai...) of any script, lowercased."""
-    return "".join(ch for ch in s.lower() if ch == " " or unicodedata.category(ch)[0] in "LNM").strip()
+    """Letters, digits and combining marks (vowel signs in Hindi, Thai...) of any script, lowercased. Also what makes
+    a number another one: 3.5 is not 35, and -2 is not 2."""
+    s = s.lower()
+    signs = {m.start() for m in SIGNS.finditer(s)}
+    return "".join(ch for i, ch in enumerate(s) if ch == " " or i in signs or unicodedata.category(ch)[0] in "LNM").strip()
 
 
 def letters(text: str) -> int:

@@ -108,7 +108,7 @@ import CryptoKit
             let (zip, _) = try await URLSession.shared.download(from: link)
             guard SHA256.hash(data: try Data(contentsOf: zip)).map({ String(format: "%02x", $0) }).joined() == digest else { throw Trouble("The download was damaged.") }
             await r.refresh()
-            if r.recording || r.job != nil { throw Trouble("Keepalong is recording or still writing. Update when it has finished.") }
+            if r.recording || r.working { throw Trouble("Keepalong is recording or still writing. Update when it has finished.") }
             let mine = Bundle.main.bundleURL
             let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: mine, create: true)
             let (code, output) = await run("/usr/bin/ditto", ["-xk", zip.path, folder.path])

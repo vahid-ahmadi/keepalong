@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 import wave
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -29,7 +29,10 @@ STALL_S = 4  # a source sends sound all the time, silence too; after this long w
 GAP_S = 3  # sound this far behind the clock means the Mac slept or a device was away
 STEADY_S = 60  # a source that ran this long was fine, so losing it is a new problem
 LOAD_S = 23  # the start waits this long for the speech model: the terminal and an AI give up after 30 s
+STANDSTILL_S = 600  # no sentence was finished for this long after a stop: the speech model hangs
+FAILING = "The speech model keeps failing, so new words are not written down. Stop, and start the recording again"
 LOW_DISK = 500_000_000
+ONE_SIDED_S = 180
 QUIET_MIN = 30  # nobody said a word for this long: perhaps someone forgot to stop
 PLAIN_TITLES = {"meeting", "call", "webinar"}  # what the window calls a recording without a name
 CORRECT_S = 120  # lines this recent are rewritten if they turn out to be in another language
@@ -70,7 +73,7 @@ class MeetingRouter:
         """Replace a line; an empty old one is inserted, an empty new one removed."""
         with self.lock:
             p = self.folder / "transcript.txt"
-            storage.write_atomic(p, storage.corrected(p.read_text(), old, new))
+            storage.write_atomic(p, storage.corrected(p.read_text(errors="surrogateescape"), old, new), errors="surrogateescape")
 
     def text(self, when: datetime) -> str:
         """The transcript with the lines of that time."""
@@ -265,6 +268,9 @@ class Recording:
         self.errors: dict[str, str] = {}
         self.error: str | None = None  # the files can't be written
         self.audio_lost = False
+        self.call = False  # started as a call, so someone else should be heard
+        self.said = Counter()  # lines written, by label
+        self.missed = self.missed_in_a_row = 0  # utterances the speech model failed to write down
         self.threads: list[threading.Thread] = []
         self.write_lock = threading.Lock()
         self.stopping = False
@@ -409,7 +415,10 @@ class Recording:
     def stop(self):
         self._end_capture()
         self.jobs.put(None)
-        self.worker.join(600)  # let queued utterances finish
+        left = None
+        while self.worker.is_alive() and (waiting := self.jobs.qsize()) != left:  # a long file takes long; only a standstill ends it
+            left = waiting
+            self.worker.join(STANDSTILL_S)
         if self.awake:
             self.awake.terminate()
             self.awake.wait()
@@ -519,8 +528,9 @@ class Recording:
         r = subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", path, str(tmp)],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            self.errors["file"] = f"afconvert failed: {r.stderr.strip()}"
-            self.log(self.errors["file"])
+            tmp.unlink(missing_ok=True)
+            self.errors["file"] = "macOS can't read this file. Choose a sound or video file"
+            self.log(f"afconvert failed: {r.stderr.strip()}")
             return
         start = getattr(self, "file_start", None) or datetime.fromisoformat(storage.read_meta(self.folder)["start"])
         with wave.open(str(tmp), "rb") as w:
@@ -788,9 +798,12 @@ class Recording:
                 text, used, clear = self.whisper.identify(pcm, self.language, self.tracker)
             except Exception as again:  # keep recording even if one chunk fails
                 self.log(f"{len(pcm) / 2 / RATE:.0f} s of speech could not be written down: {again}")
+                self.missed += 1
+                self.missed_in_a_row += 1
                 if file:
                     self._spool("failed", file)
                 return
+        self.missed_in_a_row = 0
         if self.spool and self.tracker.current != self.spool.known.get("heard"):
             self._spool("know", self.tracker.current)
         seconds = len(pcm) / 2 / RATE
@@ -801,6 +814,7 @@ class Recording:
         line = self._line(when, label, kept)
         saved = True
         if kept:
+            self.said[label] += 1
             if file:
                 self._spool("writing", file, line)
             saved = self._write(when, line)
@@ -933,6 +947,12 @@ class Recording:
         minutes = int((time.time() - self.last_words) / 60)
         return minutes if minutes >= QUIET_MIN and not self.no_model and isinstance(self.router, MeetingRouter) else 0
 
+    def _one_sided(self) -> bool:
+        """You have been talking for a while, and the Mac has not played a sound: the others may be missing."""
+        info = self.signal.get("system")
+        return bool(self.call and "mic" in self.sources and info and info["bytes"] and info["last_sound"] is None
+                    and self.said[self.cfg.labels.get("mic", "Mic")] >= 5 and time.time() - self.started.timestamp() > ONE_SIDED_S)
+
     def _low_disk(self) -> str | None:
         try:
             free = shutil.disk_usage(self.folder).free
@@ -944,8 +964,9 @@ class Recording:
         return {
             **self.router.info(self.cfg.meetings),
             "started": self.started.isoformat(timespec="seconds"),
-            "error": self.error or self._model_error() or self._low_disk(),
+            "error": self.error or self._model_error() or (FAILING if self.missed_in_a_row >= 3 else None) or self._low_disk(),
             "quiet_minutes": self._quiet(),
+            "one_sided": self._one_sided(),
             "sources": {s: self._source_state(s) for s in self.sources},
             "screen": {"on": bool(self.screen and self.screen.poll() is None), "count": self.screen_count,
                        "error": self.screen_error},

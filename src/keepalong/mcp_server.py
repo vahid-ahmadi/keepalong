@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 import secrets
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -55,6 +56,8 @@ def _daemon(path, body=None) -> dict:
         return call(path, body)
     except DaemonDown as e:
         return {"ok": False, "error": str(e), "daemon_down": True}
+    except TimeoutError:
+        return {"ok": False, "error": "The recorder did not answer in time. It may still be working on this: see recording_status."}
 
 
 def _meeting(ref):
@@ -62,6 +65,15 @@ def _meeting(ref):
     if not m:
         raise ToolError(f"Nothing matches {ref!r}; see list_meetings." if ref else "No recordings yet.")
     return m
+
+
+def _only(ref):
+    """The one to write notes in. A name that fits several is not guessed: the notes of another one would be replaced."""
+    several = storage.matches(_cfg().meetings, ref) if ref else []
+    if len(several) > 1:
+        names = "; ".join(storage.ident(_cfg().meetings, p) for p in several[:5])
+        raise ToolError(f"{len(several)} recordings match {ref!r}. Give the whole id of one: {names}")
+    return _meeting(ref)
 
 
 def _conf(ref):
@@ -117,7 +129,10 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
                                 language: str | None = None) -> dict:
                 """Transcribe an existing audio/video file (any format macOS reads) into a new meeting
                 folder. language: a name or code, or "auto"; default is the user's setting."""
-                return _daemon("/transcribe", {"path": path, "title": title, "summarize": write_notes,
+                file = Path(path).expanduser()
+                if not file.is_absolute():
+                    raise ToolError("Give the whole path of the file, starting with / or ~.")
+                return _daemon("/transcribe", {"path": str(file), "title": title, "summarize": write_notes,
                                                "language": language})
 
     @tool("Recording status", READS)
@@ -215,7 +230,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         and '## My questions' are kept); without sections the file is replaced. Meetings: Summary,
         Key points, Action items (each "- [ ] who does what (by when)"), Open questions. Talks: Summary,
         Key points. Items the user has ticked stay ticked."""
-        return {"saved": str(notes.save(_meeting(meeting), markdown, []))}
+        return {"saved": str(notes.save(_only(meeting), markdown, []))}
 
     if control:  # writing notes is not offered over read-only HTTP
         tool("Save notes", CHANGES)(save_notes)
@@ -317,7 +332,7 @@ def build(control: bool = True, http: bool = False) -> MCPServer:
         @tool("Generate notes", REWRITES)
         def generate_notes(meeting: str | None = None) -> dict:
             """Have the configured notes provider (re)write notes.md for a meeting or talk."""
-            return _daemon("/notes", {"target": storage.ident(_cfg().meetings, _meeting(meeting))})
+            return _daemon("/notes", {"target": storage.ident(_cfg().meetings, _only(meeting))})
 
         @tool("Write a day digest", REWRITES)
         def day_digest(conference: str | None = None, day: str | None = None) -> dict:

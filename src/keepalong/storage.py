@@ -103,22 +103,25 @@ def ident(root: Path, folder: Path) -> str:
 
 
 def find(root: Path, ref: str | None) -> Path | None:
-    """A meeting/talk by id (path relative to the meetings folder), unique substring, or None for the latest."""
+    """A meeting/talk by id (path relative to the meetings folder), part of it (the latest one that has it), or None for the latest."""
     items = meetings(root)
     if not items:
         return None
     if not ref:  # an empty one only if there is nothing else
         return next((p for p in items if any(LINE.match(l) for l in lines(p))), items[0])
-    for p in items:
-        if ident(root, p) == ref or p.name == ref:
-            return p
-    hits = [p for p in items if ref.lower() in ident(root, p).lower()]
-    return hits[0] if hits else None
+    return next(iter(matches(root, ref, items)), None)
 
 
-def write_atomic(p: Path, text: str) -> None:
+def matches(root: Path, ref: str, items: list[Path] | None = None) -> list[Path]:
+    """What `ref` can mean, the latest first. Its exact id or folder name means only that one."""
+    items = meetings(root) if items is None else items
+    exact = [p for p in items if ident(root, p) == ref] or [p for p in items if p.name == ref][:1]
+    return exact or [p for p in items if ref.lower() in ident(root, p).lower()]
+
+
+def write_atomic(p: Path, text: str, errors: str = "strict") -> None:
     tmp = p.with_name(f".{p.name}.tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, errors=errors)
     tmp.replace(p)
 
 
@@ -151,7 +154,7 @@ def corrected(text: str, old: str, new: str) -> str:
 
 def lines(folder: Path) -> list[str]:
     p = folder / "transcript.txt"
-    return p.read_text().splitlines() if p.exists() else []
+    return p.read_text(errors="replace").splitlines() if p.exists() else []  # one damaged file must not hide the others
 
 
 def notes_path(folder: Path) -> Path:
@@ -180,7 +183,7 @@ def summary_info(folder: Path, root: Path | None = None) -> dict:
         "start": meta.get("start"),
         "end": meta.get("end"),
         "lines": len(spoken),
-        "has_notes": notes_path(folder).exists() and "## Summary" in notes_path(folder).read_text(),
+        "has_notes": notes_path(folder).exists() and "## Summary" in notes_path(folder).read_text(errors="replace"),
         "path": str(folder),
     }
 
@@ -198,7 +201,7 @@ def search(root: Path, query: str, limit: int = 30, context: int = 1) -> list[di
             out.append({"meeting": ident(root, folder), "line": 0, "text": f"Title: {title}"})
         notes = notes_path(folder)
         out += [{"meeting": ident(root, folder), "line": 0, "text": f"Notes: {l.strip()}"}
-                for l in (notes.read_text().splitlines() if notes.exists() else []) if all(w in l.lower() for w in words)][:3]
+                for l in (notes.read_text(errors="replace").splitlines() if notes.exists() else []) if all(w in l.lower() for w in words)][:3]
         if len(out) >= limit:
             return out[:limit]
         text = lines(folder)
