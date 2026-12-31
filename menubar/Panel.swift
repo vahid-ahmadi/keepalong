@@ -247,6 +247,7 @@ struct Panel: View {
         Button { r.showInFinder(); close() } label: { Label("Folder", systemImage: "folder") }.help("Show the files in Finder")
     }
 
+    static let links = "https://github.com/vahid-ahmadi/keepalong/blob/main/docs/GUIDE.md#a-calendar-link"
     static let legal = "https://github.com/vahid-ahmadi/keepalong/blob/main/LEGAL.md"
 
     func point(_ icon: String, _ name: String, _ text: String) -> some View {
@@ -363,7 +364,8 @@ struct Panel: View {
                         Text("Keepalong shows your next meeting, with a button to record it. Which calendar do you use?")
                             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4).padding(.vertical, 2)
-                        ForEach([("Google", "Gmail or Google Workspace"), ("Microsoft", "Microsoft 365, Outlook.com or Exchange"), ("Apple", "iCloud, or all calendars on this Mac")], id: \.0) { kind, note in
+                        ForEach([("Google", "Gmail or Google Workspace"), ("Microsoft", "Microsoft 365, Outlook.com or Exchange"), ("Apple", "iCloud, or all calendars on this Mac"),
+                                 ("Calendar Link", "From the web, without adding an account")], id: \.0) { kind, note in
                             Button { Task { await r.setCalendar(true, kind) } } label: { model(kind, note, "") }
                         }
                         HStack {
@@ -380,6 +382,27 @@ struct Panel: View {
 
     /// The account they chose is not on this Mac yet. The sign-in is macOS's own.
     @ViewBuilder func addAccount(_ kind: String) -> some View {
+        if kind == Calendars.link { addLink } else { addSignIn(kind) }
+    }
+
+    /// Pasted in Calendar, not here: the link is as good as a password, and Calendar already reads such links and repeats of meetings.
+    @ViewBuilder var addLink: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Use a calendar link").font(.system(size: 12, weight: .semibold))
+            ForEach(["1. Copy the private iCal (ICS) link of your calendar on the web. Keep it secret.",
+                     "2. In Calendar, choose File > New Calendar Subscription and paste it.",
+                     "3. Set Auto-refresh to Every 5 minutes, or changes arrive late."], id: \.self) {
+                Text($0).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Where Is the Link?") { open(Self.links) }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.brand)
+        }.padding(.horizontal, 4).padding(.vertical, 2)
+        HStack(spacing: 5) {
+            Button("Done") { r.adding = nil }.buttonStyle(Tile())
+            Button("Open Calendar") { Calendars.openApp(); close() }.buttonStyle(Tile(main: true))
+        }
+    }
+
+    @ViewBuilder func addSignIn(_ kind: String) -> some View {
         Text("Add your \(kind) account to this Mac").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 4).padding(.top, 2)
         Text("In System Settings, choose \(kind == "Microsoft" ? "Microsoft Exchange" : kind), sign in and turn Calendars on. Keepalong never sees your password.")
             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.bottom, 3)
@@ -407,6 +430,7 @@ struct Panel: View {
             }
             Divider()
             Button("Add a Google or Microsoft Account…") { Calendars.addAccount(); close() }
+            Button("Use a Calendar Link…") { Task { await r.setCalendar(true, Calendars.link) } }
         }
     }
 

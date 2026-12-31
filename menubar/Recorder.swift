@@ -77,7 +77,7 @@ struct Offer: Equatable {
     private var cleared: String?  // time of the last line the cross removed from the menu
     @Published var events: [Event] = []  // meetings in the calendar, now or soon
     @Published var calendar = Calendars.on
-    @Published var adding: String?  // "Google" or "Microsoft", until that account is on this Mac
+    @Published var adding: String?  // "Google" or "Microsoft", until that account is on this Mac, or a calendar link
     private var looked = Date.distantPast  // when the calendar was last read
     @Published var busy: String?
     @Published var starting = false  // the microphone is on, and the speech model still loads
@@ -343,7 +343,7 @@ struct Offer: Equatable {
         if new != events { events = new }
     }
 
-    /// The kind is "Apple", "Google" or "Microsoft" when someone was asked which one they use.
+    /// The kind is "Apple", "Google", "Microsoft" or a link when someone was asked which one they use.
     func setCalendar(_ on: Bool, _ kind: String = "Apple") async {
         message = nil
         adding = nil

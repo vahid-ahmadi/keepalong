@@ -47,6 +47,7 @@ struct Event: Identifiable, Equatable {
         switch kind {
         case "Google": found.contains { $0.type == .calDAV && $0.title.caseInsensitiveCompare("iCloud") != .orderedSame }
         case "Microsoft": found.contains { $0.type == .exchange }
+        case link: false  // a subscription may be one to public holidays, so its steps stay until "Done"
         default: true
         }
     }
@@ -94,6 +95,12 @@ struct Event: Identifiable, Equatable {
                                    options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
+    static let link = "Calendar Link"
+    static func openApp() {
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
+            NSWorkspace.shared.openApplication(at: app, configuration: .init())
+        }
+    }
     static func addAccount() { settings("com.apple.Internet-Accounts-Settings.extension") }
     static func settings(_ pane: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:\(pane)")!)

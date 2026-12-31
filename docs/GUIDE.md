@@ -114,7 +114,7 @@ When a meeting with a call link starts, a notice asks whether to record it; **Te
 **Record** starts it with the meeting's name: both sides if the invitation has a link to a call, otherwise only the microphone.
 Nothing records by itself.
 
-**Connect Your Calendar** in the window asks which one you use: Google, Microsoft or Apple. It is there until you choose, or click **Don't Show Again**. If that account is not on
+**Connect Your Calendar** in the window asks which one you use: Google, Microsoft, Apple or a calendar link. It is there until you choose, or click **Don't Show Again**. If that account is not on
 your Mac yet, it opens the right page of System Settings.
 
 Keepalong reads the Mac's own calendar, so it works with every account in it:
@@ -124,8 +124,20 @@ Keepalong reads the Mac's own calendar, so it works with every account in it:
 | Apple | Already there |
 | Google | **Settings > Calendar > Add a Google or Microsoft Account**, choose Google, sign in and turn Calendars on |
 | Microsoft 365, Outlook.com | The same, with Microsoft Exchange. Some workplaces do not allow this |
+| Any calendar on the web | [A calendar link](#a-calendar-link), without adding an account |
 
 The sign-in is macOS's own; Keepalong never sees it. The same menu hides calendars you do not want, such as a colleague's.
+
+### A calendar link
+
+1. Copy the private link of your calendar:
+   - **[Google](https://support.google.com/calendar/answer/37648):** on the web, open the settings of that calendar and copy **Secret address in iCal format**.
+   - **[Outlook](https://support.microsoft.com/office/share-your-calendar-in-outlook-com-or-outlook-on-the-web-7ecef8ae-139c-40d9-bae2-a23977ee58d5):** on the web, open **Settings > Shared calendars**, publish the calendar and copy the **ICS** link.
+2. In the Mac's Calendar app, choose **File > New Calendar Subscription** and paste it. It must begin with `https://`.
+3. Set **Auto-refresh** to **Every 5 minutes**. Changes can still arrive late.
+
+Anyone with this link can read that calendar, so keep it secret. Keepalong never sees it: it reads the calendar from your Mac. Some
+workplaces turn these links off.
 
 ## Video
 
