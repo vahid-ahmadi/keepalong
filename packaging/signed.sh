@@ -44,6 +44,7 @@ if [ -n "$HARD" ]; then
   has "$RT/bin/capture" com.apple.security.device.audio-input
   has "$RT/python/bin/python3" com.apple.security.device.audio-input
   has "$RT/python/bin/python3" com.apple.security.cs.disable-library-validation
+  has "$RT/bin/tiny" com.apple.security.cs.allow-jit
 fi
 
 # The words matter, not the exit code: a Mac with these checks turned off accepts everything.

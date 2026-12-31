@@ -418,16 +418,6 @@ def test_a_damaged_meta_file_does_not_hide_the_recordings(cfg):
     assert d.recent()["recordings"][0]["title"] == f.name and d.live()["lines"]
 
 
-def test_the_larger_speech_model_is_offered_until_someone_chooses(cfg, monkeypatch):
-    monkeypatch.setattr(engines, "apple_available", lambda: True)
-    monkeypatch.setattr(Daemon, "_prepare", lambda self: None)
-    cfg.engine = engines.APPLE
-    d = daemon(cfg)
-    assert d.status()["ask_model"] is True
-    assert d.set_model(engines.APPLE)["ok"]
-    assert d.status()["ask_model"] is False and settings.load().speech_chosen is True
-
-
 def test_claude_uses_the_best_model_and_falls_back(cfg, tmp_path, monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr(providers, "SUPPORT", tmp_path / "s")

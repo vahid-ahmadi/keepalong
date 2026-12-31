@@ -235,7 +235,9 @@ enum Brand {
     shot("missing") { r in r.missing = "codex" }
     shot("connect") { r in r.needsAI = true; r.recent = [] }
     shot("sign-in") { r in r.turns = [Turn(q: "What was decided?", a: "Claude Code could not answer. If you are signed out, sign in below, then try again.", failed: true, signIn: "claude")] }
-    shot("model-apple") { r in r.askModel = true; r.appleSpeech = true; r.speechModel = "apple" }
+    shot("language-known") { r in r.offer = Offer(["language": "is", "name": "Icelandic", "megabytes": 78]); r.speechModel = "apple" }
+    shot("language-unclear") { r in r.offer = Offer(["language": NSNull(), "choices": ["is": "Icelandic"]]); r.speechModel = "apple" }
+    precondition(Offer(nil) == nil && Offer(["choices": ["is": "Icelandic"]])?.language == nil, "an offer is misread")
     shot("model-none") { r in r.speechModel = "none"; r.recent = [] }
     let now = Date.now
     func event(_ title: String, _ from: Double, _ to: Double, online: Bool = false, allDay: Bool = false, off: Bool = false) -> Event {

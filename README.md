@@ -21,7 +21,8 @@ and lets Claude, Codex or another AI answer from it while it happens.**
 - 🎙️&ensp;**Call, room or webinar.** One click in the menu bar. It hears the microphone and the sound of the call.
 - 🌍&ensp;**Up to 100 languages.** It listens for the languages of your Mac by itself. Choose any other in Settings.
 - ✨&ensp;**Ask while it happens.** Type a question, or open Claude or Codex on the live recording.
-- 📝&ensp;**Notes when you stop.** Summary, key points, action items and open questions.
+- 📝&ensp;**Notes when you stop.** Summary, key points and open questions. What is still to do is in one list to tick off.
+- 📅&ensp;**Your next meeting.** From your Google, Microsoft or Apple calendar, with one button to record it.
 - 🎬&ensp;**Voice, or voice and video.** Video films your screen too. Off until you choose it.
 - 🎓&ensp;**Conferences.** Load the programme and each talk gets its own transcript and notes.
 
@@ -38,16 +39,17 @@ and lets Claude, Codex or another AI answer from it while it happens.**
 ## Install
 
 **Download the app.** Open [Keepalong.dmg](https://github.com/vahid-ahmadi/keepalong/releases/latest/download/Keepalong.dmg) and drag
-Keepalong to Applications. The first time you open it, macOS blocks it, because it is not registered with Apple yet: go to **System Settings >
-Privacy & Security** and click **Open Anyway**.
+Keepalong to Applications. It is signed and checked by Apple; macOS shows the developer as AIENGINE LTD. The first time, macOS asks
+whether to open an app from the internet: click **Open**.
 
-**Or use Terminal.** One line, with no macOS warning:
+**Or use Terminal.** One line downloads it and opens it:
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/vahid-ahmadi/keepalong/main/get.sh)"
 ```
 
-Keepalong opens its window and puts an icon in the menu bar. The first time, choose a [speech model](docs/GUIDE.md#speech-models). [No icon?](docs/GUIDE.md#menu-bar)
+Keepalong opens its window and puts an icon in the menu bar. It uses the speech model built into macOS 26, and offers [another](docs/GUIDE.md#speech-models) if that one does not know your language.
+On macOS 14 and 15, choose one the first time. [No icon?](docs/GUIDE.md#menu-bar)
 To update, use **Settings > Check for Updates**.
 
 ## Use it with Claude or Codex

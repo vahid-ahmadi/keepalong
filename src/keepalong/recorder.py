@@ -21,7 +21,7 @@ from urllib.parse import quote, unquote
 
 from . import languages, storage
 from .config import SUPPORT, Config
-from .transcribe import FRAME, RATE, SENTENCE_END, Cleaner, Segmenter, Whisper
+from .transcribe import FRAME, RATE, SENTENCE_END, Cleaner, Segmenter, Whisper, letters
 
 PROBE_S = (2.5, 5.0, 9.0)  # until the language is known, listen in on a long utterance after this much speech
 MAC_LANGUAGES = languages.of_this_mac()
@@ -254,6 +254,7 @@ class Recording:
         self.tracker = languages.Tracker([*cfg.usual_languages, *MAC_LANGUAGES], cfg.detect_among)
         self.recent: deque = deque()  # (when, label, pcm, line, language) that may still need correcting
         self.heard: set[str] = set()  # languages with a clear sentence
+        self.certainty: dict[str, list[tuple[float, float]]] = {}  # label: (seconds, how sure the model was) of each utterance
         self.started = datetime.now()
         self.jobs: queue.Queue = queue.Queue()
         self.spool: Spool | None = None
@@ -804,6 +805,10 @@ class Recording:
         self.missed_in_a_row = 0
         if self.spool and self.tracker.current != self.spool.known.get("heard"):
             self._spool("know", self.tracker.current)
+        seconds = len(pcm) / 2 / RATE
+        sure = getattr(self.whisper, "certainty", None)  # only Apple's models say
+        if sure is not None and letters(text) >= languages.Tracker.DENSE * seconds:  # not noise or a breath
+            self.certainty.setdefault(label, []).append((seconds, sure))
         kept = self.cleaner.sentences(text, label, when)
         line = self._line(when, label, kept)
         saved = True
@@ -828,6 +833,13 @@ class Recording:
                 self._correct(before)
             except Exception as e:
                 self.log(f"correction error: {e}")
+
+    @property
+    def puzzled(self) -> bool:
+        """Someone spoke for a while, and the model was unsure all along: probably a language it does not know. In our tests
+        such speech stayed under 0.2, and English with a strong accent came to 0.4 or more."""
+        return any(len(x) >= 4 and (total := sum(s for s, _ in x)) >= 15 and sum(s * c for s, c in x) / total < 0.3
+                   for x in list(self.certainty.values()))
 
     def catch_up(self, file: Path):
         """Write down one sound that a crash left in the spool."""

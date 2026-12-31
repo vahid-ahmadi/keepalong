@@ -1,10 +1,10 @@
-// Four silent notices, for what someone should know while the window is closed. Each comes at most once per recording,
+// Five silent notices, for what someone should know while the window is closed. Each comes at most once per recording,
 // and goes away by itself when it is no longer true. macOS has the switch to turn them off.
 import AppKit
 import UserNotifications
 
 @MainActor final class Notify: NSObject, UNUserNotificationCenterDelegate {
-    enum Kind: String, CaseIterable { case trouble, quiet, stopped, notes }
+    enum Kind: String, CaseIterable { case trouble, quiet, stopped, notes, language }
 
     /// The recording under way, or the one just made, and what was already said about it.
     struct Memory {
@@ -49,6 +49,7 @@ import UserNotifications
             m.last = id
         }
         if !m.live, let id = m.meeting, (s["jobs"] as? [String: String])?[id] == "notes done" { m.now.insert(.notes) }
+        if !m.live, let offer = Offer(s["offer"] as? [String: Any]), offer.language == nil { m.now.insert(.language) }
         let sure = m.now.filter { $0 != .trouble || m.trouble >= patience }  // a passing hiccup must not use up the one notice
         let new = Kind.allCases.filter { sure.contains($0) && !m.told.contains($0) }
         m.told.formUnion(sure)
@@ -62,6 +63,7 @@ import UserNotifications
         case .notes where m.failed: ("The notes were not written", "Open Keepalong to see why, and to try again.")
         case .stopped: ("Recording stopped", m.cut ?? "")
         case .notes: ("Notes are ready", m.title)
+        case .language: ("Which language was that?", "Keepalong did not understand it well. Click to choose the language.")
         }
     }
 
@@ -221,6 +223,9 @@ extension Notify {
         precondition(run(written) == [] && run(good + times(1, status(nil, jobs: ["B": "notes done"]))) == [], "only the recording just made")
         precondition(run(good + stopped + times(1, status("11:00", jobs: ["A": "notes done"]))) == [], "no notes of the last meeting during the next")
         precondition(run(times(1, status(context: "conference")) + written) == [], "a conference says nothing about notes")
+        let unclear = times(3, ["recording": false, "offer": ["choices": ["is": "Icelandic"]]])
+        precondition(run(good + unclear) == [.language] && run(good + unclear + good) == [.language], "an unknown language is asked once")
+        precondition(run(good + times(3, ["recording": false, "offer": ["language": "is"]])) == [], "a language of this Mac is asked only in the window")
         let cut = ["meeting": "A", "title": "Call", "end": "2026-01-05T10:42:10"]
         func crashed(_ n: Int, open: Bool = false, _ cut: [String: String] = cut) -> [(s: [String: Any]?, trouble: Bool, open: Bool)] {
             times(n, ["recording": false, "jobs": [String: String](), "cut_off": cut], open: open)

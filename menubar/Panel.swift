@@ -481,8 +481,9 @@ struct Panel: View {
 
     @ViewBuilder var notices: some View {
         if r.iconHidden { hiddenCard }
-        if r.running, !r.recording, r.job == nil, r.askModel || r.speechModel == "none" { modelCard }
-        if r.running, !r.recording, r.calendar == nil, !r.recent.isEmpty, !r.askModel, r.speechModel != "none", r.askNotes == nil { calendarCard }
+        if r.running, !r.recording, r.job == nil, r.speechModel == "none" { modelCard }
+        if r.running, !r.recording, r.job == nil, let offer = r.offer { languageCard(offer) }
+        if r.running, !r.recording, r.calendar == nil, !r.recent.isEmpty, r.offer == nil, r.speechModel != "none", r.askNotes == nil { calendarCard }
         if !r.recording, let kind = r.adding { addCard(kind) }
         ForEach([r.message, r.job].compactMap { $0 }.filter { !$0.isEmpty } + r.problems, id: \.self) { text in
             Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -510,7 +511,35 @@ struct Panel: View {
         }.modifier(Card()).padding(.top, 6)
     }
 
-    /// Asked once, before the first recording: the model decides how good every transcript is.
+    /// Apple's model is the default. This comes up for a language it does not know, and "Not Now" is remembered.
+    func languageCard(_ offer: Offer) -> some View {
+        func add(_ code: String) { Task { await r.send("/add-language", ["language": code], "Saving…") } }
+        let known = offer.language != nil
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "globe").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
+                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(known ? "Do you record in \(offer.name)?" : "Which language was that?").font(.system(size: 12.5, weight: .semibold))
+                    Text(known ? "Apple's speech model doesn't know it, but tinyasr does. It is less accurate in English. You can change it in Settings."
+                         : "Apple's speech model was not sure of the words. If it doesn't know your language, Keepalong downloads tinyasr (70 languages, 40 to 80 MB).")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(.horizontal, 4).accessibilityElement(children: .combine)
+            HStack(spacing: 5) {
+                Button("Not Now") { Task { await r.send("/add-language", [:], "Saving…") } }.buttonStyle(Tile())
+                if let code = offer.language {
+                    Button(offer.megabytes > 0 ? "Download, \(offer.megabytes) MB" : "Use tinyasr") { add(code) }.buttonStyle(Tile(main: true))
+                } else {
+                    Menu("Choose Language") {
+                        ForEach(offer.choices.sorted { $0.value < $1.value }, id: \.key) { code, name in Button(name) { add(code) } }
+                    }.menuStyle(.button).buttonStyle(Tile(main: true)).menuIndicator(.hidden)
+                }
+            }
+        }.disabled(r.busy != nil).modifier(Card()).padding(.top, 6)
+    }
+
+    /// Before the first recording, where macOS has no speech model of its own.
     var modelCard: some View {
         func pick(_ model: String, _ name: String, _ note: String, main: Bool = false) -> some View {
             Button { Task { await r.send("/speech-model", ["model": model], "Saving…") } } label: {
@@ -693,6 +722,7 @@ struct Panel: View {
                     if r.appleSpeech { Text("Built into macOS (33 languages)").tag("apple") }
                     Text("Whisper Small, 190 MB (100 languages)").tag("small")
                     Text("Whisper Large, 574 MB (100 languages, best accuracy)").tag("large")
+                    if r.tinySpeech { Text("tinyasr, about 40 MB (70 languages)").tag("tinyasr") }
                     if r.speechModel == "none" { Text("None yet").tag("none") }
                     if r.speechModel == "other" { Text("Your own Whisper model").tag("other") }
                 }.disabled(r.recording || r.busy != nil)
