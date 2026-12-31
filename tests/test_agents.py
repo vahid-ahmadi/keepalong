@@ -140,6 +140,34 @@ def test_choosing_an_earlier_recording(cfg):
     assert d.live(ref=first)["title"] == "First" and "First" in d.session(ref=first)["prompt"]
 
 
+def test_list_and_search_of_all_recordings(cfg, tmp_path):
+    def make(name, text, notes=None, root=None):
+        f = storage.new_meeting(root or cfg.meetings, name)
+        (f / "transcript.txt").write_text(text)
+        if notes:
+            (f / "notes.md").write_text(notes)
+        return f
+    first = make("Weekly sync", "[09:00:01] Mic: Good morning.\n[09:00:05] Call: The Budget is ready.\n", "# Weekly sync\n- [ ] Send the budget to \u00c9lodie\n")
+    make("Budget", "[10:00:01] Mic: Hello.\n")
+    make("Empty", "=== Started ===\n")
+    conf = cfg.meetings / "2026-12 Workshop"
+    conf.mkdir(parents=True)
+    (conf / "conference.json").write_text(json.dumps({"name": "Workshop"}))
+    make("Talk", "[11:00:01] Mic: Trade.\n", root=conf)
+
+    def found(query):
+        return {r["title"]: (r["found"], r["where"]) for r in storage.library(cfg.meetings, query)}
+    assert set(found("")) == {"Weekly sync", "Budget", "Talk"}
+    assert found("ready BUDGET") == {"Weekly sync": ("09:00  The Budget is ready.", "transcript")}
+    assert found("budget") == {"Weekly sync": ("09:00  The Budget is ready.", "transcript"), "Budget": ("", "")}
+    assert found("\u00e9lodie") == {"Weekly sync": ("[ ] Send the budget to \u00c9lodie", "notes")}
+    assert found("mic") == {} and found("09:00") == {}  # who spoke and when are not words that were said
+    rows = {r["title"]: r for r in storage.library(cfg.meetings)}
+    assert rows["Talk"]["talk"] == "yes" and rows["Budget"]["talk"] == "" and rows["Weekly sync"]["path"] == str(first)
+    assert all(isinstance(v, str) for r in rows.values() for v in r.values())  # the window reads only text
+    assert len(storage.library(cfg.meetings, limit=2)) == 2 and Daemon(cfg).recent()["recordings"][0].keys() == rows["Talk"].keys()
+
+
 def test_film_gets_the_microphone_and_keeps_no_extra_file(cfg, tmp_path):
     from keepalong.recorder import MeetingRouter, Recording
     fake = tmp_path / "screen"

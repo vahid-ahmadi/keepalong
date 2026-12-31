@@ -44,7 +44,42 @@ enum Brand {
             forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
     }
 
+    /// Never seen, as the app has no menu bar of its own, but without it Command-V, C, X, A, Z and W do nothing in its windows.
+    static func keys() -> NSMenu {
+        let bar = NSMenu()
+        func add(_ name: String, _ items: [(String, Selector, String)]) {
+            let menu = NSMenu(title: name), top = NSMenuItem()
+            for (title, action, key) in items { menu.addItem(withTitle: title, action: action, keyEquivalent: key) }
+            top.submenu = menu
+            bar.addItem(top)
+        }
+        add("Keepalong", [("Quit Keepalong", #selector(App.quit), "q")])
+        add("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut), "x"),
+                     ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste), "v"), ("Select All", #selector(NSText.selectAll), "a")])
+        add("Window", [("Close", #selector(NSWindow.performClose), "w")])
+        return bar
+    }
+
+    /// Without the icon nobody would see that it still records, so that is never left behind by accident.
+    @objc func quit() {
+        guard recorder.recording || recorder.starting else { return NSApp.terminate(nil) }
+        let a = NSAlert()
+        a.messageText = "Stop recording and quit?"
+        a.informativeText = "Keepalong is still recording. What was recorded so far is kept."
+        a.addButton(withTitle: "Stop and Quit")
+        a.addButton(withTitle: "Cancel")
+        a.window.level = .popUpMenu
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            await recorder.stop()
+            if recorder.recording || recorder.starting { show() } else { NSApp.terminate(nil) }
+        }
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.mainMenu = Self.keys()
+        Library.ask = { [weak self] in self?.show() }
         // A full menu bar hides the icons furthest from the clock first, and new ones go there. So start next to the clock;
         // where someone drags the icon (with Command) is then kept by macOS.
         let place = "NSStatusItem Preferred Position Keepalong"
@@ -336,10 +371,39 @@ enum Brand {
         whole.part = part
         shot(part == .notes ? "notes" : "pictures", view: AnyView(TranscriptView(t: whole).frame(width: 520, height: 470).background(.background))) { _ in }
     }
+    let paper = URL(fileURLWithPath: dir).appendingPathComponent("notes.md"), before = whole.notes
+    try? before.write(to: paper, atomically: true, encoding: .utf8)
+    let line = NotesView.blocks(before).last!.id
+    whole.tick(line)
+    precondition((try? String(contentsOf: paper, encoding: .utf8)) == before.replacingOccurrences(of: "- [ ] Send", with: "- [x] Send") && whole.notes.contains("[x] Send"), "a tick was not saved")
+    whole.notes = before  // the file has changed since it was shown
+    whole.tick(line)
+    precondition((try? String(contentsOf: paper, encoding: .utf8))?.contains("[x] Send") == true, "a tick wrote over newer notes")
+    try? FileManager.default.removeItem(at: paper)
     shot("ask-notes") { r in r.askNotes = "Claude"; r.hasNotes = false }
     shot("with-pictures") { r in r.pictures = 3 }
     let boxes = NotesView.blocks("- [ ] a\n* [x] b\n1. [X] c\n1. d\n- [e](f)").map { $0.mark + $0.text }
     precondition(boxes == ["☐a", "☑b", "☑c", "1.d", "•[e](f)"], "a ticked item is drawn wrongly: \(boxes)")
+    let bar = App.keys().items.compactMap(\.submenu)
+    precondition(bar.flatMap(\.items).map(\.keyEquivalent).joined() == "qzZxcvaw", "a shortcut is missing")
+    precondition(Transcript.ticked("# A\n- [ ] b\n  * [x] c\n- d [ ] e", 1) == "# A\n- [x] b\n  * [x] c\n- d [ ] e"
+                 && Transcript.ticked("- [ ] b\n  1. [X] c", 1) == "- [ ] b\n  1. [ ] c"
+                 && Transcript.ticked("- d [ ] e", 0) == nil && Transcript.ticked("a", 4) == nil, "the wrong box is ticked")
+    precondition(Transcript.has("Is that also true for NEW staff?", "staff new") && !Transcript.has("New staff", "new office") && Transcript.has("a", " "), "the wrong lines are found")
+    precondition(Panel.pane("Microphone: no signal for 45 s. Allow \"capture\" in System Settings > Privacy & Security > Microphone") == "Privacy_Microphone"
+                 && Panel.pane("Allow it in System Settings > Privacy & Security > Screen & System Audio Recording") == "Privacy_ScreenCapture"
+                 && Panel.pane("Allow it in System Settings under Privacy & Security > Calendars.") == "Privacy_Calendars" && Panel.pane("Allow Screen Recording for \"screen\" in System Settings > Privacy & Security, then try again") == "Privacy_ScreenCapture" && Panel.pane("Screen: full") == nil, "the wrong settings open")
+    words.find = "staff new"
+    shot("transcript-find", view: AnyView(TranscriptView(t: words).frame(width: 460, height: 330).background(.background))) { _ in }
+    words.find = "office rent"
+    shot("transcript-none", dark: true, view: AnyView(TranscriptView(t: words).frame(width: 460, height: 330).background(.background))) { _ in }
+    let kept = [Found(["id": "1", "title": "Talk: working from home", "start": "2026-12-11T10:11", "path": "/a", "found": "10:12  New staff do better with others around.", "where": "transcript"]),
+                Found(["id": "2", "title": "Weekly sync", "start": "2026-12-08T14:30", "path": "/b", "found": "Welcome the new staff on Monday", "where": "notes"])].compactMap { $0 }
+    precondition(kept.count == 2 && Found(["id": "1"]) == nil, "a recording is misread")
+    shot("library", view: AnyView(LibraryView(r: Recorder(), query: "new staff", found: kept).frame(width: 460, height: 330).background(.background))) { _ in }
+    shot("library-none", dark: true, view: AnyView(LibraryView(r: Recorder(), query: "rent", found: []).frame(width: 460, height: 330).background(.background))) { _ in }
+    shot("listening") { r in seminar(r); r.lines = [] }
+    shot("noting") { r in seminar(r); r.noting = true }
     shot("answer") { r in
         seminar(r)
         r.turns = [Turn(q: "Does it hold for everyone?", a: "No. **About 40%** say they get more done at home [10:12], but new staff do better with others around [10:12].", source: "Claude, from “Talk: working from home”")]
@@ -364,6 +428,7 @@ final class Box: NSPanel {
     }
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { close() }
+    override func performClose(_ sender: Any?) { close() }  // it has no close button, so macOS would only beep
     override func close() { if isVisible { super.close() } }
 
     func drop(from icon: NSRect, on screen: NSScreen?) {

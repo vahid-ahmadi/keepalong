@@ -675,16 +675,7 @@ class Daemon:
 
     def recent(self, count=10) -> dict:
         """The latest recordings with something in them, to choose what a question is about."""
-        out = []
-        for p in storage.meetings(self.cfg.meetings):
-            first = next((m for l in storage.lines(p) if (m := storage.LINE.match(l))), None)
-            if first:
-                start = storage.read_meta(p).get("start") or datetime.fromtimestamp((p / "transcript.txt").stat().st_mtime).isoformat()
-                out.append({"id": storage.ident(self.cfg.meetings, p), "title": storage.read_meta(p).get("title") or p.name,
-                            "start": start[:16]})
-            if len(out) == count:
-                break
-        return {"ok": True, "recordings": out}
+        return {"ok": True, "recordings": storage.library(self.cfg.meetings, limit=count)}
 
     def live(self, count=6, ref=None) -> dict:
         folder, live = self._current(ref)
@@ -1185,6 +1176,7 @@ def serve(cfg: Config | None = None):
         ("GET", "/live"): lambda b: d.live(),
         ("POST", "/live"): lambda b: d.live(ref=b.get("meeting")),
         ("GET", "/recent"): lambda b: d.recent(),
+        ("POST", "/recordings"): lambda b: {"ok": True, "recordings": storage.library(d.cfg.meetings, str(b.get("query") or ""))},
         ("POST", "/stop"): lambda b: d.stop(b.get("summarize"), b.get("wait", False)),
         ("POST", "/note"): lambda b: d.note(b.get("text", "")),
         ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize"),
