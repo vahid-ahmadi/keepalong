@@ -112,6 +112,7 @@ voice), `keepalong open claude`, `keepalong agent codex`, `keepalong screen on`,
 ## Calendar
 
 **Settings > Calendar > Show Next Meeting** shows a meeting that is on now, or starts within 30 minutes, at the top of the window.
+When a meeting with a call link starts, a notice asks whether to record it; **Tell Me When a Call Starts** turns that off.
 **Record** starts it with the meeting's name: both sides if the invitation has a link to a call, otherwise only the microphone.
 Nothing records by itself.
 

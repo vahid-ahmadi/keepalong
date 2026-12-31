@@ -18,7 +18,7 @@ struct Event: Identifiable, Equatable {
 
 @MainActor enum Calendars {
     static let store = EKEventStore()
-    static let key = "calendar", hiddenKey = "calendarsHidden"
+    static let key = "calendar", hiddenKey = "calendarsHidden", silentKey = "calendarSilent"
 
     /// Nil until someone answers the question about it.
     static var on: Bool? {
@@ -28,6 +28,10 @@ struct Event: Identifiable, Equatable {
     static var hidden: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? []) }
         set { UserDefaults.standard.set(newValue.sorted(), forKey: hiddenKey) }
+    }
+    static var silent: Bool {
+        get { UserDefaults.standard.bool(forKey: silentKey) }
+        set { UserDefaults.standard.set(newValue, forKey: silentKey) }
     }
     static var status: EKAuthorizationStatus { EKEventStore.authorizationStatus(for: .event) }
     static var allowed: Bool { status == .fullAccess }
@@ -57,6 +61,11 @@ struct Event: Identifiable, Equatable {
                   off: e.status == .canceled || e.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } == true,
                   calendar: e.calendar?.title ?? "")
         }, now)
+    }
+
+    /// The call to tell about: with a link in its invitation, and starting about now.
+    static func starting(_ events: [Event], _ now: Date, told: Set<String>) -> Event? {
+        events.first { $0.online && !told.contains($0.id) && (-60...120).contains(now.timeIntervalSince($0.start)) }
     }
 
     static let soon: TimeInterval = 30 * 60

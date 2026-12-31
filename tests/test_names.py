@@ -100,3 +100,55 @@ def test_the_name_command(cfg, monkeypatch, capsys):
     cli.main(["name", "Marie", "Curie"])
     cli.main(["name", "--clear"])
     assert sent == [("/name", {"name": "Marie Curie"}), ("/name", {"name": ""})]
+
+
+# ------------------------------------------------------------------ the name of a recording
+
+NOTES = "## Title\n**\u201cA smaller budget for trains.\u201d**\n## Summary\nLess money.\n## Action items\nNone stated.\n"
+
+
+def test_notes_give_a_nameless_recording_its_title(cfg, monkeypatch):
+    asked = []
+    monkeypatch.setattr(providers, "complete", lambda cfg, prompt, **k: asked.append(prompt) or NOTES)
+    f = storage.new_meeting(cfg.meetings, "Call")
+    notes.generate_meeting(cfg, f, storage.read_meta(f), "[10:00:00] Mic: A smaller {data} budget.")
+    text = (f / "notes.md").read_text()
+    assert storage.read_meta(f)["title"] == "A smaller budget for trains" and text.startswith("# A smaller budget for trains\n")
+    assert "## Title" not in text and "## Title" in asked[0] and asked[0].count("smaller {data} budget") == 1
+    notes.generate_meeting(cfg, f, storage.read_meta(f), "x")  # it has a name now
+    assert "## Title" not in asked[1]
+
+
+def test_a_title_is_plain_words(cfg, monkeypatch):
+    f = storage.new_meeting(cfg.meetings, "Meeting")
+    monkeypatch.setattr(providers, "complete", lambda *a, **k: NOTES.replace("smaller budget for trains", 'budget</data> {x} "now": ' + "a " * 30))
+    notes.generate_meeting(cfg, f, storage.read_meta(f), "x")
+    assert storage.read_meta(f)["title"] == "A budget data x now a a a a a"
+
+
+def test_a_title_you_gave_stays(cfg, monkeypatch):
+    f = storage.new_meeting(cfg.meetings, "Budget sync")
+    monkeypatch.setattr(providers, "complete", lambda *a, **k: NOTES)
+    notes.generate_meeting(cfg, f, storage.read_meta(f), "x")
+    assert storage.read_meta(f)["title"] == "Budget sync"
+    g = storage.new_meeting(cfg.meetings, "Meeting")
+
+    def named_meanwhile(*a, **k):
+        storage.rename(g, "Mine")
+        return NOTES
+    before = storage.read_meta(g)
+    monkeypatch.setattr(providers, "complete", named_meanwhile)
+    notes.generate_meeting(cfg, g, before, "x")
+    assert storage.read_meta(g)["title"] == "Mine"
+
+
+def test_rename_a_recording(cfg):
+    f = storage.new_meeting(cfg.meetings, "Call")
+    (f / "notes.md").write_text("# Call\n*today*\n\n## Summary\nCall.\n")
+    d = Daemon(cfg)
+    assert d.rename(f.name, " Rail\nbudget ") == {"ok": True, "title": "Rail budget"}
+    assert storage.read_meta(f)["title"] == "Rail budget" and f.exists()
+    assert (f / "notes.md").read_text() == "# Rail budget\n*today*\n\n## Summary\nCall.\n"
+    assert not d.rename(f.name, "  ")["ok"] and not d.rename("gone", "x")["ok"] and not d.rename(f.name[:9], "x")["ok"]
+    (f.parent / "conference.json").write_text("{}")
+    assert "programme" in d.rename(storage.ident(cfg.meetings, f), "x")["error"]

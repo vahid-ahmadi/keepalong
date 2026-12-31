@@ -365,6 +365,7 @@ struct Panel: View {
         Menu("Calendar") {
             Toggle("Show Next Meeting", isOn: Binding(get: { r.calendar == true }, set: { on in Task { await r.setCalendar(on) } }))
             if r.calendar == true {
+                Toggle("Tell Me When a Call Starts", isOn: Binding(get: { !Calendars.silent }, set: { Calendars.silent = !$0; r.objectWillChange.send() }))
                 ForEach(Calendars.accounts(), id: \.name) { account in
                     Section(account.name) {
                         ForEach(account.calendars, id: \.calendarIdentifier) { c in
@@ -579,6 +580,8 @@ struct Panel: View {
                 }
             }
             Divider()
+            if let p = r.about ?? r.recent.first { Button("Rename…") { close(); Task { await r.rename(p) } } }
+            if r.hasNotes, r.notesBy != nil { Button("Write Notes Again") { Task { await r.writeNotes() } }.disabled(r.working || r.busy != nil) }
             Button("All Recordings in Finder…") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
         } label: { submenu((r.about ?? r.recent.first)?.label ?? "", "clock.arrow.circlepath") }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).help("Choose which recording to ask about or open")

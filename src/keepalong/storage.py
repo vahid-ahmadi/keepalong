@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] ([^:]+): (.*)$")
+PLAIN_TITLES = {"meeting", "call", "webinar"}  # what a recording without a name is called
 CLOCK = re.compile(r"^(?:\[(?=.{8}\] )|=== .* \d{4}-\d\d-\d\d (?=.{8} ===$))(\d\d):(\d\d):(\d\d)")  # of a line or a marker
 
 
@@ -58,6 +59,17 @@ def update_meta(folder: Path, **changes) -> dict:
     meta.update(changes)
     write_meta(folder, meta)
     return meta
+
+
+def rename(folder: Path, title: str) -> str:
+    """Another title, here and at the top of the notes. The folder keeps its name, so links to it go on working."""
+    title = " ".join(title.split())[:120]
+    old = read_meta(folder).get("title") or folder.name
+    update_meta(folder, title=title)
+    p = folder / "notes.md"
+    if p.exists() and (text := p.read_text()).startswith(f"# {old}\n"):
+        write_atomic(p, f"# {title}\n" + text.split("\n", 1)[1])
+    return title
 
 
 def _bases(root: Path) -> list[Path]:

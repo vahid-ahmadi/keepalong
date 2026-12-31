@@ -915,6 +915,19 @@ class Daemon:
         threading.Thread(target=run, daemon=True).start()
         return {"ok": True, "target": storage.ident(self.cfg.meetings, folder), "notes": "being written"}
 
+    def rename(self, ref, title) -> dict:
+        folder = storage.find(self.cfg.meetings, ref)
+        if not folder or storage.ident(self.cfg.meetings, folder) != ref:
+            return {"ok": False, "error": "This recording is no longer there."}
+        if any((p / "conference.json").exists() for p in folder.parents):
+            return {"ok": False, "error": "A talk has its name from the programme of its conference."}
+        if not str(title).strip():
+            return {"ok": False, "error": "Give it a name."}
+        try:
+            return {"ok": True, "title": storage.rename(folder, str(title))}
+        except OSError as e:
+            return {"ok": False, "error": f"The name can't be saved: {e.strerror}."}
+
     def todo(self, days=None, include_done=False) -> dict:
         return {"ok": True, "items": todo.items(self.cfg, todo.DAYS if days is None else days, include_done)}
 
@@ -1186,6 +1199,7 @@ def serve(cfg: Config | None = None):
         ("POST", "/note"): lambda b: d.note(b.get("text", "")),
         ("POST", "/transcribe"): lambda b: d.transcribe_file(b["path"], b.get("title"), b.get("summarize"),
                                                              b.get("conference"), b.get("start"), b.get("language")),
+        ("POST", "/rename"): lambda b: d.rename(b["target"], b["title"]),
         ("POST", "/notes"): lambda b: d.generate_notes(b.get("target")),
         ("POST", "/todo"): lambda b: d.todo(b.get("days"), b.get("include_done", False)),
         ("POST", "/todo/done"): lambda b: d.todo_done(b["meeting"], b["text"], b.get("done", True), b.get("nth")),
