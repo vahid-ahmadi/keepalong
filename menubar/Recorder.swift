@@ -80,6 +80,7 @@ struct Offer: Equatable {
     private var cleared: String?  // time of the last line the cross removed from the menu
     @Published var events: [Event] = []  // meetings in the calendar, now or soon
     @Published var calendar = Calendars.on
+    @Published var adding: String?  // "Google" or "Microsoft", until that account is on this Mac
     private var looked = Date.distantPast  // when the calendar was last read
     @Published var busy: String?
     @Published var starting = false  // the microphone is on, and the speech model still loads
@@ -344,12 +345,15 @@ struct Offer: Equatable {
         // macOS can forget the permission after an update. Then ask again, instead of showing nothing.
         let on = Calendars.on == true && Calendars.status == .notDetermined ? nil : Calendars.on
         if on != calendar { calendar = on }
+        if let kind = adding, Calendars.allowed, Calendars.has(kind) { adding = nil }
         let new = Calendars.next()
         if new != events { events = new }
     }
 
-    func setCalendar(_ on: Bool) async {
+    /// The kind is "Apple", "Google" or "Microsoft" when someone was asked which one they use.
+    func setCalendar(_ on: Bool, _ kind: String = "Apple") async {
         message = nil
+        adding = nil
         if on, !(await Calendars.ask()) {
             message = "macOS does not let Keepalong see your calendar. Allow it in System Settings under Privacy & Security > Calendars."
             if Calendars.status == .denied || Calendars.status == .writeOnly { Calendars.settings("com.apple.preference.security?Privacy_Calendars") }
@@ -357,6 +361,7 @@ struct Offer: Equatable {
         }
         Calendars.on = on
         calendar = on
+        if on, !Calendars.has(kind) { adding = kind }
         look()
     }
     func setVideo(_ on: Bool) async { await send("/video", ["on": on], "Saving…") }

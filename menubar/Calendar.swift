@@ -42,6 +42,16 @@ struct Event: Identifiable, Equatable {
         return (try? await store.requestFullAccessToEvents()) ?? false
     }
 
+    /// Is an account of this kind on the Mac? macOS does not name Google: it is a CalDAV account that is not iCloud.
+    static func has(_ kind: String, _ found: [(type: EKSourceType, title: String)]) -> Bool {
+        switch kind {
+        case "Google": found.contains { $0.type == .calDAV && $0.title.caseInsensitiveCompare("iCloud") != .orderedSame }
+        case "Microsoft": found.contains { $0.type == .exchange }
+        default: true
+        }
+    }
+    static func has(_ kind: String) -> Bool { has(kind, store.sources.map { ($0.sourceType, $0.title) }) }
+
     /// Every calendar, by the account it belongs to.
     static func accounts() -> [(name: String, calendars: [EKCalendar])] {
         guard allowed else { return [] }
@@ -84,6 +94,7 @@ struct Event: Identifiable, Equatable {
                                    options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
+    static func addAccount() { settings("com.apple.Internet-Accounts-Settings.extension") }
     static func settings(_ pane: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:\(pane)")!)
     }

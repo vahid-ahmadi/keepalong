@@ -267,6 +267,9 @@ enum Brand {
     precondition(Recorder.cutOff(["recording": false]) == nil && Recorder.cutOff(nil) == nil, "nothing was cut off")
     shot("cut-off") { r in r.problems = [cut("Talk: working from home", String(ended))!] }
     shot("calendar-ask") { r in r.calendar = nil }
+    shot("calendar-add") { r in r.calendar = true; r.adding = "Microsoft" }
+    precondition(Calendars.has("Google", [(.calDAV, "iCloud"), (.calDAV, "Work")]) && !Calendars.has("Google", [(.calDAV, "iCloud"), (.exchange, "Exchange")])
+                 && Calendars.has("Microsoft", [(.exchange, "Exchange")]) && !Calendars.has("Microsoft", [(.calDAV, "Google")]) && Calendars.has("Apple", []), "an account on this Mac is not recognised")
     shot("icon-hidden") { r in r.iconHidden = true }
     Notify.check()
     let screen = NSRect(x: 0, y: 0, width: 1728, height: 1117), right = NSRect(x: 956, y: 1085, width: 772, height: 32)

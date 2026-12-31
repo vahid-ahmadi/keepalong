@@ -345,20 +345,39 @@ struct Panel: View {
     /// Asked once, after the first recording.
     var calendarCard: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "calendar").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
-                    .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Show your next meeting here?").font(.system(size: 12.5, weight: .semibold))
-                    Text("Works with Apple, Google and Microsoft calendars. They stay on this Mac.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }.padding(.horizontal, 4).accessibilityElement(children: .combine)
+            calendarWords("Which calendar do you use?", "Keepalong can show your next meeting here. Your calendar stays on this Mac.")
             HStack(spacing: 5) {
-                Button("Not Now") { Task { await r.setCalendar(false) } }.buttonStyle(Tile())
-                Button("Connect Calendar") { Task { await r.setCalendar(true) } }.buttonStyle(Tile(main: true))
+                ForEach(["Google", "Microsoft", "Apple"], id: \.self) { kind in
+                    Button(kind) { Task { await r.setCalendar(true, kind) } }.buttonStyle(Tile())
+                        .help(kind == "Microsoft" ? "Microsoft 365, Outlook.com or Exchange" : "\(kind) Calendar")
+                }
+            }
+            Button("Not Now") { Task { await r.setCalendar(false) } }
+                .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.brand).padding(.leading, 42)
+        }.modifier(Card()).padding(.top, 6)
+    }
+
+    /// The account they chose is not on this Mac yet. The sign-in is macOS's own.
+    func addCard(_ kind: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            calendarWords("Add your \(kind) account to this Mac",
+                          "In System Settings, choose \(kind == "Microsoft" ? "Microsoft Exchange" : kind), sign in and turn Calendars on. Keepalong never sees your password.")
+            HStack(spacing: 5) {
+                Button("Later") { r.adding = nil }.buttonStyle(Tile())
+                Button("Open Settings") { Calendars.addAccount(); close() }.buttonStyle(Tile(main: true))
             }
         }.modifier(Card()).padding(.top, 6)
+    }
+
+    func calendarWords(_ title: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "calendar").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.brand)
+                .frame(width: 28, height: 28).background(Color.brand.opacity(0.13), in: .circle).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 12.5, weight: .semibold))
+                Text(text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.horizontal, 4).accessibilityElement(children: .combine)
     }
 
     var calendarMenu: some View {
@@ -378,7 +397,7 @@ struct Panel: View {
                 }
             }
             Divider()
-            Button("Add a Google or Microsoft Account…") { Calendars.settings("com.apple.Internet-Accounts-Settings.extension"); close() }
+            Button("Add a Google or Microsoft Account…") { Calendars.addAccount(); close() }
         }
     }
 
@@ -465,6 +484,7 @@ struct Panel: View {
         if r.running, !r.recording, r.job == nil, r.speechModel == "none" { modelCard }
         if r.running, !r.recording, r.job == nil, let offer = r.offer { languageCard(offer) }
         if r.running, !r.recording, r.calendar == nil, !r.recent.isEmpty, r.offer == nil, r.speechModel != "none", r.askNotes == nil { calendarCard }
+        if !r.recording, let kind = r.adding { addCard(kind) }
         ForEach([r.message, r.job].compactMap { $0 }.filter { !$0.isEmpty } + r.problems, id: \.self) { text in
             Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
