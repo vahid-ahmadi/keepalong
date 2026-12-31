@@ -21,7 +21,7 @@ and lets Claude, Codex or another AI answer from it while it happens.**
 - 🎙️&ensp;**Call, room or webinar.** One click in the menu bar. It hears the microphone and the sound of the call.
 - 🌍&ensp;**Up to 100 languages.** It listens for the languages of your Mac by itself. Choose any other in Settings.
 - ✨&ensp;**Ask while it happens.** Type a question, or open Claude or Codex on the live recording.
-- 📝&ensp;**Notes when you stop.** Summary, key points and open questions. What is still to do is in one list to tick off.
+- 📝&ensp;**Notes when you stop.** Summary, key points, what is still to do and open questions.
 - 📅&ensp;**Your next meeting.** From your Google, Microsoft or Apple calendar, with one button to record it.
 - 🎬&ensp;**Voice, or voice and video.** Video films your screen too. Off until you choose it.
 - 🎓&ensp;**Conferences.** Load the programme and each talk gets its own transcript and notes.

@@ -26,7 +26,7 @@ from datetime import timedelta
 from pathlib import Path
 from socketserver import TCPServer
 
-from . import agents, conference, config, engines, languages, notes, providers, storage, todo
+from . import agents, conference, config, engines, languages, notes, providers, storage
 from .config import LOG_DIR, SUPPORT, Config, load
 from .recorder import MAC_LANGUAGES, CalledOff, ConferenceRouter, MeetingRouter, Recording, Spool, shrink
 from .transcribe import RATE, Segmenter
@@ -426,14 +426,15 @@ class Daemon:
         c = self.cfg
         if c.engine != engines.APPLE or not Path(c.tiny_bin).exists():
             return None
+        here = [k for k, (file, *_) in engines.WHISPER.items() if (engines.FOLDER / file).exists()]  # the window lists these models too
         if c.language == languages.AUTO and not c.detect_among:  # else someone chose the languages already
             for code in MAC_LANGUAGES:
                 if code in engines.TINY_LANGUAGES and code not in {*engines.APPLE_LANGUAGES, *c.declined_languages}:
                     size = sum(n for _, n, _ in engines.tiny_missing(self._for_tiny()).values())
-                    return {"language": code, "name": languages.name(code), "megabytes": round(size / 1e6)}
+                    return {"language": code, "name": languages.name(code), "megabytes": round(size / 1e6), "here": here}
         if self.puzzled and "?" not in c.declined_languages:
             known = engines.APPLE_LANGUAGES | set(engines.TINY_LANGUAGES)
-            return {"language": None, "choices": {x: n for x, n in languages.LANGUAGES.items() if x in known}}
+            return {"language": None, "choices": {x: n for x, n in languages.LANGUAGES.items() if x in known}, "here": here}
         return None
 
     def add_language(self, value: str | None) -> dict:
@@ -449,7 +450,7 @@ class Daemon:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         if code not in engines.APPLE_LANGUAGES | set(engines.TINY_LANGUAGES):
-            return {"ok": False, "error": f"Only a Whisper model knows {languages.name(code)}. Choose one in Settings > Speech Model."}
+            return {"ok": False, "error": f"Only a Whisper model knows {languages.name(code)}. Choose one in Settings > Transcription > Speech Model."}
         changed = "language", "detect_among", "usual_languages"
         before = {k: getattr(c, k) for k in changed}
         if c.language not in (languages.AUTO, code):
@@ -789,7 +790,7 @@ class Daemon:
                     router = MeetingRouter(storage.new_meeting(self.cfg.meetings, title, **meta))
                 except OSError as e:
                     return {"ok": False, "error": f"Keepalong can't save in {self.cfg.meetings}: {e.strerror or e}. If it is on "
-                                                  "a drive, connect it. Or choose another folder in Settings > Change "
+                                                  "a drive, connect it. Or choose another folder in Settings > Recording > Change "
                                                   "Recordings Folder."}
             rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
             rec.call = bool(call)
@@ -928,17 +929,6 @@ class Daemon:
         except OSError as e:
             return {"ok": False, "error": f"The name can't be saved: {e.strerror}."}
 
-    def todo(self, days=None, include_done=False) -> dict:
-        return {"ok": True, "items": todo.items(self.cfg, todo.DAYS if days is None else days, include_done)}
-
-    def todo_done(self, meeting: str, text: str, done=True, nth=None) -> dict:
-        try:
-            if todo.set_done(self.cfg, meeting, text, done, nth):
-                return {"ok": True}
-        except OSError as e:
-            return {"ok": False, "error": f"The notes can't be changed: {e.strerror}."}
-        return {"ok": False, "error": "This item has changed in the notes, so the list was read again."}
-
     def digest(self, conf_ref, day) -> dict:
         c = conference.find(self.cfg, conf_ref)
         if not c:
@@ -1034,7 +1024,7 @@ class Daemon:
         except OSError:
             pass  # said when it is read
         if engines.name(self.cfg) == "none":
-            error = error or "There is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again."
+            error = error or "There is no speech model on this Mac yet. Choose one in Settings > Transcription > Speech Model, then try again."
         if error:  # before a folder is made: it would stay in the list, empty
             return {"ok": False, "error": error}
         if conf_ref is not None:
@@ -1201,8 +1191,6 @@ def serve(cfg: Config | None = None):
                                                              b.get("conference"), b.get("start"), b.get("language")),
         ("POST", "/rename"): lambda b: d.rename(b["target"], b["title"]),
         ("POST", "/notes"): lambda b: d.generate_notes(b.get("target")),
-        ("POST", "/todo"): lambda b: d.todo(b.get("days"), b.get("include_done", False)),
-        ("POST", "/todo/done"): lambda b: d.todo_done(b["meeting"], b["text"], b.get("done", True), b.get("nth")),
         ("POST", "/digest"): lambda b: d.digest(b.get("conference"), b.get("day")),
         ("POST", "/refile"): lambda b: d.refile(b.get("conference"), b.get("day")),
         ("POST", "/boundary"): lambda b: d.boundary(b.get("conference"), b["talk"], b.get("start"), b.get("end")),

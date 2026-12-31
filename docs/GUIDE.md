@@ -28,9 +28,10 @@ miss the prompt, enable both in System Settings > Privacy & Security. Without pe
 ## Speech models
 
 On macOS 26, Keepalong uses Apple's model. When that one does not know a language of your Mac, or was unsure of all that was said in a
-recording, the window offers **tinyasr** or asks for the language, downloads what is needed and changes over. **Not Now** is remembered.
+recording, the window shows **Better Speech Models**. Click it to see the others, with their sizes, and choose one: Keepalong downloads it and
+changes over. **Don't Show Again** is remembered.
 
-You can always choose another one in **Settings > Speech Model**, or with `keepalong model apple|small|large|tinyasr`:
+You can always choose another one in **Settings > Transcription > Speech Model**, or with `keepalong model apple|small|large|tinyasr`:
 
 | Model | Download | Languages |
 |---|---|---|
@@ -40,14 +41,14 @@ You can always choose another one in **Settings > Speech Model**, or with `keepa
 | [tinyasr](https://github.com/dkaraush/tinyasr) | about 40 MB for the first language, then about 35 MB | 70, up to 4 at a time |
 
 **tinyasr** is for languages that Apple's model does not know, when Whisper Large is too big or not good enough. If you choose it
-yourself, set your language in **Settings > Language**: on Automatic it listens only for the languages of your Mac, those you recorded before, and English. In our tests with English it made
+yourself, set your language in **Settings > Transcription > Language**: on Automatic it listens only for the languages of your Mac, those you recorded before, and English. In our tests with English it made
 more mistakes than Apple's model and Whisper Large. It is a separate program under the GPL, downloaded from its author when you choose it.
 
 macOS 14 and 15 have no such model, so choose a Whisper one before the first recording.
 
 ## Names to spell right
 
-Speech recognition gets names wrong. **Settings > Names to Spell Right** takes people, places and terms, with commas between them.
+Speech recognition gets names wrong. **Settings > Transcription > Names to Spell Right** takes people, places and terms, with commas between them.
 At a conference the title and speaker of each talk are used by themselves, and so is the name you give a meeting.
 
 The Whisper models and tinyasr use them while they listen. Apple's model does not take such hints, so there they only help the written notes.
@@ -69,10 +70,7 @@ Every recording gets its own folder, named by date and time, with its transcript
 recording by itself. **Folder** shows its files in Finder. Pictures are there when Screen Notes saved some. **Write Notes** is there
 while a recording has none: it sends the transcript to your AI, which writes a summary, key points and action items.
 
-**Action Items** shows what is still open in the notes of the last 30 days and in the `Follow-ups.md` of your conferences, by
-recording. It is there when something is open and nothing is being recorded. A click ticks an item in the notes themselves, and
-changes nothing else in them; the name of a recording opens its notes. When Keepalong writes
-the notes again, ticked items stay in them, still ticked. The AI is told not to list them again in other words, but it can still do so.
+You can tick an action item in the notes file, or ask your AI to. When Keepalong writes the notes again, ticked items stay in them, still ticked. The AI is told not to list them again in other words, but it can still do so.
 
 **Settings > Transcribe a File** writes down a sound or video file, such as a voice memo from your phone.
 
@@ -100,7 +98,7 @@ not show it (see [what is tested](TECHNICAL.md#what-is-tested)). `keepalong menu
 Applications: its window opens in the top right corner, also when it is already running. To get the icon back, quit
 another app that has one, or look in System Settings under **Menu Bar** (macOS 26) or **Control Center**.
 
-The icon opens when you log in. Nothing records until you start it. *Settings > Open at Login* turns that off.
+The icon opens when you log in. Nothing records until you start it. *Settings > General > Open at Login* turns that off.
 
 While its window is closed, Keepalong can tell you, without a sound and at most once per recording each, that something may not be
 recorded, that nobody has spoken for 30 minutes (with a button to stop), that a crash ended the recording, or that the notes
@@ -116,7 +114,7 @@ When a meeting with a call link starts, a notice asks whether to record it; **Te
 **Record** starts it with the meeting's name: both sides if the invitation has a link to a call, otherwise only the microphone.
 Nothing records by itself.
 
-After your first recording, Keepalong asks which calendar you use: Google, Microsoft or Apple. If that account is not on
+**Connect Your Calendar** in the window asks which one you use: Google, Microsoft, Apple or a calendar link. It is there until you choose, or click **Don't Show Again**. If that account is not on
 your Mac yet, it opens the right page of System Settings.
 
 Keepalong reads the Mac's own calendar, so it works with every account in it:
@@ -126,8 +124,20 @@ Keepalong reads the Mac's own calendar, so it works with every account in it:
 | Apple | Already there |
 | Google | **Settings > Calendar > Add a Google or Microsoft Account**, choose Google, sign in and turn Calendars on |
 | Microsoft 365, Outlook.com | The same, with Microsoft Exchange. Some workplaces do not allow this |
+| Any calendar on the web | [A calendar link](#a-calendar-link), without adding an account |
 
 The sign-in is macOS's own; Keepalong never sees it. The same menu hides calendars you do not want, such as a colleague's.
+
+### A calendar link
+
+1. Copy the private link of your calendar:
+   - **[Google](https://support.google.com/calendar/answer/37648):** on the web, open the settings of that calendar and copy **Secret address in iCal format**.
+   - **[Outlook](https://support.microsoft.com/office/share-your-calendar-in-outlook-com-or-outlook-on-the-web-7ecef8ae-139c-40d9-bae2-a23977ee58d5):** on the web, open **Settings > Shared calendars**, publish the calendar and copy the **ICS** link.
+2. In the Mac's Calendar app, choose **File > New Calendar Subscription** and paste it. It must begin with `https://`.
+3. Set **Auto-refresh** to **Every 5 minutes**. Changes can still arrive late.
+
+Anyone with this link can read that calendar, so keep it secret. Keepalong never sees it: it reads the calendar from your Mac. Some
+workplaces turn these links off.
 
 ## Video
 
@@ -167,10 +177,10 @@ becomes clear, the unclear lines of the last two minutes are transcribed again a
 Languages set up on your Mac or heard in earlier recordings are recognised sooner.
 
 The model built into macOS listens for at most four languages at a time: those heard in earlier recordings, those set up on your Mac, and
-English. If people will speak another one, choose it in **Settings > Language** before you record, or use a Whisper model, which
+English. If people will speak another one, choose it in **Settings > Transcription > Language** before you record, or use a Whisper model, which
 listens for all 100.
 
-If you only use a few languages, say which (**Settings > Language > Only Detect These**). If you know the language of
+If you only use a few languages, say which (**Settings > Transcription > Language > Only Detect These**). If you know the language of
 a recording, setting it is the most reliable:
 
 ```bash
@@ -321,7 +331,7 @@ provider also settles talk boundaries and parses programmes on the command line.
 ## Privacy
 
 - Audio and transcription stay on your Mac, and audio is not saved unless you turn on
-  **Settings > Save Audio** in the menu bar menu (or `keepalong audio on`), at about 15 MB per hour and source. Video is off too, until you choose **Voice + Video**.
+  **Settings > Recording > Save Audio** in the menu bar menu (or `keepalong audio on`), at about 15 MB per hour and source. Video is off too, until you choose **Voice + Video**.
   While you record, the last sentences wait in a private file in Keepalong's own folder until they are written down; then it is
   deleted. After a crash Keepalong writes them down the next time it starts. What it cannot write down is deleted after 7 days at
   the latest, while Keepalong runs. A sentence being spoken at the moment of a crash is lost.

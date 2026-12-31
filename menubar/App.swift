@@ -222,7 +222,7 @@ enum Brand {
         r.problems = ["The transcript can't be saved in /Volumes/Talks/2026-01-05 1011 Call: No space left on device. Stop, then check the folder and the disk.",
                       "Call audio: no signal for 45 s (check System Audio Recording / Microphone permission)",
                       "A paid streaming service is open. Its window and the sound the Mac plays are left out of the video."]
-        r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > Answers From, or use the buttons below.", failed: true)]
+        r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > AI > Answers From, or use the buttons below.", failed: true)]
     }
     shot("responsibly") { r in r.reading = true; precondition(r.reading); r.visible = true; r.visible = false; precondition(!r.reading, "the note must fold when the window closes"); r.reading = true }
     let login = URL(fileURLWithPath: dir).appendingPathComponent("LaunchAgents/login.plist")
@@ -235,8 +235,16 @@ enum Brand {
     shot("missing") { r in r.missing = "codex" }
     shot("connect") { r in r.needsAI = true; r.recent = [] }
     shot("sign-in") { r in r.turns = [Turn(q: "What was decided?", a: "Claude Code could not answer. If you are signed out, sign in below, then try again.", failed: true, signIn: "claude")] }
-    shot("language-known") { r in r.offer = Offer(["language": "is", "name": "Icelandic", "megabytes": 78]); r.speechModel = "apple" }
-    shot("language-unclear") { r in r.offer = Offer(["language": NSNull(), "choices": ["is": "Icelandic"]]); r.speechModel = "apple" }
+    let offered = Offer(["language": "is", "name": "Icelandic", "megabytes": 78, "here": ["large"]])
+    precondition(offered?.here == ["large"], "a model on this Mac is offered as a download")
+    shot("models-folded") { r in r.offer = offered; r.speechModel = "apple" }
+    shot("models-open") { r in
+        (r.offer, r.speechModel) = (offered, "apple")
+        r.visible = true; r.choosingModel = true; r.visible = false
+        precondition(r.choosingModel == nil, "the models must fold when the window closes")
+        r.choosingModel = true
+    }
+    shot("models-unclear", dark: true) { r in r.offer = Offer(["language": NSNull(), "choices": ["is": "Icelandic"]]); r.speechModel = "apple" }
     precondition(Offer(nil) == nil && Offer(["choices": ["is": "Icelandic"]])?.language == nil, "an offer is misread")
     shot("model-none") { r in r.speechModel = "none"; r.recent = [] }
     let now = Date.now
@@ -266,10 +274,14 @@ enum Brand {
     precondition(cut("", "") == "The recording broke off. Press Record to start again." && cut("Planning", "2020-01-05T10:42:10")?.contains("10:42 on ") == true)
     precondition(Recorder.cutOff(["recording": false]) == nil && Recorder.cutOff(nil) == nil, "nothing was cut off")
     shot("cut-off") { r in r.problems = [cut("Talk: working from home", String(ended))!] }
-    shot("calendar-ask") { r in r.calendar = nil }
+    shot("calendar-folded") { r in r.calendar = nil }
+    shot("calendar-ask") { r in r.calendar = nil; r.choosingCalendar = true }
+    shot("calendar-ask-dark", dark: true) { r in r.calendar = nil; r.choosingCalendar = true }
+    shot("first-time") { r in r.calendar = nil; r.recent = []; r.hasNotes = false }
+    shot("calendar-link") { r in r.calendar = true; r.adding = Calendars.link }
     shot("calendar-add") { r in r.calendar = true; r.adding = "Microsoft" }
     precondition(Calendars.has("Google", [(.calDAV, "iCloud"), (.calDAV, "Work")]) && !Calendars.has("Google", [(.calDAV, "iCloud"), (.exchange, "Exchange")])
-                 && Calendars.has("Microsoft", [(.exchange, "Exchange")]) && !Calendars.has("Microsoft", [(.calDAV, "Google")]) && Calendars.has("Apple", []), "an account on this Mac is not recognised")
+                 && Calendars.has("Microsoft", [(.exchange, "Exchange")]) && !Calendars.has("Microsoft", [(.calDAV, "Google")]) && Calendars.has("Apple", []) && !Calendars.has(Calendars.link, [(.subscribed, "Holidays")]), "an account on this Mac is not recognised")
     shot("icon-hidden") { r in r.iconHidden = true }
     Notify.check()
     let screen = NSRect(x: 0, y: 0, width: 1728, height: 1117), right = NSRect(x: 956, y: 1085, width: 772, height: 32)
@@ -326,22 +338,6 @@ enum Brand {
     }
     shot("ask-notes") { r in r.askNotes = "Claude"; r.hasNotes = false }
     shot("with-pictures") { r in r.pictures = 3 }
-    func todo(_ title: String, _ date: String, _ text: String, done: Bool = false, nth: Int = 0) -> Todo {
-        Todo(["meeting": title, "title": title, "date": date, "text": text, "file": "/\(title)/notes.md", "nth": nth, "done": done])!
-    }
-    let few = [todo("Weekly sync", "2026-12-11", "Anna sends the plan to **finance** (by Friday)"), todo("Weekly sync", "2026-12-11", "Bo books the room", done: true),
-               todo("Weekly sync", "2026-12-11", "Someone asks the printer whether the posters can be ready before the open day, how much a second set would cost, and who has to sign for the delivery"),
-               todo("Quarterly review of the travel programme with the finance and planning teams", "2026-12-09", "Send the survey results"),
-               todo("Quarterly review of the travel programme with the finance and planning teams", "2026-12-09", "Send the survey results", nth: 1),
-               todo("PSE Macro Workshop", "2026-12-01", "2026-12-01 10:31 (Curie talk): Read the paper on trains")]
-    precondition(few.last?.shown == "Read the paper on trains (Curie talk)" && few[0].shown == few[0].text, "a follow-up is shown wrongly")
-    precondition(Todo.groups(few).map(\.count) == [3, 2, 1] && Set(few.map(\.id)).count == 6, "the items are grouped wrongly")
-    for dark in [false, true] {
-        let list = Recorder()
-        list.todos = few
-        shot(dark ? "todo-dark" : "todo", dark: dark, view: AnyView(TodoView(r: list).frame(width: 460, height: 440).background(.background))) { _ in }
-    }
-    shot("todo-row") { r in r.todos = few }
     let boxes = NotesView.blocks("- [ ] a\n* [x] b\n1. [X] c\n1. d\n- [e](f)").map { $0.mark + $0.text }
     precondition(boxes == ["☐a", "☑b", "☑c", "1.d", "•[e](f)"], "a ticked item is drawn wrongly: \(boxes)")
     shot("answer") { r in

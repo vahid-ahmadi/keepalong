@@ -10,7 +10,6 @@ import pytest
 
 from keepalong import cli, conference, mcp_server, notes, providers, storage, todo
 from keepalong.config import Config
-from keepalong.daemon import Daemon
 
 
 @pytest.fixture
@@ -389,20 +388,6 @@ def test_terminal(cfg, capsys):
     capsys.readouterr()
     cli.main(["todo"])
     assert "No open action items" in capsys.readouterr().out
-
-
-def test_recorder(cfg, monkeypatch):
-    f = meeting(cfg, "Sync", "## Action items\n- [ ] A\n- [x] B\n")
-    d = Daemon(cfg)
-    assert [i["text"] for i in d.todo()["items"]] == ["A"] and len(d.todo(30, True)["items"]) == 2
-    assert d.todo_done(ref(cfg, f), "A", True, 0) == {"ok": True} and d.todo()["items"] == []
-    assert "changed" in d.todo_done(ref(cfg, f), "C")["error"]
-    assert "todo" not in d.status()  # asked every second
-    f.chmod(0o500)
-    try:
-        assert "can't be changed" in d.todo_done(ref(cfg, f), "A", False)["error"]
-    finally:
-        f.chmod(0o700)
 
 
 def test_ai_apps_over_http_can_read_but_not_tick(cfg):

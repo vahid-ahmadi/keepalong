@@ -187,7 +187,7 @@ class Whisper:
                 return
             if not running:
                 if not Path(self.cmd[2]).exists():
-                    raise FileNotFoundError("there is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again")
+                    raise FileNotFoundError("there is no speech model on this Mac yet. Choose one in Settings > Transcription > Speech Model, then try again")
                 self.ready = False
                 self.sock.unlink(missing_ok=True)
                 self._clear()

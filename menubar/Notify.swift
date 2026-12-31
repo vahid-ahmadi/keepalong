@@ -63,7 +63,7 @@ import UserNotifications
         case .notes where m.failed: ("The notes were not written", "Open Keepalong to see why, and to try again.")
         case .stopped: ("Recording stopped", m.cut ?? "")
         case .notes: ("Notes are ready", m.title)
-        case .language: ("Which language was that?", "Keepalong did not understand it well. Click to choose the language.")
+        case .language: ("Not sure of the words", "Keepalong did not understand your last recording well. Click to see other speech models.")
         }
     }
 

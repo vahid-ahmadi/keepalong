@@ -23,16 +23,16 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
 
 /// A language that Apple's speech model does not know: one of this Mac's, or one it did not understand (then you say which).
 struct Offer: Equatable {
-    var language: String?, name = "", megabytes = 0, choices: [String: String] = [:]
+    var language: String?, name = "", megabytes = 0, choices: [String: String] = [:], here: [String] = []  // here: Whisper models already on this Mac
 
-    init(language: String? = nil, name: String = "", megabytes: Int = 0, choices: [String: String] = [:]) {
-        (self.language, self.name, self.megabytes, self.choices) = (language, name, megabytes, choices)
+    init(language: String? = nil, name: String = "", megabytes: Int = 0, choices: [String: String] = [:], here: [String] = []) {
+        (self.language, self.name, self.megabytes, self.choices, self.here) = (language, name, megabytes, choices, here)
     }
 
     init?(_ s: [String: Any]?) {
         guard let s else { return nil }
         self.init(language: s["language"] as? String, name: s["name"] as? String ?? "", megabytes: s["megabytes"] as? Int ?? 0,
-                  choices: s["choices"] as? [String: String] ?? [:])
+                  choices: s["choices"] as? [String: String] ?? [:], here: s["here"] as? [String] ?? [])
     }
 }
 
@@ -65,9 +65,6 @@ struct Offer: Equatable {
     @Published var video = false
     @Published var current: String?  // folder of the recording below
     @Published var recent: [Past] = []
-    @Published var todos: [Todo] = []  // open action items, and those just ticked
-    @Published var todoError: String?
-    var todosRead = Date.distantPast, ticked: Set<String> = [], ticking: Set<String> = [], todoClicks = 0
     @Published var commands: [String: Bool] = [:]  // agents installed for the terminal
     @Published var notesBy: String?  // the AI that writes notes when asked to
     @Published var hasNotes = false  // the recording below has written notes
@@ -80,7 +77,7 @@ struct Offer: Equatable {
     private var cleared: String?  // time of the last line the cross removed from the menu
     @Published var events: [Event] = []  // meetings in the calendar, now or soon
     @Published var calendar = Calendars.on
-    @Published var adding: String?  // "Google" or "Microsoft", until that account is on this Mac
+    @Published var adding: String?  // "Google" or "Microsoft", until that account is on this Mac, or a calendar link
     private var looked = Date.distantPast  // when the calendar was last read
     @Published var busy: String?
     @Published var starting = false  // the microphone is on, and the speech model still loads
@@ -93,10 +90,12 @@ struct Offer: Equatable {
     @Published var atLogin = Installer.opensAtLogin()
     var folder: String?, meetings = NSHomeDirectory() + "/Meetings"
     var visible = false {                      // the window is open: poll the live lines too
-        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false; asking = nil } }
+        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false; choosingModel = nil; choosingCalendar = false; asking = nil } }
     }
     @Published var asking: [String: Any]?  // the first recording, waiting for the user to say they ask everyone
     @Published var reading = false  // the note about recording is open, until the window closes
+    @Published var choosingCalendar = false
+    @Published var choosingModel: Bool?  // so are the other speech models; nil: as it suits
     let key = (0..<4).map { _ in String(UInt32.random(in: .min ... .max), radix: 16) }.joined()
     private let speaker = AVSpeechSynthesizer()
     private var written = ""
@@ -208,13 +207,7 @@ struct Offer: Equatable {
         if let error = screen?["error"] as? String { problems.append("Screen: \(error)") }
         if let error = film?["error"] as? String { problems.append("Video: \(error)") }
         if film?["protected"] as? Bool == true { problems.append("A paid streaming service is open. Its window and the sound the Mac plays are left out of the video.") }
-        let busyBefore = job != nil
         job = s?["job"] as? String
-        // Read at the start, after a recording or its notes, and at most once a minute while the window is open.
-        if running, !recording, was || busyBefore && job == nil || todosRead == .distantPast || visible && todosRead.timeIntervalSinceNow < -60 {
-            todosRead = .now
-            Task { await loadTodos() }  // there can be many recordings to look through, and the timer must not wait
-        }
         if running, languages.isEmpty, let l = await call("/languages") {
             languages = l["languages"] as? [String: String] ?? [:]
             englishOnly = l["english_only_model"] as? Bool ?? false
@@ -350,7 +343,7 @@ struct Offer: Equatable {
         if new != events { events = new }
     }
 
-    /// The kind is "Apple", "Google" or "Microsoft" when someone was asked which one they use.
+    /// The kind is "Apple", "Google", "Microsoft" or a link when someone was asked which one they use.
     func setCalendar(_ on: Bool, _ kind: String = "Apple") async {
         message = nil
         adding = nil
@@ -531,7 +524,7 @@ struct Offer: Equatable {
         let a = NSAlert()
         a.messageText = "Names to Spell Right"
         a.informativeText = "People, places and terms, with commas between them. "
-            + (speechModel == "apple" ? "They are used in the notes. To use them in the transcript too, choose a Whisper model in Settings > Speech Model."
+            + (speechModel == "apple" ? "They are used in the notes. To use them in the transcript too, choose a Whisper model in Settings > Transcription > Speech Model."
                 : "The title and speaker of a talk are used by themselves.")
         a.accessoryView = both
         a.addButton(withTitle: "Save")
