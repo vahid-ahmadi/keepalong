@@ -11,6 +11,7 @@ let support = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KEEPALON
 struct Turn: Identifiable, Equatable { let id = UUID(); var q: String; var a: String?; var failed = false; var source: String?; var signIn: String? }
 struct Past: Identifiable, Equatable {
     let id, title, start: String  // start: 2026-01-31T15:37
+    var path = "", talk = false  // a talk belongs to its conference, which gives it its name and its place
     var label: String {
         let today = Recorder.stamp.string(from: .now).prefix(10)
         let time = String(start.suffix(5))
@@ -90,9 +91,10 @@ struct Offer: Equatable {
     @Published var atLogin = Installer.opensAtLogin()
     var folder: String?, meetings = NSHomeDirectory() + "/Meetings"
     var visible = false {                      // the window is open: poll the live lines too
-        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false; choosingModel = nil; choosingCalendar = false; asking = nil } }
+        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false; choosingModel = nil; choosingCalendar = false; asking = nil; noting = false } }
     }
     @Published var asking: [String: Any]?  // the first recording, waiting for the user to say they ask everyone
+    @Published var noting = false  // the box takes a note instead of a question
     @Published var reading = false  // the note about recording is open, until the window closes
     @Published var choosingCalendar = false
     @Published var choosingModel: Bool?  // so are the other speech models; nil: as it suits
@@ -233,7 +235,7 @@ struct Offer: Equatable {
 
     func loadRecent() async {
         guard let r = await call("/recent")?["recordings"] as? [[String: String]] else { return }
-        recent = r.map { Past(id: $0["id"] ?? "", title: $0["title"] ?? "", start: $0["start"] ?? "") }
+        recent = r.map { Past(id: $0["id"] ?? "", title: $0["title"] ?? "", start: $0["start"] ?? "", path: $0["path"] ?? "", talk: $0["talk"] == "yes") }
     }
 
     func choose(_ p: Past?) {
@@ -289,6 +291,45 @@ struct Offer: Equatable {
 
     func writeNotes() async {
         if let current { await send("/notes", ["target": URL(fileURLWithPath: current).lastPathComponent], "Writing notes…") }
+    }
+
+    /// A line of your own in the live transcript.
+    func note(_ text: String) async {
+        await send("/note", ["text": text], "Saving…")
+        if message == nil { noting = false }
+    }
+
+    func catchUp() async { await ask("What did I miss? Tell me in a few short points what was said so far.") }
+
+    /// To the Trash of the Mac, so it can be taken back.
+    func trash(_ p: Past) async {
+        message = nil
+        await refresh()
+        let url = URL(fileURLWithPath: p.path)
+        func isOpen() -> Bool { recording && (folder == p.path || folder == nil) }
+        if !running || p.path.isEmpty || p.talk { message = "This recording can't be moved to the Trash here. Use Finder." }
+        else if isOpen() || starting { message = "Keepalong is still recording this. Stop first." }
+        else if working { message = "Keepalong is still writing something. Try again when it is done." }
+        else if !FileManager.default.fileExists(atPath: url.appendingPathComponent("transcript.txt").path) { message = "This recording is no longer there." }
+        if message != nil { return tell() }
+        let a = NSAlert()
+        a.messageText = "Move “\(p.title)” to the Trash?"
+        a.informativeText = "Its transcript, notes, sound, video and pictures go together. You can put them back from the Trash."
+        a.addButton(withTitle: "Move to Trash")
+        a.addButton(withTitle: "Cancel")
+        a.window.level = .popUpMenu
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        await refresh()  // the question can stay open for long
+        if isOpen() || starting || working { message = "Keepalong has begun to use this recording. Try again later."; return tell() }
+        do { try await NSWorkspace.shared.recycle([url]) } catch {
+            message = "It could not be moved to the Trash. \(error.localizedDescription)"
+            return tell()
+        }
+        Transcript.close(url)
+        if p.id == (about ?? recent.first)?.id { about = nil; turns = [] }
+        await loadRecent()
+        await refresh()
     }
 
     func rename(_ p: Past) async {

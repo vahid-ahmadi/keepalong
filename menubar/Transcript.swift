@@ -13,6 +13,7 @@ import SwiftUI
     @Published var part = Part.transcript
     @Published var notes = ""
     @Published var shots: [URL] = []
+    @Published var find = ""
     let folder: URL
     private var window: NSWindow!
     private var seen = Data()
@@ -21,11 +22,12 @@ import SwiftUI
     var shown: URL { part == .notes ? folder.appendingPathComponent("notes.md") : part == .pictures ? shots.last ?? folder : file }
     var file: URL { folder.appendingPathComponent("transcript.txt") }
 
-    static func show(folder: URL, _ part: Part, r: Recorder, title: String? = nil) {
+    static func show(folder: URL, _ part: Part, r: Recorder, title: String? = nil, find: String = "") {
         let t = open[folder] ?? Transcript(folder, r, title: title)
         open[folder] = t
         t.read()
         t.part = t.parts.contains(part) ? part : .transcript
+        t.find = find
         NSApp.activate(ignoringOtherApps: true)
         t.window.makeKeyAndOrderFront(nil)
     }
@@ -49,6 +51,44 @@ import SwiftUI
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
+    }
+
+    static func close(_ folder: URL) { open.values.first { $0.folder.path == folder.path }?.window.close() }
+
+    /// Every word, in any order.
+    static func has(_ text: String, _ find: String) -> Bool {
+        find.split(separator: " ").allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+
+    static func marked(_ text: String, _ find: String) -> AttributedString {
+        var out = AttributedString(text)
+        for word in find.split(separator: " ") {
+            var from = out.startIndex
+            while let at = out[from...].range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) {
+                out[at].backgroundColor = .yellow.opacity(0.45)
+                from = at.upperBound
+            }
+        }
+        return out
+    }
+
+    /// The text with the box in this line ticked, or no longer ticked; nil if it has none.
+    static func ticked(_ text: String, _ line: Int) -> String? {
+        var all = text.components(separatedBy: "\n")
+        guard all.indices.contains(line), let box = all[line].range(of: #"^\s*([-*+]|\d+[.)]) \[[ xX]\] "#, options: .regularExpression) else { return nil }
+        let start = all[line][..<box.upperBound]
+        all[line] = (start.contains("[ ]") ? start.replacingOccurrences(of: "[ ]", with: "[x]")
+            : start.replacingOccurrences(of: "[x]", with: "[ ]").replacingOccurrences(of: "[X]", with: "[ ]")) + all[line][box.upperBound...]
+        return all.joined(separator: "\n")
+    }
+
+    /// Writes only over the notes that are shown: an AI or another app may just have changed them.
+    func tick(_ line: Int) {
+        let file = folder.appendingPathComponent("notes.md")
+        if let now = try? String(contentsOf: file, encoding: .utf8), now == notes, let new = Self.ticked(now, line) {
+            do { try new.write(to: file, atomically: true, encoding: .utf8) } catch { NSSound.beep() }
+        }
+        read()
     }
 
     func windowWillClose(_ n: Notification) { Self.open[folder] = nil }
@@ -84,6 +124,7 @@ import SwiftUI
 struct NotesView: View {
     struct Block: Identifiable { let id: Int; let mark, text: String; let level, indent: Int }
     let text: String
+    var tick: (Int) -> Void = { _ in }
 
     static func blocks(_ text: String) -> [Block] {
         text.components(separatedBy: "\n").enumerated().compactMap { i, raw in
@@ -110,14 +151,18 @@ struct NotesView: View {
         LazyVStack(alignment: .leading, spacing: 8) {
             ForEach(Self.blocks(text)) { b in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if !b.mark.isEmpty { Text(b.mark).foregroundStyle(Color.brand).fontWeight(.semibold) }
+                    if "☐☑".contains(b.mark), !b.mark.isEmpty {
+                        Button { tick(b.id) } label: {
+                            Image(systemName: b.mark == "☑" ? "checkmark.square.fill" : "square").foregroundStyle(b.mark == "☑" ? Color.accentColor : .secondary)
+                        }.buttonStyle(.plain).help(b.mark == "☑" ? "Not done yet" : "Mark as done")
+                            .accessibilityLabel(b.mark == "☑" ? "Done" : "Not done")
+                    } else if !b.mark.isEmpty { Text(b.mark).foregroundStyle(.secondary).fontWeight(.semibold) }
                     Text((try? AttributedString(markdown: b.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(b.text))
                         .font(b.level == 1 ? .system(size: 22, weight: .bold) : b.level > 1 ? .system(size: 16, weight: .semibold) : .system(size: 14))
-                        .foregroundStyle(b.level > 1 ? Color.brand : .primary)
                         .lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.leading, CGFloat(b.indent) * 16).padding(.top, b.level > 1 ? 10 : 0)
-                .accessibilityElement(children: .combine).accessibilityAddTraits(b.level > 0 ? .isHeader : [])
+                .accessibilityElement(children: "☐☑".contains(b.mark) && !b.mark.isEmpty ? .contain : .combine).accessibilityAddTraits(b.level > 0 ? .isHeader : [])
             }
         }
     }
@@ -160,36 +205,42 @@ struct PicturesView: View {
 struct TranscriptView: View {
     @ObservedObject var t: Transcript
     @State private var copied = false
+    @FocusState private var finding: Bool
 
     var body: some View {
+        let lines = t.find.isEmpty ? t.entries : t.entries.filter { !$0.who.isEmpty && Transcript.has($0.text, t.find) }
         VStack(spacing: 0) {
-            if t.parts.count > 1 {
-                Picker("Show", selection: $t.part) { ForEach(t.parts, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize().padding(.vertical, 10)
-                Divider()
-            }
+            HStack(spacing: 10) {
+                if t.parts.count > 1 {
+                    Picker("Show", selection: $t.part) { ForEach(t.parts, id: \.self) { Text($0.rawValue).tag($0) } }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                if t.part == .transcript { SearchBox(text: $t.find, hint: "Find in the transcript", focus: $finding) }
+            }.padding(.horizontal, 14).padding(.vertical, 10)
+            Divider()
             if t.part == .notes {
-                ScrollView { NotesView(text: t.notes).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
+                ScrollView { NotesView(text: t.notes, tick: t.tick).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
             } else if t.part == .pictures {
                 ScrollView { PicturesView(shots: t.shots).padding(18) }
             } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(t.entries) { e in
+                    if lines.isEmpty, !t.find.isEmpty { Text("No line has “\(t.find)”.").foregroundStyle(.secondary) }
+                    ForEach(lines) { e in
                         if e.who.isEmpty {
                             Text(e.text).font(.system(size: 11)).foregroundStyle(.secondary)
                         } else {
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Text(e.time.prefix(5)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                                Text("\(Text(e.who).fontWeight(.semibold).foregroundStyle(e.who == "Mic" ? Color.primary : .brand))  \(e.text)")
+                                Text("\(Text(e.who).fontWeight(.semibold).foregroundStyle(e.who == "Mic" ? Color.primary : .accentColor))  \(Text(Transcript.marked(e.text, t.find)))")
                                     .lineSpacing(3).textSelection(.enabled)
                             }
                         }
                     }
-                    if t.live { Label("Listening. New words appear here by themselves.", systemImage: "waveform").font(.system(size: 11)).foregroundStyle(.secondary) }
+                    if t.live, t.find.isEmpty { Label("Listening. New words appear here by themselves.", systemImage: "waveform").font(.system(size: 11)).foregroundStyle(.secondary) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
             }
-            .defaultScrollAnchor(t.live ? .bottom : .top)  // stays at the newest line, until you scroll up to read
+            .defaultScrollAnchor(t.live && t.find.isEmpty ? .bottom : .top)  // stays at the newest line, until you scroll up to read
             }
             Divider()
             HStack(spacing: 14) {

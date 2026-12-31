@@ -200,6 +200,37 @@ def summary_info(folder: Path, root: Path | None = None) -> dict:
     }
 
 
+def library(root: Path, query: str = "", limit: int = 200) -> list[dict[str, str]]:
+    """The recordings with something in them, newest first; with a query, those where a line, the notes or the title has all its words."""
+    words, out = query.casefold().split(), []
+
+    def has(text: str) -> bool:
+        low = text.casefold()
+        return all(w in low for w in words)
+
+    for folder in meetings(root):
+        said = [m for l in lines(folder) if (m := LINE.match(l))]
+        if not said:
+            continue
+        meta, found, where = read_meta(folder), "", ""
+        title = str(meta.get("title") or folder.name)
+        if words:
+            line = next((m for m in said if has(m[3])), None)
+            notes = notes_path(folder)
+            if line:
+                found, where = f"{line[1][:5]}  {line[3]}", "transcript"
+            elif note := next((l for l in (notes.read_text(errors="replace").splitlines() if notes.exists() else []) if has(l)), None):
+                found, where = note.strip(" -*#"), "notes"
+            elif not has(title):
+                continue
+        start = str(meta.get("start") or datetime.fromtimestamp((folder / "transcript.txt").stat().st_mtime).isoformat())
+        out.append({"id": ident(root, folder), "title": title, "start": start[:16], "path": str(folder), "found": found, "where": where,
+                    "talk": "yes" if any((p / "conference.json").exists() for p in folder.parents) else ""})
+        if len(out) == limit:
+            break
+    return out
+
+
 def search(root: Path, query: str, limit: int = 30, context: int = 1) -> list[dict]:
     """Lines containing every word of query, in transcripts and notes, and recordings with such a title.
     (Raw day logs are skipped: talks hold the same lines.)"""

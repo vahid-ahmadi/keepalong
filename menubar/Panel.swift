@@ -45,11 +45,6 @@ struct MenuLook: ViewModifier {
 }
 
 extension Color {
-    /// The green of the logo; lighter on a dark window.
-    static let brand = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.42, green: 0.78, blue: 0.68, alpha: 1)
-            : NSColor(srgbRed: 0.09, green: 0.35, blue: 0.30, alpha: 1)
-    })
     /// Under the pointer, behind white text: as in every menu, in the colour chosen in System Settings.
     static let lit = Color(nsColor: .selectedContentBackgroundColor)
     /// The chosen half of a switch: white, or a lighter grey on a dark window.
@@ -223,22 +218,39 @@ struct Panel: View {
     /// What was recorded: the live recording, or the one chosen here, and its files.
     var recording: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if r.recording { if !r.lines.isEmpty { transcript } } else if !r.recent.isEmpty { choosing.padding(.horizontal, -4) }
+            if r.recording {
+                if !r.lines.isEmpty { transcript } else if r.problems.isEmpty {
+                    Label("Listening. Words appear here a few seconds after they are said.", systemImage: "waveform")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 5).padding(.top, 4).padding(.bottom, 6)
+                }
+            } else if !r.recent.isEmpty { choosing.padding(.horizontal, -4) }
             let write = !r.recording && !r.hasNotes && r.askNotes == nil && !r.working ? r.notesBy : nil
             let notes = r.hasNotes && !r.recording || write != nil, pictures = r.pictures > 0
+            if r.recording {
+                HStack(spacing: 5) {
+                    transcriptTile
+                    Button { r.noting.toggle(); typing = true } label: { Label(r.noting ? "Cancel Note" : "Add Note", systemImage: r.noting ? "xmark" : "square.and.pencil") }
+                        .help(r.noting ? "Go back to questions" : "Write a line of your own into the transcript")
+                    if !r.needsAI {
+                        Button { Task { await r.catchUp() } } label: { Label("Catch Up", systemImage: "sparkles") }
+                            .help("Ask your AI what was said so far").disabled(r.turns.last.map { $0.a == nil } ?? false || r.lines.isEmpty)
+                    }
+                }.buttonStyle(Tile()).padding(.top, 4)
+            } else {
             VStack(spacing: 5) {  // four of them need two lines
                 HStack(spacing: 5) {
                     if let write {
                         Button { Task { await r.writeNotes() } } label: { Label("Write Notes", systemImage: "note.text.badge.plus") }
                             .help("Sends the transcript to \(write), which writes a summary, key points and action items").disabled(r.busy != nil)
                     } else if notes { Button { r.read(.notes); close() } label: { Label("Notes", systemImage: "note.text") }.help("Read the written notes") }
-                    Button { r.read(.transcript); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
-                        .help(r.recording ? "Watch the words appear" : "Read what was said")
+                    transcriptTile
                     if pictures, !notes { pictureTile }
                     if !(notes && pictures) { folderTile }
                 }
                 if notes, pictures { HStack(spacing: 5) { pictureTile; folderTile } }
             }.buttonStyle(Tile()).padding(.top, 4)
+            }
             if !r.recording, !r.hasNotes, let name = r.askNotes {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 10) {
@@ -260,6 +272,10 @@ struct Panel: View {
         }.padding(.bottom, 10)
     }
 
+    var transcriptTile: some View {
+        Button { r.read(.transcript); close() } label: { Label("Transcript", systemImage: "text.alignleft") }
+            .help(r.recording ? "Watch the words appear" : "Read what was said")
+    }
     var pictureTile: some View {
         Button { r.read(.pictures); close() } label: { Label("Pictures", systemImage: "photo") }.help("See the screen notes: what was on your screen")
     }
@@ -283,7 +299,7 @@ struct Panel: View {
     /// Everything an AI can do with it.
     var ai: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if r.needsAI { connecting } else { asking }
+            if r.needsAI, !(r.recording && r.noting) { connecting } else { asking }
             handoff
         }
     }
@@ -529,11 +545,30 @@ struct Panel: View {
     @ViewBuilder var notices: some View {
         if r.iconHidden { hiddenCard }
         if r.running, !r.recording, r.job == nil, r.speechModel == "none" { modelCard }
-        ForEach([r.message, r.job].compactMap { $0 }.filter { !$0.isEmpty } + r.problems, id: \.self) { text in
+        let news = [r.message, r.job].compactMap { $0 }.filter { !$0.isEmpty }
+        ForEach(r.problems, id: \.self) { text in
+            Label { Text(text) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }.font(.system(size: 11))
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .padding(.horizontal, 9).padding(.top, 6)
+        }
+        ForEach(news.filter { !r.problems.contains($0) }, id: \.self) { text in
             Label(text, systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .padding(.horizontal, 9).padding(.top, 6)
         }
+        if let page = (r.problems + news).lazy.compactMap(Self.pane).first {
+            Button("Open Privacy Settings") { Calendars.settings("com.apple.preference.security?" + page); close() }
+                .buttonStyle(Tile()).padding(.horizontal, 9).padding(.top, 7).padding(.bottom, 2)
+        }
+    }
+
+    /// The page of System Settings that a message is about.
+    static func pane(_ text: String) -> String? {
+        guard let at = text.range(of: "Privacy & Security") else { return nil }
+        let pages = [("Microphone", "Privacy_Microphone"), ("Screen", "Privacy_ScreenCapture"), ("Calendars", "Privacy_Calendars")]
+        return [text[at.upperBound...], text[...]].lazy.compactMap { part in  // the page is named after it, or else before
+            pages.compactMap { name, page in part.range(of: name).map { ($0.lowerBound, page) } }.min { $0.0 < $1.0 }?.1
+        }.first
     }
 
     /// No app can force its icon into a full menu bar, so say how to make room.
@@ -673,9 +708,12 @@ struct Panel: View {
                 }
             }
             Divider()
-            if let p = r.about ?? r.recent.first { Button("Rename…") { close(); Task { await r.rename(p) } } }
-            if r.hasNotes, r.notesBy != nil { Button("Write Notes Again") { Task { await r.writeNotes() } }.disabled(r.working || r.busy != nil) }
+            Button("Search All Recordings…") { close(); Library.show(r) }
             Button("All Recordings in Finder…") { NSWorkspace.shared.open(URL(fileURLWithPath: r.meetings)); close() }
+            Divider()
+            if let p = r.about ?? r.recent.first, !p.talk { Button("Rename…") { close(); Task { await r.rename(p) } } }
+            if r.hasNotes, r.notesBy != nil { Button("Write Notes Again") { Task { await r.writeNotes() } }.disabled(r.working || r.busy != nil) }
+            if let p = r.about ?? r.recent.first, !p.talk { Button("Move to Trash…") { close(); Task { await r.trash(p) } } }
         } label: { submenu((r.about ?? r.recent.first)?.label ?? "", "clock.arrow.circlepath") }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Row()).help("Choose which recording to ask about or open")
     }
@@ -724,17 +762,17 @@ struct Panel: View {
                 }
             }
             HStack(spacing: 2) {
-                TextField(r.listening ? "Listening…" : r.recording ? "Ask AI what they mean" : r.current == nil ? "Ask AI" : "Ask AI about this recording",
+                TextField(r.recording && r.noting ? "Write a note" : r.listening ? "Listening…" : r.recording ? "Ask AI what they mean" : r.current == nil ? "Ask AI" : "Ask AI about this recording",
                           text: $question)
                     .textFieldStyle(.plain).focused($typing).onSubmit(submit)
-                Button { Task { await r.converse() } } label: {
+                if !(r.recording && r.noting) { Button { Task { await r.converse() } } label: {
                     Image(systemName: r.voice ? "stop.circle.fill" : "mic").font(.system(size: 13))
                         .foregroundStyle(r.voice ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).frame(width: 24, height: 24).contentShape(.rect)
-                }.buttonStyle(.plain).help("Ask out loud").accessibilityLabel(r.voice ? "Stop listening" : "Ask out loud")
+                }.buttonStyle(.plain).help("Ask out loud").accessibilityLabel(r.voice ? "Stop listening" : "Ask out loud") }
                 Button(action: submit) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 17)).foregroundStyle(.primary)
                         .frame(width: 24, height: 24).contentShape(.rect)
-                }.buttonStyle(.plain).disabled(question.isEmpty).opacity(question.isEmpty ? 0.35 : 1).accessibilityLabel("Ask")
+                }.buttonStyle(.plain).disabled(question.isEmpty).opacity(question.isEmpty ? 0.35 : 1).accessibilityLabel(r.recording && r.noting ? "Save the note" : "Ask")
             }
             .padding(.leading, 9).padding(.trailing, 3).frame(height: 30)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.75), in: .rect(cornerRadius: 8))
@@ -746,7 +784,8 @@ struct Panel: View {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         question = ""
-        Task { await r.ask(q) }
+        let note = r.recording && r.noting
+        Task { if note { await r.note(q); if r.noting { question = q } } else { await r.ask(q) } }  // not saved: the words stay
     }
 
     /// The same three ways for everyone. An agent this Mac does not have says where to get it.
@@ -845,7 +884,7 @@ struct Panel: View {
             }
             if Installer.shipped { Button("Check for Updates…") { close(); Task { await Installer.update(r) } }.disabled(r.recording) }
             Divider()
-            Button("Quit Keepalong") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            Button("Quit Keepalong") { close(); NSApp.sendAction(#selector(App.quit), to: nil, from: nil) }.keyboardShortcut("q")
         } label: { Image(systemName: "gearshape").accessibilityLabel("Settings") }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Gear()).fixedSize().help("Settings")
     }

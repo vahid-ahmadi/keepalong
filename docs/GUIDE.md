@@ -63,14 +63,18 @@ sent to your AI with the text of the call. `keepalong name --clear` forgets it.
 Click the Keepalong icon: **Record a Call** (microphone and call audio), **Record the Room**
 (microphone) or **Record a Webinar** (only what your Mac plays). While recording, the icon is
 red with a timer, and the menu shows the latest lines and any problem. The small cross clears the lines or the
-answers from the menu; the transcript is not touched.
+answers from the menu; the transcript is not touched. **Add Note** writes a line of your own into the transcript, and **Catch Up** asks your
+AI what was said so far.
 
 Every recording gets its own folder, named by date and time, with its transcript, notes and any video or audio.
 **Notes**, **Transcript** and **Pictures** open the recording you are looking at in one window, which keeps up with a live
 recording by itself. **Folder** shows its files in Finder. Pictures are there when Screen Notes saved some. **Write Notes** is there
 while a recording has none: it sends the transcript to your AI, which writes a summary, key points and action items.
 
-You can tick an action item in the notes file, or ask your AI to. When Keepalong writes the notes again, ticked items stay in them, still ticked. The AI is told not to list them again in other words, but it can still do so.
+Click the name of the recording for the others. **Search All Recordings** finds words in what was said, in the notes and in the names, and
+opens the recording at those lines. **Rename** and **Move to Trash** are there too. In the transcript, Command-F finds words.
+
+Click the box of an action item in the notes to tick it, or ask your AI to. When Keepalong writes the notes again, ticked items stay in them, still ticked. The AI is told not to list them again in other words, but it can still do so.
 
 **Settings > Transcribe a File** writes down a sound or video file, such as a voice memo from your phone.
 
@@ -93,6 +97,8 @@ give a better transcript.
 
 There is also a widget for the macOS widget gallery. macOS may
 not show it (see [what is tested](TECHNICAL.md#what-is-tested)). `keepalong menubar off` hides the icon.
+
+**Quit Keepalong** asks first if it is still recording, and then stops it.
 
 **No icon?** macOS hides icons when the menu bar is full, often behind the notch, without saying so. Open Keepalong from
 Applications: its window opens in the top right corner, also when it is already running. To get the icon back, quit
@@ -351,7 +357,7 @@ provider also settles talk boundaries and parses programmes on the command line.
 ## If something is wrong
 
 - **Before a real call,** record one minute with a video playing. Both *Mic* and *Call* lines should appear.
-- **The icon shows ⚠︎:** click it. The window says what is not being recorded, and what to do.
+- **The icon shows ⚠︎:** click it. The window says what is not being recorded, and what to do. If macOS does not allow it, **Open Privacy Settings** goes to the right page.
 - **You changed headphones or microphone:** Keepalong starts listening again by itself, usually within seconds. Look at the window to
   see that new lines appear.
 - **The Mac:** it does not go to sleep by itself while you record. Closing the lid still stops the sound.
