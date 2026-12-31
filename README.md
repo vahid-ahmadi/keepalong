@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/cover.jpg" alt="Keepalong: your AI follows the meeting while you work. The menu shows a talk being written down, and Claude answers a question from it." width="840">
+<img src="docs/cover.jpg" alt="Keepalong: your AI follows the meeting while you work. The window shows a talk being written down, and Claude answers a question from it." width="840">
 
 **Keepalong is a free, open-source Mac app that records a call, a room or a webinar, writes down what is said on your Mac,
 and lets Claude, Codex or another AI answer from it while it happens.**
@@ -20,8 +20,9 @@ and lets Claude, Codex or another AI answer from it while it happens.**
 
 - 🎙️&ensp;**Call, room or webinar.** One click in the menu bar. It hears the microphone and the sound of the call.
 - 🌍&ensp;**Up to 100 languages.** It listens for the languages of your Mac by itself. Choose any other in Settings.
-- ✨&ensp;**Ask while it happens.** Type a question, or open Claude or Codex on the live recording.
-- 📝&ensp;**Notes when you stop.** Summary, key points, what is still to do and open questions.
+- ✨&ensp;**Ask while it happens.** Type a question, press **Catch Up** for what you missed, or open Claude or Codex on the live recording.
+- 📝&ensp;**Notes when you stop.** Summary, key points, what is still to do and open questions. Add your own while it records.
+- 🔎&ensp;**Search everything.** Find words in all your recordings, and open them at that line.
 - 📅&ensp;**Your next meeting.** From your Google, Microsoft or Apple calendar, with one button to record it.
 - 🎬&ensp;**Voice, or voice and video.** Video films your screen too. Off until you choose it.
 - 🎓&ensp;**Conferences.** Load the programme and each talk gets its own transcript and notes.
@@ -29,8 +30,8 @@ and lets Claude, Codex or another AI answer from it while it happens.**
 <div align="center">
 <table>
 <tr>
-<td align="center" valign="top"><img src="docs/ready.png" width="250" alt="The menu, ready to record a call, the room or a webinar"><br><sub>Pick what to record</sub></td>
-<td align="center" valign="top"><img src="docs/answer.png" width="250" alt="The menu during a talk, with an answer from Claude that points to the time in the transcript"><br><sub>Ask during the talk</sub></td>
+<td align="center" valign="top"><img src="docs/ready.png" width="250" alt="The window, ready to record a call, the room or a webinar"><br><sub>Pick what to record</sub></td>
+<td align="center" valign="top"><img src="docs/answer.png" width="250" alt="The window during a talk, with an answer from Claude that points to the time in the transcript"><br><sub>Ask during the talk</sub></td>
 <td align="center" valign="top"><img src="docs/notes.png" width="300" alt="The notes window with a summary, key points and action items"><br><sub>Read the notes</sub></td>
 </tr>
 </table>
