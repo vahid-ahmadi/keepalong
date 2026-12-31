@@ -86,9 +86,10 @@ def test_a_slow_download_holds_up_nothing_else(recorder, tmp_path):
     second.start()
     stop = recorder("/stop", {})  # there is nothing to stop, or it ends the start
     assert recorder("/status")["recording"] is False and (stop.get("error") == "Not recording." or "before it began" in stop["note"])
-    assert first.is_alive() and time.monotonic() - began < 10  # both were answered while the start still waits
+    # both were answered while a start still waits: the one that came first, which need not be the first one here
+    assert (first.is_alive() or second.is_alive()) and time.monotonic() - began < 10
     first.join(), second.join()
-    errors = [r["error"] for r in replies]  # the second may be refused at once, or wait just as long
+    errors = [r["error"] for r in replies]  # the other may be refused at once, or wait just as long
     assert "macOS is still fetching the speech model for your language. Try again in a few minutes." in errors
     assert all("still fetching" in e or "starting" in e for e in errors)
     assert time.monotonic() - began < 28
