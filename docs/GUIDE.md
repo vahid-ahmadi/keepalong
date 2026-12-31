@@ -93,8 +93,8 @@ give a better transcript.
   trust that folder only once, and it can read your other recordings too. **Copy** puts
   the transcript on the clipboard, with a short introduction, to paste anywhere.
 
-There is also a widget for the macOS widget gallery. It is built without an Apple developer account, and
-macOS may not show it (see [what is tested](TECHNICAL.md#what-is-tested)). `keepalong menubar off` hides the icon.
+There is also a widget for the macOS widget gallery. macOS may
+not show it (see [what is tested](TECHNICAL.md#what-is-tested)). `keepalong menubar off` hides the icon.
 
 **No icon?** macOS hides icons when the menu bar is full, often behind the notch, without saying so. Open Keepalong from
 Applications: its window opens in the top right corner, also when it is already running. To get the icon back, quit
