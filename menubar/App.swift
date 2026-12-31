@@ -274,7 +274,9 @@ enum Brand {
     precondition(cut("", "") == "The recording broke off. Press Record to start again." && cut("Planning", "2020-01-05T10:42:10")?.contains("10:42 on ") == true)
     precondition(Recorder.cutOff(["recording": false]) == nil && Recorder.cutOff(nil) == nil, "nothing was cut off")
     shot("cut-off") { r in r.problems = [cut("Talk: working from home", String(ended))!] }
-    shot("calendar-ask") { r in r.calendar = nil }
+    shot("calendar-folded") { r in r.calendar = nil }
+    shot("calendar-ask") { r in r.calendar = nil; r.choosingCalendar = true }
+    shot("calendar-ask-dark", dark: true) { r in r.calendar = nil; r.choosingCalendar = true }
     shot("first-time") { r in r.calendar = nil; r.recent = []; r.hasNotes = false }
     shot("calendar-add") { r in r.calendar = true; r.adding = "Microsoft" }
     precondition(Calendars.has("Google", [(.calDAV, "iCloud"), (.calDAV, "Work")]) && !Calendars.has("Google", [(.calDAV, "iCloud"), (.exchange, "Exchange")])
@@ -335,22 +337,6 @@ enum Brand {
     }
     shot("ask-notes") { r in r.askNotes = "Claude"; r.hasNotes = false }
     shot("with-pictures") { r in r.pictures = 3 }
-    func todo(_ title: String, _ date: String, _ text: String, done: Bool = false, nth: Int = 0) -> Todo {
-        Todo(["meeting": title, "title": title, "date": date, "text": text, "file": "/\(title)/notes.md", "nth": nth, "done": done])!
-    }
-    let few = [todo("Weekly sync", "2026-12-11", "Anna sends the plan to **finance** (by Friday)"), todo("Weekly sync", "2026-12-11", "Bo books the room", done: true),
-               todo("Weekly sync", "2026-12-11", "Someone asks the printer whether the posters can be ready before the open day, how much a second set would cost, and who has to sign for the delivery"),
-               todo("Quarterly review of the travel programme with the finance and planning teams", "2026-12-09", "Send the survey results"),
-               todo("Quarterly review of the travel programme with the finance and planning teams", "2026-12-09", "Send the survey results", nth: 1),
-               todo("PSE Macro Workshop", "2026-12-01", "2026-12-01 10:31 (Curie talk): Read the paper on trains")]
-    precondition(few.last?.shown == "Read the paper on trains (Curie talk)" && few[0].shown == few[0].text, "a follow-up is shown wrongly")
-    precondition(Todo.groups(few).map(\.count) == [3, 2, 1] && Set(few.map(\.id)).count == 6, "the items are grouped wrongly")
-    for dark in [false, true] {
-        let list = Recorder()
-        list.todos = few
-        shot(dark ? "todo-dark" : "todo", dark: dark, view: AnyView(TodoView(r: list).frame(width: 460, height: 440).background(.background))) { _ in }
-    }
-    shot("todo-row") { r in r.todos = few }
     let boxes = NotesView.blocks("- [ ] a\n* [x] b\n1. [X] c\n1. d\n- [e](f)").map { $0.mark + $0.text }
     precondition(boxes == ["☐a", "☑b", "☑c", "1.d", "•[e](f)"], "a ticked item is drawn wrongly: \(boxes)")
     shot("answer") { r in

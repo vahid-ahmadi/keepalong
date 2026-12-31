@@ -70,10 +70,7 @@ Every recording gets its own folder, named by date and time, with its transcript
 recording by itself. **Folder** shows its files in Finder. Pictures are there when Screen Notes saved some. **Write Notes** is there
 while a recording has none: it sends the transcript to your AI, which writes a summary, key points and action items.
 
-**Action Items** shows what is still open in the notes of the last 30 days and in the `Follow-ups.md` of your conferences, by
-recording. It is there when something is open and nothing is being recorded. A click ticks an item in the notes themselves, and
-changes nothing else in them; the name of a recording opens its notes. When Keepalong writes
-the notes again, ticked items stay in them, still ticked. The AI is told not to list them again in other words, but it can still do so.
+You can tick an action item in the notes file, or ask your AI to. When Keepalong writes the notes again, ticked items stay in them, still ticked. The AI is told not to list them again in other words, but it can still do so.
 
 **Settings > Transcribe a File** writes down a sound or video file, such as a voice memo from your phone.
 
@@ -117,7 +114,7 @@ When a meeting with a call link starts, a notice asks whether to record it; **Te
 **Record** starts it with the meeting's name: both sides if the invitation has a link to a call, otherwise only the microphone.
 Nothing records by itself.
 
-The first time you open it, Keepalong asks which calendar you use: Google, Microsoft or Apple. If that account is not on
+**Connect Your Calendar** in the window asks which one you use: Google, Microsoft or Apple. It is there until you choose, or click **Don't Show Again**. If that account is not on
 your Mac yet, it opens the right page of System Settings.
 
 Keepalong reads the Mac's own calendar, so it works with every account in it:
