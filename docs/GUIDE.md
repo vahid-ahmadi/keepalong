@@ -108,6 +108,9 @@ When a meeting with a call link starts, a notice asks whether to record it; **Te
 **Record** starts it with the meeting's name: both sides if the invitation has a link to a call, otherwise only the microphone.
 Nothing records by itself.
 
+After your first recording, Keepalong asks which calendar you use: Google, Microsoft or Apple. If that account is not on
+your Mac yet, it opens the right page of System Settings.
+
 Keepalong reads the Mac's own calendar, so it works with every account in it:
 
 | Calendar | How |
