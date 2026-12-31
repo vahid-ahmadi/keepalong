@@ -34,7 +34,7 @@ people by their voice. Things leave your Mac only in these cases:
   it in Settings > AI. A model that runs on your Mac sends nothing.
 - **Updates**, from GitHub, when you ask for them.
 - **Connecting an AI.** If you press Connect, your terminal downloads Claude Code from Anthropic or Codex from OpenAI, and you sign in with them.
-- **Speech models.** Apple's languages come from Apple, and the Whisper models from Hugging Face if you choose one.
+- **Speech models.** Apple's languages come from Apple, and the Whisper models from Hugging Face, or tinyasr from its author's GitHub page, if you choose one.
 - **Extras you set up yourself:** the web page of a conference programme, if you give its address.
 
 Screen Notes takes still pictures of your main screen while you record. They can include messages and notifications. It is off until

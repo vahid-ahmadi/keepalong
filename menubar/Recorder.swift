@@ -37,6 +37,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
     @Published var englishOnly = false
     @Published var speechModel = "large"
     @Published var appleSpeech = false
+    @Published var tinySpeech = false
     @Published var askModel = false  // offer the larger speech model, until someone chooses
     @Published var missing: String?  // an agent that was clicked but is not on this Mac
     @Published var keepAudio = false
@@ -156,6 +157,7 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
         let model = s?["speech_model"] as? String ?? "other"
         if model != speechModel { speechModel = model; languages = [:] }  // each model knows its own languages
         appleSpeech = s?["apple_speech"] as? Bool ?? false
+        tinySpeech = s?["tiny_speech"] as? Bool ?? false
         askModel = s?["ask_model"] as? Bool ?? false
         keepAudio = s?["keep_audio"] as? Bool ?? false
         autoNotes = s?["auto_notes"] as? Bool ?? false

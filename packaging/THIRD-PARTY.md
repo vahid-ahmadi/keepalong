@@ -13,6 +13,10 @@ Keepalong is under the MIT licence (see LICENSE). The app also contains:
 
 Speech models are not included. Apple's come from macOS. The Whisper models (MIT, OpenAI) are downloaded only when you choose one.
 
+**tinyasr** is not included either. It is a separate program with its own models, under the GNU General Public License, version 3 or later.
+If you choose it, Keepalong downloads it unchanged from its author, https://github.com/dkaraush/tinyasr, where its source code is, and runs it as
+a program of its own. Its speech detector is Silero VAD (MIT).
+
 ## MIT licence of whisper.cpp, ggml, cpp-httplib and JSON for Modern C++
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated

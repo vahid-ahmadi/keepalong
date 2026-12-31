@@ -37,11 +37,13 @@ helper() { # name, file, extra flags
 helper capture "$REPO/capture/capture.swift" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$REPO/capture/Info.plist" & A=$!
 helper screen "$REPO/capture/screen.swift" & B=$!
 helper speech "$REPO/capture/speech.swift" -parse-as-library & C=$!
+helper tiny "$REPO/capture/tiny.swift" & T=$!
 # Next to each helper the sum of its source, to know on an update whether it really changed.
 sum() { shasum -a 256 | cut -d' ' -f1; }
 cat "$REPO/capture/capture.swift" "$REPO/capture/Info.plist" | sum > "$RT/bin/capture.source"
 sum < "$REPO/capture/screen.swift" > "$RT/bin/screen.source"
 sum < "$REPO/capture/speech.swift" > "$RT/bin/speech.source"
+cat "$REPO/capture/tiny.swift" "$REPO/packaging/entitlements/tiny.plist" | sum > "$RT/bin/tiny.source"
 
 # Whisper's server as one file, for the languages and Macs that Apple's models don't cover.
 CACHE="$OUT/whisper-$WHISPER"
@@ -59,7 +61,9 @@ cp "$CACHE/build/bin/whisper-server" "$RT/bin/whisper-server"
 strip "$RT/bin/whisper-server" 2>/dev/null
 codesign -s - -f "$RT/bin/whisper-server" 2>/dev/null
 echo "$WHISPER" > "$RT/bin/whisper-server.source"
-wait $A; wait $B; wait $C
+wait $A; wait $B; wait $C; wait $T
+# Without the right to compile code, tinyasr's WebAssembly would run many times slower.
+codesign -s - -f --identifier local.keepalong.tiny --entitlements "$REPO/packaging/entitlements/tiny.plist" "$RT/bin/tiny" 2>/dev/null
 
 # A Python of its own, with Keepalong in it. Only what the recorder uses is copied.
 UV_PYTHON_INSTALL_DIR="$W/python" uv python install --quiet --no-bin "$PYTHON"

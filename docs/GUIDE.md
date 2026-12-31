@@ -27,13 +27,18 @@ miss the prompt, enable both in System Settings > Privacy & Security. Without pe
 
 ## Speech models
 
-Choose one in **Settings > Speech Model**, or with `keepalong model apple|small|large`:
+Choose one in **Settings > Speech Model**, or with `keepalong model apple|small|large|tinyasr`:
 
 | Model | Download | Languages |
 |---|---|---|
 | Built into macOS 26 (first choice there) | none; macOS fetches each language once, by itself | 33: Arabic, Cantonese, Catalan, Chinese, Croatian, Czech, Danish, Dutch, English, Finnish, French, German, Greek, Hebrew, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Malay, Norwegian, Polish, Portuguese, Romanian, Russian, Slovak, Spanish, Swedish, Thai, Turkish, Ukrainian, Vietnamese. It listens for up to 4 at a time |
 | Whisper Small | 190 MB | 100 |
 | Whisper Large | 574 MB | 100, with the best accuracy |
+| [tinyasr](https://github.com/dkaraush/tinyasr) | about 40 MB for the first language, then about 35 MB | 70, up to 4 at a time |
+
+**tinyasr** is for languages that Apple's model does not know, when Whisper Large is too big or not good enough. After choosing it, set your
+language in **Settings > Language**: on Automatic it listens only for the languages of your Mac, those you recorded before, and English. In our tests with English it made
+more mistakes than Apple's model and Whisper Large. It is a separate program under the GPL, downloaded from its author when you choose it.
 
 macOS 14 and 15 have no such model, so choose a Whisper one before the first recording.
 
@@ -42,7 +47,7 @@ macOS 14 and 15 have no such model, so choose a Whisper one before the first rec
 Speech recognition gets names wrong. **Settings > Names to Spell Right** takes people, places and terms, with commas between them.
 At a conference the title and speaker of each talk are used by themselves, and so is the name you give a meeting.
 
-The Whisper models use them while they listen. Apple's model does not take such hints, so there they only help the written notes.
+The Whisper models and tinyasr use them while they listen. Apple's model does not take such hints, so there they only help the written notes.
 
 **Who said what.** The transcript says only *Mic* and *Call*, because Keepalong does not recognise voices. Meeting notes and answers name a
 person only when the words make it clear, for example when they introduce themselves; otherwise they say "someone". Add your own

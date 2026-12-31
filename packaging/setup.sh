@@ -24,7 +24,7 @@ if [ -d "$HOME_DIR/runtime" ]; then mv "$HOME_DIR/runtime" "$HOME_DIR/runtime.ol
 mv "$HOME_DIR/runtime.new" "$HOME_DIR/runtime"
 
 # A helper is replaced only when it changed: a new one makes macOS ask for permission again.
-for H in capture screen speech whisper-server; do
+for H in capture screen speech tiny whisper-server; do
   FROM="$HOME_DIR/runtime/bin/$H"
   if [ ! -x "$HOME_DIR/bin/$H" ] || ! cmp -s "$FROM.source" "$HOME_DIR/bin/$H.sha256"; then
     cp "$FROM" "$HOME_DIR/bin/$H.new"
@@ -35,7 +35,7 @@ done
 
 KA="$HOME_DIR/runtime/python/bin/keepalong"
 "$KA" init --fresh --capture-bin "$HOME_DIR/bin/capture" --screen-bin "$HOME_DIR/bin/screen" \
-  --speech-bin "$HOME_DIR/bin/speech" --whisper-server "$HOME_DIR/bin/whisper-server"
+  --speech-bin "$HOME_DIR/bin/speech" --tiny-bin "$HOME_DIR/bin/tiny" --whisper-server "$HOME_DIR/bin/whisper-server"
 if [ -z "${KEEPALONG_NO_SERVICE:-}" ]; then # set in tests: leave this Mac's own recorder alone
   ln -sf "$KA" "$HOME/.local/bin/keepalong"
   ln -sf "$KA-mcp" "$HOME/.local/bin/keepalong-mcp"
