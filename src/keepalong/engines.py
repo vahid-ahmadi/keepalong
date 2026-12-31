@@ -106,7 +106,7 @@ def check(cfg: Config, language: str) -> None:
     """Refuse a language the engine can't write, instead of getting nonsense."""
     if cfg.engine == TINY:
         if language != AUTO and language not in TINY_LANGUAGES:
-            raise ValueError(f"tinyasr doesn't know {languages.name(language)}. Choose a Whisper model in Settings > Speech Model: "
+            raise ValueError(f"tinyasr doesn't know {languages.name(language)}. Choose a Whisper model in Settings > Transcription > Speech Model: "
                              "it knows 100 languages.")
         return
     if cfg.engine != APPLE:
@@ -114,7 +114,7 @@ def check(cfg: Config, language: str) -> None:
     if language != AUTO and language not in APPLE_LANGUAGES:
         other = "tinyasr or a Whisper model" if language in TINY_LANGUAGES else "a Whisper model"
         raise ValueError(f"The speech model built into macOS doesn't know {languages.name(language)}. "
-                         f"Choose {other} in Settings > Speech Model.")
+                         f"Choose {other} in Settings > Transcription > Speech Model.")
 
 
 def make(cfg: Config, log=None):
@@ -209,7 +209,7 @@ class Apple:
                     self.log.flush()
         if errors and not self.fetched & set(codes):
             raise RuntimeError(f"{errors[0].rstrip('.')}. Check the internet connection and try again, or choose a Whisper model in "
-                               "Settings > Speech Model")
+                               "Settings > Transcription > Speech Model")
 
     def _get(self, code: str) -> str | None:
         """Fetch one language. What went wrong, or nothing."""
@@ -226,7 +226,7 @@ class Apple:
         codes = self.spoken() if language == AUTO else [language]
         if not codes:
             raise RuntimeError(f"none of the chosen languages are known to {self.MAKER}. Change them in "
-                               "Settings > Language, or choose a Whisper model in Settings > Speech Model")
+                               "Settings > Transcription > Language, or choose a Whisper model in Settings > Transcription > Speech Model")
         return codes
 
     def prepare(self, language: str) -> None:

@@ -65,7 +65,7 @@ import CryptoKit
         return w
     }
 
-    /// The login entry that `keepalong menubar` writes. Settings > Open at Login changes only its RunAtLoad.
+    /// The login entry that `keepalong menubar` writes. Settings > General > Open at Login changes only its RunAtLoad.
     static let login = URL(fileURLWithPath: NSHomeDirectory() + "/Library/LaunchAgents/local.keepalong.menubar.plist")
 
     static func opensAtLogin(_ file: URL = login) -> Bool { NSDictionary(contentsOf: file)?["RunAtLoad"] as? Bool ?? false }

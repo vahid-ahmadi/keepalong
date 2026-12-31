@@ -262,7 +262,7 @@ def test_apple_languages(tmp_path, monkeypatch):
     monkeypatch.setattr(languages, "of_this_mac", lambda: ["fa", "fr"])
     assert apple(tmp_path, [], usual_languages=["de"]).spoken() == ["de", "fr", "en"]  # Persian is not one of Apple's
     assert apple(tmp_path, [], detect_among=["fa"]).spoken() == []
-    with pytest.raises(RuntimeError, match="Settings > Language"):
+    with pytest.raises(RuntimeError, match="Settings > Transcription > Language"):
         apple(tmp_path, [], detect_among=["fa"]).ensure()
     with pytest.raises(RuntimeError, match="internet"):
         apple(tmp_path, []).ensure("da")
@@ -416,6 +416,17 @@ def test_tinyasr_is_offered_for_a_language_of_this_mac(apple_mac, monkeypatch):
     wait()
     assert set(d.asked) == {"sr", "en"} and load().engine == d.cfg.engine == "tinyasr" and load().usual_languages == ["sr"]
     assert d.status()["offer"] is None
+
+
+def test_the_offer_says_which_whisper_models_are_here(apple_mac, monkeypatch, tmp_path):
+    d = apple_mac
+    monkeypatch.setattr(engines, "FOLDER", tmp_path)
+    assert d.status()["offer"]["here"] == []
+    (tmp_path / engines.WHISPER["large"][0]).write_text("")
+    assert d.status()["offer"]["here"] == ["large"]
+    monkeypatch.setattr("keepalong.daemon.MAC_LANGUAGES", ["en"])
+    d.puzzled = True
+    assert d.status()["offer"]["here"] == ["large"]
 
 
 def test_a_refused_offer_does_not_come_back_and_a_failed_one_does(apple_mac, monkeypatch):

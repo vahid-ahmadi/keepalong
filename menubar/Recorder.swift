@@ -23,16 +23,16 @@ struct Line: Identifiable, Equatable { let time, who, text: String; var id: Stri
 
 /// A language that Apple's speech model does not know: one of this Mac's, or one it did not understand (then you say which).
 struct Offer: Equatable {
-    var language: String?, name = "", megabytes = 0, choices: [String: String] = [:]
+    var language: String?, name = "", megabytes = 0, choices: [String: String] = [:], here: [String] = []  // here: Whisper models already on this Mac
 
-    init(language: String? = nil, name: String = "", megabytes: Int = 0, choices: [String: String] = [:]) {
-        (self.language, self.name, self.megabytes, self.choices) = (language, name, megabytes, choices)
+    init(language: String? = nil, name: String = "", megabytes: Int = 0, choices: [String: String] = [:], here: [String] = []) {
+        (self.language, self.name, self.megabytes, self.choices, self.here) = (language, name, megabytes, choices, here)
     }
 
     init?(_ s: [String: Any]?) {
         guard let s else { return nil }
         self.init(language: s["language"] as? String, name: s["name"] as? String ?? "", megabytes: s["megabytes"] as? Int ?? 0,
-                  choices: s["choices"] as? [String: String] ?? [:])
+                  choices: s["choices"] as? [String: String] ?? [:], here: s["here"] as? [String] ?? [])
     }
 }
 
@@ -93,10 +93,11 @@ struct Offer: Equatable {
     @Published var atLogin = Installer.opensAtLogin()
     var folder: String?, meetings = NSHomeDirectory() + "/Meetings"
     var visible = false {                      // the window is open: poll the live lines too
-        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false; asking = nil } }
+        didSet { if visible { atLogin = Installer.opensAtLogin() } else { reading = false; choosingModel = nil; asking = nil } }
     }
     @Published var asking: [String: Any]?  // the first recording, waiting for the user to say they ask everyone
     @Published var reading = false  // the note about recording is open, until the window closes
+    @Published var choosingModel: Bool?  // so are the other speech models; nil: as it suits
     let key = (0..<4).map { _ in String(UInt32.random(in: .min ... .max), radix: 16) }.joined()
     private let speaker = AVSpeechSynthesizer()
     private var written = ""
@@ -531,7 +532,7 @@ struct Offer: Equatable {
         let a = NSAlert()
         a.messageText = "Names to Spell Right"
         a.informativeText = "People, places and terms, with commas between them. "
-            + (speechModel == "apple" ? "They are used in the notes. To use them in the transcript too, choose a Whisper model in Settings > Speech Model."
+            + (speechModel == "apple" ? "They are used in the notes. To use them in the transcript too, choose a Whisper model in Settings > Transcription > Speech Model."
                 : "The title and speaker of a talk are used by themselves.")
         a.accessoryView = both
         a.addButton(withTitle: "Save")

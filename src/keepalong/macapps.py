@@ -61,7 +61,7 @@ def menubar(action: str, app: str | None = None) -> str:
     at_login = True
     if action == "login" and MENUBAR_PLIST.exists():
         old = plistlib.loads(MENUBAR_PLIST.read_bytes())
-        at_login = old.get("RunAtLoad", True)  # Settings > Open at Login; an update keeps the choice
+        at_login = old.get("RunAtLoad", True)  # Settings > General > Open at Login; an update keeps the choice
         if str(binary) not in old["ProgramArguments"]:
             unload_agent(MENUBAR_LABEL)  # an older copy somewhere else: one icon is enough
     MENUBAR_PLIST.parent.mkdir(parents=True, exist_ok=True)

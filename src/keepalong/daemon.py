@@ -426,14 +426,15 @@ class Daemon:
         c = self.cfg
         if c.engine != engines.APPLE or not Path(c.tiny_bin).exists():
             return None
+        here = [k for k, (file, *_) in engines.WHISPER.items() if (engines.FOLDER / file).exists()]  # the window lists these models too
         if c.language == languages.AUTO and not c.detect_among:  # else someone chose the languages already
             for code in MAC_LANGUAGES:
                 if code in engines.TINY_LANGUAGES and code not in {*engines.APPLE_LANGUAGES, *c.declined_languages}:
                     size = sum(n for _, n, _ in engines.tiny_missing(self._for_tiny()).values())
-                    return {"language": code, "name": languages.name(code), "megabytes": round(size / 1e6)}
+                    return {"language": code, "name": languages.name(code), "megabytes": round(size / 1e6), "here": here}
         if self.puzzled and "?" not in c.declined_languages:
             known = engines.APPLE_LANGUAGES | set(engines.TINY_LANGUAGES)
-            return {"language": None, "choices": {x: n for x, n in languages.LANGUAGES.items() if x in known}}
+            return {"language": None, "choices": {x: n for x, n in languages.LANGUAGES.items() if x in known}, "here": here}
         return None
 
     def add_language(self, value: str | None) -> dict:
@@ -449,7 +450,7 @@ class Daemon:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         if code not in engines.APPLE_LANGUAGES | set(engines.TINY_LANGUAGES):
-            return {"ok": False, "error": f"Only a Whisper model knows {languages.name(code)}. Choose one in Settings > Speech Model."}
+            return {"ok": False, "error": f"Only a Whisper model knows {languages.name(code)}. Choose one in Settings > Transcription > Speech Model."}
         changed = "language", "detect_among", "usual_languages"
         before = {k: getattr(c, k) for k in changed}
         if c.language not in (languages.AUTO, code):
@@ -789,7 +790,7 @@ class Daemon:
                     router = MeetingRouter(storage.new_meeting(self.cfg.meetings, title, **meta))
                 except OSError as e:
                     return {"ok": False, "error": f"Keepalong can't save in {self.cfg.meetings}: {e.strerror or e}. If it is on "
-                                                  "a drive, connect it. Or choose another folder in Settings > Change "
+                                                  "a drive, connect it. Or choose another folder in Settings > Recording > Change "
                                                   "Recordings Folder."}
             rec = Recording(self.cfg, self.whisper, router, sources, log=log, language=language)
             rec.call = bool(call)
@@ -1034,7 +1035,7 @@ class Daemon:
         except OSError:
             pass  # said when it is read
         if engines.name(self.cfg) == "none":
-            error = error or "There is no speech model on this Mac yet. Choose one in Settings > Speech Model, then try again."
+            error = error or "There is no speech model on this Mac yet. Choose one in Settings > Transcription > Speech Model, then try again."
         if error:  # before a folder is made: it would stay in the list, empty
             return {"ok": False, "error": error}
         if conf_ref is not None:

@@ -222,7 +222,7 @@ enum Brand {
         r.problems = ["The transcript can't be saved in /Volumes/Talks/2026-01-05 1011 Call: No space left on device. Stop, then check the folder and the disk.",
                       "Call audio: no signal for 45 s (check System Audio Recording / Microphone permission)",
                       "A paid streaming service is open. Its window and the sound the Mac plays are left out of the video."]
-        r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > Answers From, or use the buttons below.", failed: true)]
+        r.turns = [Turn(q: "What was decided?", a: "Claude is not installed for the terminal on this Mac, so it can't answer here. Choose another AI in Settings > AI > Answers From, or use the buttons below.", failed: true)]
     }
     shot("responsibly") { r in r.reading = true; precondition(r.reading); r.visible = true; r.visible = false; precondition(!r.reading, "the note must fold when the window closes"); r.reading = true }
     let login = URL(fileURLWithPath: dir).appendingPathComponent("LaunchAgents/login.plist")
@@ -235,8 +235,16 @@ enum Brand {
     shot("missing") { r in r.missing = "codex" }
     shot("connect") { r in r.needsAI = true; r.recent = [] }
     shot("sign-in") { r in r.turns = [Turn(q: "What was decided?", a: "Claude Code could not answer. If you are signed out, sign in below, then try again.", failed: true, signIn: "claude")] }
-    shot("language-known") { r in r.offer = Offer(["language": "is", "name": "Icelandic", "megabytes": 78]); r.speechModel = "apple" }
-    shot("language-unclear") { r in r.offer = Offer(["language": NSNull(), "choices": ["is": "Icelandic"]]); r.speechModel = "apple" }
+    let offered = Offer(["language": "is", "name": "Icelandic", "megabytes": 78, "here": ["large"]])
+    precondition(offered?.here == ["large"], "a model on this Mac is offered as a download")
+    shot("models-folded") { r in r.offer = offered; r.speechModel = "apple" }
+    shot("models-open") { r in
+        (r.offer, r.speechModel) = (offered, "apple")
+        r.visible = true; r.choosingModel = true; r.visible = false
+        precondition(r.choosingModel == nil, "the models must fold when the window closes")
+        r.choosingModel = true
+    }
+    shot("models-unclear", dark: true) { r in r.offer = Offer(["language": NSNull(), "choices": ["is": "Icelandic"]]); r.speechModel = "apple" }
     precondition(Offer(nil) == nil && Offer(["choices": ["is": "Icelandic"]])?.language == nil, "an offer is misread")
     shot("model-none") { r in r.speechModel = "none"; r.recent = [] }
     let now = Date.now
@@ -267,6 +275,7 @@ enum Brand {
     precondition(Recorder.cutOff(["recording": false]) == nil && Recorder.cutOff(nil) == nil, "nothing was cut off")
     shot("cut-off") { r in r.problems = [cut("Talk: working from home", String(ended))!] }
     shot("calendar-ask") { r in r.calendar = nil }
+    shot("first-time") { r in r.calendar = nil; r.recent = []; r.hasNotes = false }
     shot("calendar-add") { r in r.calendar = true; r.adding = "Microsoft" }
     precondition(Calendars.has("Google", [(.calDAV, "iCloud"), (.calDAV, "Work")]) && !Calendars.has("Google", [(.calDAV, "iCloud"), (.exchange, "Exchange")])
                  && Calendars.has("Microsoft", [(.exchange, "Exchange")]) && !Calendars.has("Microsoft", [(.calDAV, "Google")]) && Calendars.has("Apple", []), "an account on this Mac is not recognised")

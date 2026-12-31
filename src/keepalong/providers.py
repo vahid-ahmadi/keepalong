@@ -95,7 +95,7 @@ def _run(who: str, cmd: list[str], **kw) -> subprocess.CompletedProcess:
         return subprocess.run(cmd, capture_output=True, text=True, env=env, **kw)
     except FileNotFoundError:
         raise NoProvider(f"{who} is not installed for the terminal on this Mac. Install it, or choose another AI in "
-                         "Settings > Answers From.") from None
+                         "Settings > AI > Answers From.") from None
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"{who} took too long to answer. Try again.") from None
 

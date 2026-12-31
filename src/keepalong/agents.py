@@ -75,7 +75,7 @@ def too_long(folder: Path) -> bool:
 
 def missing(provider: str) -> str:
     return (f"{NAMES[provider]} is not installed for the terminal on this Mac, so it can't answer here. "
-            "Choose another AI in Settings > Answers From, or use the buttons below.")
+            "Choose another AI in Settings > AI > Answers From, or use the buttons below.")
 
 
 def installed(cfg: Config) -> dict[str, bool]:
