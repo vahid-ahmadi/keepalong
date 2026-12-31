@@ -53,7 +53,9 @@ def cfg(tmp_path, monkeypatch):
     mic = tmp_path / "capture"  # two seconds of loud noise, then silence until it is stopped
     mic.write_text("#!/bin/sh\nhead -c 64000 /dev/urandom\nexec sleep 30\n")
     mic.chmod(0o755)
-    return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/false", capture_bin=str(mic),
+    model = tmp_path / "model.bin"  # there is one, on a computer without any too; no test reads it
+    model.touch()
+    return Config(meetings_dir=str(tmp_path / "m"), screen_bin="/usr/bin/false", capture_bin=str(mic), model=str(model),
                   claude_bin=str(tmp_path / "no claude"), codex_bin=str(tmp_path / "no codex"),
                   language="en", asks_first=True, max_utterance_s=0.6, auto_summarize=False, summary={"provider": "none"})
 
