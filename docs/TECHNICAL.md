@@ -133,7 +133,9 @@ Keepalong is an early release. It has been used for a two-day workshop and an ho
 | MCP stdio (23 tools) and HTTP (token, exact origin and host checks, 11 tools: reads plus append-only follow-ups) | tested locally; not tested through a tunnel or with ChatGPT |
 | Speech model built into macOS | detection was right on nine short synthetic clips in English, German, Spanish and Arabic. Not yet compared with Whisper on long real recordings |
 | Languages (Whisper) | 10 languages (English, French, German, Spanish, Arabic, Hindi, Russian, Japanese, Chinese, Thai) detected and transcribed from synthetic speech, from a cold start and when switching from one to the next. The other languages rely on Whisper and are untested here |
-| Menu bar menu | built and drawn in every state; the menu opens, and links without its key cannot start a recording. Not yet used day to day |
+| Menu bar menu | built and drawn in every state; the menu opens, and links without its key cannot start a recording. The glass was looked at on macOS 26, light and dark. Not yet used day to day |
+| Search, and notes during a recording | search was tried on the installed app. Add Note, Catch Up, Move to Trash and quitting during a recording have tests, and are not yet tried by hand |
+| Calendar | the rules are tested. A real sign-in and a real calendar link are not yet tried |
 | Questions | Claude and Codex both answered correctly from a live recording of synthetic speech, in 4 to 7 seconds. A spoken question was tested from a sound file, not yet from a microphone |
 | Screen notes | reading text from a picture and filing it are tested, and pictures were saved during real recordings on macOS 26, with and without video |
 | Claude and Codex session links | follow their documented formats; not yet confirmed by hand in the apps |
