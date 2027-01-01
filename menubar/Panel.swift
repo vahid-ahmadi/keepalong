@@ -46,8 +46,10 @@ struct MenuLook: ViewModifier {
 }
 
 extension Color {
-    /// Under the pointer, behind white text: as in every menu, in the colour chosen in System Settings.
-    static let lit = Color(nsColor: .selectedContentBackgroundColor)
+    /// Under the pointer: a soft grey, as in the Wi-Fi and Sound windows of the Mac.
+    static func lit(pressed: Bool) -> Color { .primary.opacity(pressed ? 0.16 : 0.1) }
+    /// Behind the button that says yes, in the colour chosen in System Settings.
+    static let yes = Color(nsColor: .selectedContentBackgroundColor)
     /// The chosen half of a switch: white, or a lighter grey on a dark window.
     static let raised = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : .white
@@ -66,11 +68,11 @@ struct Row: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
         var body: some View {
             let lit = enabled && (over || c.isPressed)
-            c.label.lineLimit(1).labelStyle(Icon(badge: badge, lit: lit, enabled: enabled))
-                .foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+            c.label.lineLimit(1).labelStyle(Icon(badge: badge, enabled: enabled))
+                .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                 .frame(maxWidth: .infinity, minHeight: badge ? 28 : 24, alignment: .leading)
                 .padding(.horizontal, 9)
-                .background(lit ? Color.lit : .clear, in: .rect(cornerRadius: 8))
+                .background(lit ? Color.lit(pressed: c.isPressed) : .clear, in: .rect(cornerRadius: 8))
                 .contentShape(.rect).onHover { over = $0 }
         }
     }
@@ -78,10 +80,10 @@ struct Row: ButtonStyle {
 
 /// An icon in a column of its own, so the names of all rows line up.
 struct Icon: LabelStyle {
-    var badge = false, lit = false, enabled = true
+    var badge = false, enabled = true
     func makeBody(configuration c: Configuration) -> some View {
         HStack(spacing: 7) {
-            c.icon.font(.system(size: badge ? 13.5 : 12.5)).foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary)).frame(width: 20)
+            c.icon.font(.system(size: badge ? 13.5 : 12.5)).foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary)).frame(width: 20)
             c.title
         }
     }
@@ -101,7 +103,7 @@ struct Tile: ButtonStyle {
                 .fontWeight(main ? .semibold : .regular)
                 .foregroundStyle(main ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .frame(maxWidth: .infinity, minHeight: 25)
-                .background(main ? AnyShapeStyle(Color.lit) : AnyShapeStyle(.quaternary.opacity(lit ? 1 : 0.6)), in: .rect(cornerRadius: 7))
+                .background(main ? AnyShapeStyle(Color.yes) : AnyShapeStyle(.quaternary.opacity(lit ? 1 : 0.6)), in: .rect(cornerRadius: 7))
                 .brightness(main && lit ? 0.06 : 0)
                 .contentShape(.rect).onHover { over = $0 }
         }
@@ -124,9 +126,9 @@ struct Choice: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
         var body: some View {
             let lit = enabled && (over || c.isPressed)
-            c.label.lineLimit(1).foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            c.label.lineLimit(1).foregroundStyle(.primary)
                 .padding(.horizontal, 9).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
-                .background(lit ? Color.lit : .clear, in: .rect(cornerRadius: 8))
+                .background(lit ? Color.lit(pressed: c.isPressed) : .clear, in: .rect(cornerRadius: 8))
                 .contentShape(.rect).onHover { over = $0 }
         }
     }
