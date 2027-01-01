@@ -1,6 +1,6 @@
 # Legal and privacy
 
-Last updated: 26 December 2026. This page is information, not legal advice.
+Last updated: 31 December 2026. This page is information, not legal advice.
 
 **What Keepalong is for.** Your own meetings, calls, talks, lectures and webinars, where people know they are recorded or you have
 permission. You choose what to record, and you are responsible for having the right to do so.
