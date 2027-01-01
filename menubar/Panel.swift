@@ -36,7 +36,8 @@ struct MenuLook: ViewModifier {
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26, *), !MenuBackground.plain {
-            content.glassEffect(.regular, in: .rect(cornerRadius: 13))
+            // Clipped, because glass in an active window also shades the corners, and macOS then draws a square edge round them.
+            content.glassEffect(.regular, in: .rect(cornerRadius: 13)).clipShape(.rect(cornerRadius: 13))
         } else { content.background(MenuBackground()) }
         #else
         content.background(MenuBackground())
