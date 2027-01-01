@@ -767,7 +767,7 @@ struct Panel: View {
             HStack(spacing: 2) {
                 TextField(r.recording && r.noting ? "Write a note" : r.listening ? "Listening…" : r.recording ? "Ask AI what they mean" : r.current == nil ? "Ask AI" : "Ask AI about this recording",
                           text: $question)
-                    .textFieldStyle(.plain).focused($typing).onSubmit(submit)
+                    .textFieldStyle(.plain).tint(.gray).focused($typing).onSubmit(submit)
                 if !(r.recording && r.noting) { Button { Task { await r.converse() } } label: {
                     Image(systemName: r.voice ? "stop.circle.fill" : "mic").font(.system(size: 13))
                         .foregroundStyle(r.voice ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).frame(width: 24, height: 24).contentShape(.rect)
@@ -779,7 +779,7 @@ struct Panel: View {
             }
             .padding(.leading, 9).padding(.trailing, 3).frame(height: 30)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.75), in: .rect(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(typing ? AnyShapeStyle(Color.accentColor.opacity(0.55)) : AnyShapeStyle(Color.primary.opacity(0.1))) }
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(typing ? 0.3 : 0.1)) }
         }.padding(.bottom, 5)
     }
 
